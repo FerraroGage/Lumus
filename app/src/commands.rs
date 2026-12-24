@@ -296,6 +296,8 @@ async fn install_update(app: AppHandle, core: C<'_>) -> R<()> {
     )?;
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("--update");
+    // Installing now, so not again on the way out.
+    core.staged_update.lock().take();
     lumus_core::proc::spawn_detached(&mut cmd)
         .map_err(|e| format!("The update could not be started: {e}"))?;
     app.exit(0);

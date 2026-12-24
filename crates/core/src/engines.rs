@@ -196,11 +196,14 @@ pub fn choose<'a>(
     out
 }
 
+/// The build's own tests answer in GitHub's place to try out an update.
+fn api() -> String {
+    std::env::var("LUMUS_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".into())
+}
+
 pub async fn releases(http: &reqwest::Client, repo: &str, n: u32) -> Result<Vec<Release>> {
     let mut req = http
-        .get(format!(
-            "https://api.github.com/repos/{repo}/releases?per_page={n}"
-        ))
+        .get(format!("{}/repos/{repo}/releases?per_page={n}", api()))
         .header("Accept", "application/vnd.github+json");
     // Only set on build servers, where the shared address runs into the anonymous limit.
     if let Ok(t) = std::env::var("LUMUS_GITHUB_TOKEN") {

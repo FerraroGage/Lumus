@@ -62,7 +62,7 @@ Other programs can use the OpenAI or Anthropic address shown on that page.
 
 ## Privacy
 
-There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to search Hugging Face when you ask it to, and to check for a new version, which you can turn off. The local server only accepts connections from your own PC and needs a key.
+There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to search Hugging Face when you ask it to, and to get new versions of itself, which you can turn off. The local server only accepts connections from your own PC and needs a key.
 
 Everything is kept in `%LOCALAPPDATA%\Lumus`.
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { activeDownloads, act, busy, chats, current, dismiss, downloads, loadChats, newChat, openChat, overview, page, startError, toasts, update, updating, type Page } from "./state";
+import { activeDownloads, act, busy, chats, current, dismiss, downloads, loadChats, newChat, openChat, overview, page, startError, toasts, update, updateReady, updating, type Page } from "./state";
 import { when, left } from "./format";
 import { Icon, Mark, type IconName } from "./icons";
 import { Confirm, confirm, Dialog, Field, IconButton, Meter } from "./ui";
@@ -101,7 +101,7 @@ function Side() {
         )}
         {update.value && (
           <button type="button" class="side-dl" onClick={() => (page.value = "settings")}>
-            <span>Version {update.value.version} is ready to install</span>
+            <span>{updateReady.value ? `Version ${update.value.version} installs when you close Lumus` : `Version ${update.value.version} is available`}</span>
           </button>
         )}
         <div class="loaded">

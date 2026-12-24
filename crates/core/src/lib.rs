@@ -96,6 +96,10 @@ pub enum Event {
         done: u64,
         total: u64,
     },
+    /// A new version is downloaded and will be installed when the app closes.
+    UpdateReady {
+        update: update::Update,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -132,6 +136,7 @@ pub struct Core {
     turns: Mutex<HashMap<String, CancellationToken>>,
     preview: OnceCell<gateway::Preview>,
     installing: tokio::sync::Mutex<()>,
+    pub staged_update: Mutex<Option<std::path::PathBuf>>,
     pub gateway_error: Mutex<Option<String>>,
 }
 
@@ -199,6 +204,7 @@ impl Core {
             turns: Default::default(),
             preview: OnceCell::new(),
             installing: Default::default(),
+            staged_update: Default::default(),
             gateway_error: Default::default(),
             paths,
         }))

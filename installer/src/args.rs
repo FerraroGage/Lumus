@@ -10,6 +10,8 @@ pub struct Args {
     pub no_shortcuts: bool,
     pub launch: bool,
     pub update: bool,
+    /// An update that happens as the app closes should not open it again.
+    pub no_launch: bool,
     /// Set on the temporary copy that does the actual uninstall.
     pub from_temp: bool,
     pub wait_pid: Option<u32>,
@@ -29,6 +31,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(argv: I) -> Result<Args, String> 
             "--uninstall" => args.uninstall = true,
             "--delete-data" => args.delete_data = true,
             "--no-shortcuts" => args.no_shortcuts = true,
+            "--no-launch" => args.no_launch = true,
             "--launch" => args.launch = true,
             "--update" => args.update = true,
             "--from-temp" => args.from_temp = true,

@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { open } from "@tauri-apps/plugin-dialog";
-import { act, call, overview, refresh, saveSettings, toast, update } from "./state";
+import { act, call, overview, refresh, saveSettings, toast, update, updateReady } from "./state";
 import { Button, Choice, confirm, copy, Dialog, Field, Switch } from "./ui";
 import type { Backend, Update } from "./types";
 
@@ -68,11 +68,11 @@ export function SettingsPage() {
       </section>
       <section>
         <h2>About</h2>
-        <Line name={`Lumus ${o.version}`} text={u ? `Version ${u.version} is available.` : undefined}>
-          {u ? <Button small kind="primary" onClick={() => (u.automatic ? void act("install_update") : void act("open_link", { url: u.url }))}>{u.automatic ? "Install update" : "Open download page"}</Button> : <Button small disabled={looking} onClick={() => void check()}>{looking ? "Checking" : "Check for updates"}</Button>}
+        <Line name={`Lumus ${o.version}`} text={u ? (updateReady.value ? `Version ${u.version} is downloaded. It installs when you close Lumus.` : `Version ${u.version} is available.`) : undefined}>
+          {u ? <Button small kind="primary" onClick={() => (u.automatic ? void act("install_update") : void act("open_link", { url: u.url }))}>{u.automatic ? "Restart and update" : "Open download page"}</Button> : <Button small disabled={looking} onClick={() => void check()}>{looking ? "Checking" : "Check for updates"}</Button>}
         </Line>
         {u?.notes && <pre class="notes selectable">{u.notes}</pre>}
-        <Line name="Check for updates when it opens"><Switch label="Check for updates when it opens" on={s.checkUpdates} onChange={(checkUpdates) => void saveSettings({ checkUpdates })} /></Line>
+        <Line name="Update automatically" text="New versions download in the background and install when you close Lumus."><Switch label="Update automatically" on={s.checkUpdates} onChange={(checkUpdates) => void saveSettings({ checkUpdates })} /></Line>
         <Line name="Privacy" text="No account and no tracking. Chats, pictures and files stay on this PC. Lumus goes online only to download models and engines, search Hugging Face and check for updates."><Button small onClick={() => void act("show_path", { path: o.dataDir })}>Open data folder</Button></Line>
         <Line name="Something wrong?" text="The log shows what happened. It can contain file names and folder paths."><Button small onClick={async () => setLog(await call<string>("recent_log"))}>View log</Button><Button small onClick={() => void act("open_link", { url: "https://github.com/FerraroGage/lumus/issues" })}>Report a problem</Button></Line>
         <Line name="Set up again" text="Pick models from the start. Nothing is deleted."><Button small onClick={() => void saveSettings({ setupDone: false })}>Open setup</Button></Line>

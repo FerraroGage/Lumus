@@ -15,6 +15,7 @@ export const busy = signal<Set<string>>(new Set());
 export const pictures = signal<ImageInfo[]>([]);
 export const drawing = signal<{ step: number; steps: number } | null>(null);
 export const update = signal<Update | null>(null);
+export const updateReady = signal(false);
 export const updating = signal<{ done: number; total: number } | null>(null);
 export const filesTick = signal(0);
 export const pendingProject = signal<string | null>(null);
@@ -216,6 +217,10 @@ function handle(e: CoreEvent) {
       else toast(`Working on "${e.chat.title}" again.`, false, { label: "Open", run: () => void openChat(e.chat.id) });
       break;
     }
+    case "updateReady":
+      update.value = e.update;
+      updateReady.value = true;
+      break;
     case "updating":
       updating.value = e;
       break;

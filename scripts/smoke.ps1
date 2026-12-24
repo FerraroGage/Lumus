@@ -30,6 +30,32 @@ if ($env:SHOT) {
 
 $p = Start-Process $setup "--silent" -Wait -PassThru
 Check ($p.ExitCode -eq 0) "install over a running copy"
+
+# A pretend release with the same installer in it, to see an update arrive and install by itself.
+$fake = Join-Path $env:TEMP "lumus-fake-github"
+New-Item "$fake\repos\FerraroGage\lumus" -ItemType Directory -Force | Out-Null
+Copy-Item $setup "$fake\setup.exe"
+$sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+$at = "http://127.0.0.1:8099"
+ConvertTo-Json -Depth 5 -InputObject @(@{ tag_name = "v9.9.9"; draft = $false; prerelease = $false; body = "Test"; html_url = $at
+  assets = @(@{ name = "Lumus-Setup-x64.exe"; size = (Get-Item $setup).Length; digest = "sha256:$sha"; browser_download_url = "$at/setup.exe" }) }) |
+  Set-Content "$fake\repos\FerraroGage\lumus\releases" -Encoding utf8NoBOM
+$web = Start-Process python "-m http.server 8099 --bind 127.0.0.1 --directory `"$fake`"" -PassThru
+$env:LUMUS_GITHUB_API = $at
+$app = Start-Process "$dir\lumus.exe" -PassThru
+$got = $false
+foreach ($i in 1..60) { Start-Sleep 1; if (Select-String "$data\logs\*" -Pattern "version 9.9.9 is downloaded" -Quiet) { $got = $true; break } }
+if (-not $got) { Get-Content "$data\logs\*" -Tail 30 }
+Check $got "update downloads in the background"
+$before = (Get-Item "$dir\install.json").LastWriteTimeUtc
+$app.Refresh(); [void]$app.CloseMainWindow()
+$new = $false
+foreach ($i in 1..60) { Start-Sleep 1; if ((Test-Path "$dir\install.json") -and (Get-Item "$dir\install.json").LastWriteTimeUtc -gt $before) { $new = $true; break } }
+Check $new "update installs when the app closes"
+Start-Sleep 3
+Check (-not (Get-Process lumus -ErrorAction SilentlyContinue)) "and does not open it again"
+Stop-Process $web
+Remove-Item Env:LUMUS_GITHUB_API
 $p = Start-Process "$dir\uninstall.exe" "--uninstall --silent" -Wait -PassThru
 Check ($p.ExitCode -eq 0) "silent uninstall"
 foreach ($i in 1..20) { if (-not (Test-Path $dir)) { break }; Start-Sleep 1 }

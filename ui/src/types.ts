@@ -60,4 +60,5 @@ export type CoreEvent =
   | { type: "downloads"; items: Download[] }
   | { type: "changed" }
   | { type: "resumed"; chat: Chat }
+  | { type: "updateReady"; update: Update }
   | { type: "updating"; done: number; total: number };

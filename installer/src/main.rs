@@ -177,7 +177,7 @@ pub fn launch(dir: &Path) -> std::io::Result<()> {
 
 fn silent_install(system: &dyn System, args: &Args, plan: &Plan) -> ExitCode {
     let result = install::install(system, payload::EMBEDDED, plan, &|_| {}).and_then(|()| {
-        if args.launch || args.update {
+        if (args.launch || args.update) && !args.no_launch {
             launch(&plan.dir)?;
         }
         Ok(())

@@ -36,6 +36,7 @@ fn main() {
             scope.allow_directory(core.paths.attachments(), false)?;
             let c = core.clone();
             tauri::async_runtime::spawn(async move { c.start() });
+            tauri::async_runtime::spawn(lumus_core::update::keep_current(core.clone()));
             app.manage(core);
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Lumus")
@@ -59,6 +60,7 @@ fn main() {
             if let tauri::RunEvent::Exit = e {
                 if let Some(c) = h.try_state::<std::sync::Arc<Core>>() {
                     tauri::async_runtime::block_on(c.shutdown());
+                    lumus_core::update::install_on_exit(&c);
                 }
             }
         }),
