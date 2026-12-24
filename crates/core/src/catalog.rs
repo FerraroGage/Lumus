@@ -169,7 +169,11 @@ impl Model {
     }
 
     pub fn fit(&self, hw: &Hardware) -> Fit {
-        let vram = hw.vram_mb();
+        let vram = if self.is_text() {
+            hw.text_vram_mb()
+        } else {
+            hw.vram_mb()
+        };
         let ram = hw.ram_mb;
         let need = self.need_mb();
         let total = self.size() / 1024 / 1024;

@@ -43,6 +43,7 @@ export function SettingsPage() {
   };
   const u = update.value;
   const texts = o.models.filter((m) => m.installed && m.roles.some((r) => r === "chat" || r === "code"));
+  const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048);
   const helpers = o.models.filter((m) => m.installed);
   const helps = (id: string) => !s.teamHelpers.length || s.teamHelpers.includes(id);
   const setHelper = (id: string, on: boolean) => {
@@ -85,6 +86,11 @@ export function SettingsPage() {
       </section>
       <section>
         <h2>Performance</h2>
+        {cards.length > 1 && <Line name="Your graphics cards" text={{
+          share: "Chat and coding models can spread over all cards, so bigger ones fit. Pictures use the card with the most memory.",
+          apart: "Chat and coding stay on the card with the most memory, and pictures and videos are made on the next one. Nothing has to be unloaded in between.",
+          one: "Everything runs on the card with the most memory.",
+        }[s.cards]}><Choice label="Your graphics cards" value={s.cards} onChange={(cards) => void saveSettings({ cards })} options={[{ value: "share", label: "Share models" }, { value: "apart", label: "One job each" }, { value: "one", label: "Use one" }]} /></Line>}
         <Line name="Run models with" text={o.engines.length ? `Installed: ${o.engines.map((e) => `${e.engine} engine ${e.tag}, ${e.backend}`).join("; ")}` : "Engines download with your first model."}>
           <select aria-label="Run models with" value={s.backend} onChange={(e) => void saveSettings({ backend: e.currentTarget.value as Backend })}>{(Object.keys(ENGINE) as Backend[]).map((b) => <option value={b}>{ENGINE[b]}</option>)}</select>
         </Line>

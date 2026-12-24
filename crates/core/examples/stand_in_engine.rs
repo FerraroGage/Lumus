@@ -147,6 +147,17 @@ async fn messages(Json(q): Json<Value>) -> Response {
 
 #[tokio::main]
 async fn main() {
+    if std::env::args().any(|a| a == "--list-devices") {
+        println!("Available devices:");
+        match std::env::var("CUDA_VISIBLE_DEVICES").as_deref() {
+            Ok("0") => println!("  CUDA0: Small card (12288 MiB, 12000 MiB free)"),
+            Ok("1") => println!("  CUDA0: Built-in graphics (512 MiB, 500 MiB free)"),
+            Ok("2") => println!("  CUDA0: Big card (24576 MiB, 24000 MiB free)"),
+            _ => println!("  (none)"),
+        }
+        return;
+    }
+
     if let Some(out) =
         std::env::args().find_map(|a| a.strip_prefix("--output-filename=").map(String::from))
     {

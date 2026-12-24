@@ -1,5 +1,6 @@
 //! Pictures and short videos, both drawn by stable-diffusion.cpp.
 
+use crate::cards::Only;
 use crate::catalog::{FileKind, Model, Role};
 use crate::engines::Installed;
 use crate::paths::Paths;
@@ -194,6 +195,7 @@ pub async fn draw(
     r: &ImageRequest,
     models_dir: &Path,
     vram_mb: u64,
+    only: Option<&Only>,
     cancel: &CancellationToken,
     mut on: impl FnMut(u32, u32),
 ) -> Result<ImageInfo> {
@@ -215,6 +217,9 @@ pub async fn draw(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     proc::prepare(&mut cmd);
+    if let Some((var, card)) = only {
+        cmd.env(var, card);
+    }
     let mut child = cmd
         .spawn()
         .context("The picture engine could not be started. Update the engines in Settings.")?;

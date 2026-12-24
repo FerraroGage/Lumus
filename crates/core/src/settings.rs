@@ -31,6 +31,18 @@ pub enum Thinking {
     Never,
 }
 
+/// How to use a second graphics card. Without one this changes nothing.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Cards {
+    /// One text model may spread over all cards.
+    #[default]
+    Share,
+    /// Text stays on the best card while pictures and videos are made on the next one.
+    Apart,
+    One,
+}
+
 /// What the models may do in a chat. Checked where the work happens, not only in the prompt.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -82,6 +94,7 @@ pub struct Settings {
     pub can: Can,
     /// Let a lead model split big jobs between several models without being told to.
     pub team: bool,
+    pub cards: Cards,
     /// Empty means the chat model.
     pub team_lead: Option<String>,
     /// Models the lead may use. Empty means all that are installed.
@@ -116,6 +129,7 @@ impl Default for Settings {
             code_prompt: String::new(),
             can: Can::default(),
             team: false,
+            cards: Cards::Share,
             team_lead: None,
             team_helpers: vec![],
             idle_minutes: 15,

@@ -16,6 +16,9 @@ pub struct Hardware {
     pub threads: usize,
     pub ram_mb: u64,
     pub gpus: Vec<Gpu>,
+    /// Set when text models may spread over several cards: the memory of all of them.
+    #[serde(skip)]
+    pub shared_mb: Option<u64>,
 }
 
 impl Hardware {
@@ -25,13 +28,21 @@ impl Hardware {
         sys.refresh_cpu_all();
         let mut gpus = platform_gpus();
         // nvidia-smi reports the real total, DXGI rounds down a reserved slice.
+        let mut named: Vec<usize> = vec![];
         for n in nvidia_smi() {
-            match gpus
-                .iter_mut()
-                .find(|g| g.vendor == "nvidia" && g.name == n.name)
-            {
-                Some(g) => g.vram_mb = n.vram_mb,
-                None => gpus.push(n),
+            let twin = gpus
+                .iter()
+                .enumerate()
+                .position(|(i, g)| !named.contains(&i) && g.vendor == "nvidia" && g.name == n.name);
+            match twin {
+                Some(i) => {
+                    gpus[i].vram_mb = n.vram_mb;
+                    named.push(i);
+                }
+                None => {
+                    named.push(gpus.len());
+                    gpus.push(n);
+                }
             }
         }
         gpus.sort_by_key(|g| std::cmp::Reverse(g.vram_mb));
@@ -46,7 +57,26 @@ impl Hardware {
                 .unwrap_or(4),
             ram_mb: sys.total_memory() / 1024 / 1024,
             gpus,
+            shared_mb: None,
         }
+    }
+
+    /// Cards that are worth giving a model.
+    pub fn cards(&self) -> impl Iterator<Item = &Gpu> {
+        self.gpus
+            .iter()
+            .filter(|g| g.vram_mb >= crate::cards::USABLE_MB)
+    }
+
+    pub fn shared(mut self) -> Self {
+        if self.cards().count() > 1 {
+            self.shared_mb = Some(self.cards().map(|g| g.vram_mb).sum());
+        }
+        self
+    }
+
+    pub fn text_vram_mb(&self) -> u64 {
+        self.shared_mb.unwrap_or_else(|| self.vram_mb())
     }
 
     /// Dedicated memory of the best card. Integrated graphics report under 2 GB
@@ -90,6 +120,7 @@ fn platform_gpus() -> Vec<Gpu> {
         CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
     };
     let mut out: Vec<Gpu> = vec![];
+    let mut seen = vec![];
     unsafe {
         let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
             return out;
@@ -111,10 +142,10 @@ fn platform_gpus() -> Vec<Gpu> {
                 vendor: vendor(d.VendorId),
                 vram_mb: (d.DedicatedVideoMemory / 1024 / 1024) as u64,
             };
-            if !out
-                .iter()
-                .any(|g| g.name == gpu.name && g.vram_mb == gpu.vram_mb)
-            {
+            // Two cards of the same kind differ only in this number.
+            let id = (d.AdapterLuid.HighPart, d.AdapterLuid.LowPart);
+            if !seen.contains(&id) {
+                seen.push(id);
                 out.push(gpu);
             }
         }
@@ -196,5 +227,25 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(hw.vram_mb(), 0);
+    }
+
+    #[test]
+    fn two_cards_share_a_model() {
+        let gpu = |vram_mb| Gpu {
+            vram_mb,
+            ..Default::default()
+        };
+        let two = Hardware {
+            gpus: vec![gpu(24576), gpu(12288), gpu(512)],
+            ..Default::default()
+        };
+        assert_eq!((two.vram_mb(), two.text_vram_mb()), (24576, 24576));
+        let two = two.shared();
+        assert_eq!((two.vram_mb(), two.text_vram_mb()), (24576, 36864));
+        let one = Hardware {
+            gpus: vec![gpu(8192), gpu(512)],
+            ..Default::default()
+        };
+        assert_eq!(one.shared().text_vram_mb(), 8192);
     }
 }

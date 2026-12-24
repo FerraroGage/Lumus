@@ -94,7 +94,8 @@ function HubDialog({ onClose }: { onClose: () => void }) {
   const [role, setRole] = useState<Role>("chat");
   const [err, setErr] = useState("");
   const o = overview.value!;
-  const room = Math.max(o.hardware.gpus[0]?.vramMb ?? 0, 0);
+  const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048);
+  const room = (o.settings.cards === "share" ? cards : cards.slice(0, 1)).reduce((n, g) => n + g.vramMb, 0);
   useEffect(() => {
     setErr("");
     let on = true;
@@ -150,7 +151,7 @@ export function ModelsPage() {
   const [hub, setHub] = useState(false);
   const [file, setFile] = useState<string | null>(null);
   const t = tab.value;
-  const g = o.hardware.gpus[0];
+  const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048);
   const order = { great: 0, slow: 1, no: 2 };
   const list = models.value
     .filter((m) => (t === "all" ? true : t === "mine" ? m.installed || !!downloadOf(m.id) : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
@@ -168,7 +169,7 @@ export function ModelsPage() {
     <div class="page">
       <header class="page-head">
         <h1>Models</h1>
-        <p>{g && g.vramMb >= 2048 ? `${g.name}, ${gb(g.vramMb)}` : "No separate graphics card"}, {gb(o.hardware.ramMb)} memory{o.freeSpace !== null && `, ${size(o.freeSpace)} free on disk`}</p>
+        <p>{cards.length ? cards.map((g) => `${g.name}, ${gb(g.vramMb)}`).join(" and ") : "No separate graphics card"}, {gb(o.hardware.ramMb)} memory{o.freeSpace !== null && `, ${size(o.freeSpace)} free on disk`}</p>
         <span class="grow" />
         <Button icon="file" onClick={() => void pick()}>Add a file</Button>
         <Button icon="search" onClick={() => setHub(true)}>Find on Hugging Face</Button>

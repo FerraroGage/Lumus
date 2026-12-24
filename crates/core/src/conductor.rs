@@ -435,14 +435,14 @@ async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> 
 fn choices(core: &Core, role: Role, uncensored: bool) -> Vec<Choice> {
     let dir = core.settings().models_dir;
     let all = core.models();
-    crate::catalog::offer(&all, &core.hw, role, uncensored, |m| m.installed(&dir))
+    crate::catalog::offer(&all, &core.hw(), role, uncensored, |m| m.installed(&dir))
         .into_iter()
         .map(|m| Choice {
             id: m.id.clone(),
             name: m.name.clone(),
             summary: m.summary.clone(),
             size: m.size(),
-            fit: m.fit(&core.hw),
+            fit: m.fit(&core.hw()),
             uncensored: m.uncensored,
         })
         .collect()
@@ -466,7 +466,7 @@ fn offer(t: &mut Turn, role: Role, plan: Plan) {
                 name: m.name.clone(),
                 summary: m.summary.clone(),
                 size: m.size(),
-                fit: m.fit(&core.hw),
+                fit: m.fit(&core.hw()),
                 uncensored: m.uncensored,
             });
         }

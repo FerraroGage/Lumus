@@ -586,3 +586,19 @@ async fn rewrites_its_own_prompt_only_when_allowed_and_agreed() {
     w.core.set_settings(s).await.unwrap();
     assert_eq!(w.core.settings().chat_prompt, "");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_the_best_card_first() {
+    let e = lumus_core::engines::Installed {
+        engine: lumus_core::engines::Engine::Text,
+        tag: "test".into(),
+        backend: lumus_core::settings::Backend::Cuda,
+        exe: engine(),
+    };
+    let cards = lumus_core::cards::find(&e, 5).await;
+    let numbers: Vec<_> = cards.iter().map(|c| (c.0, c.1.as_str())).collect();
+    assert_eq!(
+        numbers,
+        [("CUDA_VISIBLE_DEVICES", "2"), ("CUDA_VISIBLE_DEVICES", "0")]
+    );
+}

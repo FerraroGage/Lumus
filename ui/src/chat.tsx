@@ -123,7 +123,7 @@ function Offer({ p, chat, message }: { p: Extract<Part, { type: "offer" }>; chat
 
 /** One helper's part of a job. What it handed back can be opened. */
 const Step = ({ p }: { p: Extract<Part, { type: "step" }> }) => (
-  <details class={`tool step ${p.status}`}>
+  <details class={`tool step ${p.status}`} open={p.job === "chat" && p.status === "done"}>
     <summary class="tool-head">
       <span class="tool-title">{p.title}</span>
       <span class="step-by">{p.model}</span>

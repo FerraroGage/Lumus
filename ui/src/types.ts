@@ -14,7 +14,7 @@ export interface Settings {
   theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
   context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: "auto" | "always" | "never"; instructions: string; chatPrompt: string; codePrompt: string;
-  can: Can; team: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
+  can: Can; team: boolean; cards: "share" | "apart" | "one"; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
   gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; setupDone: boolean;
 }
 export interface Picks { conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null }

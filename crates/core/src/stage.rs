@@ -1,6 +1,7 @@
 //! Holds the one text model that is loaded. Requests share it; asking for a
 //! different model waits for them to finish, then swaps.
 
+use crate::cards::Only;
 use crate::catalog::{FileKind, Model};
 use crate::engines::Installed;
 use crate::proc;
@@ -19,6 +20,7 @@ use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 type Tail = Arc<Mutex<VecDeque<String>>>;
 
 pub struct Loaded {
+    only: Option<Only>,
     pub model: String,
     pub name: String,
     pub context: u32,
@@ -77,6 +79,7 @@ impl Stage {
         engine: &Installed,
         models_dir: &Path,
         context: u32,
+        only: Option<&Only>,
         on_load: impl Fn(&str),
     ) -> Result<Lease> {
         *self.last_used.lock() = Instant::now();
@@ -85,7 +88,9 @@ impl Stage {
         } else {
             context
         };
-        let fits = |l: &Loaded| l.model == m.id && l.context >= context && l.alive();
+        let fits = |l: &Loaded| {
+            l.model == m.id && l.context >= context && l.only.as_ref() == only && l.alive()
+        };
         let r = self.slot.clone().read_owned().await;
         if r.as_ref().is_some_and(fits) {
             return Ok(OwnedRwLockReadGuard::map(r, |s| {
@@ -98,7 +103,7 @@ impl Stage {
         if !w.as_ref().is_some_and(fits) {
             on_load(&m.name);
             self.stop(&mut w).await;
-            let l = start(m, engine, models_dir, context).await?;
+            let l = start(m, engine, models_dir, context, only).await?;
             *self.current.lock() = Some((l.model.clone(), l.name.clone()));
             *w = Some(l);
         }
@@ -165,7 +170,13 @@ fn watch(r: impl tokio::io::AsyncRead + Unpin + Send + 'static, tail: Tail) {
     });
 }
 
-async fn start(m: &Model, engine: &Installed, models_dir: &Path, context: u32) -> Result<Loaded> {
+async fn start(
+    m: &Model,
+    engine: &Installed,
+    models_dir: &Path,
+    context: u32,
+    only: Option<&Only>,
+) -> Result<Loaded> {
     let weights = m
         .path_of(FileKind::Model, models_dir)
         .context("This model has no weights file")?;
@@ -192,6 +203,9 @@ async fn start(m: &Model, engine: &Installed, models_dir: &Path, context: u32) -
     ]);
     // The key goes through the environment so it does not show in the process list.
     cmd.env("LLAMA_API_KEY", &key);
+    if let Some((var, card)) = only {
+        cmd.env(var, card);
+    }
     if engine.backend == Backend::Cpu {
         cmd.args(["-ngl", "0"]);
     }
@@ -250,6 +264,7 @@ async fn start(m: &Model, engine: &Installed, models_dir: &Path, context: u32) -
     }
     tracing::info!("loaded {} in {:.1}s", m.id, began.elapsed().as_secs_f32());
     Ok(Loaded {
+        only: only.cloned(),
         model: m.id.clone(),
         name: m.name.clone(),
         context,

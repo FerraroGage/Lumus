@@ -1,3 +1,4 @@
+pub mod cards;
 pub mod catalog;
 pub mod claude;
 pub mod conductor;
@@ -141,6 +142,9 @@ pub struct Core {
     /// For the engines on this machine.
     pub local: reqwest::Client,
     pub stage: Stage,
+    /// Cards as the engine counts them, asked once for each kind of engine.
+    cards: tokio::sync::Mutex<Option<(settings::Backend, Vec<cards::Only>)>>,
+    painting: tokio::sync::Mutex<()>,
     settings: RwLock<Settings>,
     catalog: RwLock<Catalog>,
     sink: Sink,
@@ -213,6 +217,8 @@ impl Core {
             http: downloads::client(),
             local: stage::local_client(),
             stage: Stage::default(),
+            cards: Default::default(),
+            painting: Default::default(),
             catalog: RwLock::new(Catalog::load(&paths)),
             settings: RwLock::new(settings),
             sink: Box::new(sink),
@@ -294,7 +300,12 @@ impl Core {
             .with_context(|| format!("Could not use the folder {}", s.models_dir.display()))?;
         s.save(&self.paths)?;
         let backend_changed = old.backend != s.backend;
+        let cards_changed = old.cards != s.cards;
         *self.settings.write() = s;
+        if cards_changed {
+            // A model that is answering finishes first and moves with the next message.
+            self.stage.unload_if_idle(Duration::ZERO).await;
+        }
         if backend_changed {
             for e in Engine::ALL {
                 if engines::installed(&self.paths, e).is_some() {
@@ -344,6 +355,7 @@ impl Core {
     /// The user's choice for a job if it is installed, otherwise the best installed stand-in.
     pub fn pick(&self, role: Role) -> Result<Model> {
         let s = self.settings();
+        let hw = self.hw();
         let c = self.catalog.read();
         let ready: Vec<&Model> = c
             .models
@@ -365,7 +377,7 @@ impl Core {
             .or_else(|| {
                 ready
                     .iter()
-                    .find(|m| m.has(role) && m.fit(&self.hw) == Fit::Great)
+                    .find(|m| m.has(role) && m.fit(&hw) == Fit::Great)
             })
             .or_else(|| ready.iter().find(|m| m.has(role)))
             .or_else(|| ready.iter().find(|m| suits(m)));
@@ -412,9 +424,10 @@ impl Core {
         };
         let e = self.need_engine(Engine::Text, chat).await?;
         let s = self.settings();
+        let only = self.card_for(&e, false).await;
         let l = self
             .stage
-            .acquire(&m, &e, &s.models_dir, ctx, |name| {
+            .acquire(&m, &e, &s.models_dir, ctx, only.as_ref(), |name| {
                 if let Some(c) = chat {
                     self.status(c, &format!("Loading {name}"));
                 }
@@ -422,6 +435,36 @@ impl Core {
             .await?;
         self.emit(Event::Changed);
         Ok(l)
+    }
+
+    /// The PC as models see it with the current settings.
+    pub fn hw(&self) -> hardware::Hardware {
+        match self.settings().cards {
+            settings::Cards::Share => self.hw.clone().shared(),
+            _ => self.hw.clone(),
+        }
+    }
+
+    /// The one card an engine is held to, or none to leave the choice to the engine.
+    async fn card_for(&self, e: &Installed, picture: bool) -> Option<cards::Only> {
+        let how = self.settings().cards;
+        let count = self.hw.cards().count();
+        if how == settings::Cards::Share || count < 2 {
+            return None;
+        }
+        // Only the text engine can list the cards; both count them the same way.
+        let text = engines::installed(&self.paths, Engine::Text)?;
+        if text.backend != e.backend {
+            return None;
+        }
+        let mut known = self.cards.lock().await;
+        if known.as_ref().is_none_or(|k| k.0 != text.backend) {
+            let found = cards::find(&text, self.hw.gpus.len() + 2).await;
+            *known = Some((text.backend, found));
+        }
+        let list = &known.as_ref()?.1;
+        let n = usize::from(picture && how == settings::Cards::Apart);
+        (list.len() > 1).then(|| list[n].clone())
     }
 
     /// Engines are fetched the first time they are needed.
@@ -468,9 +511,19 @@ impl Core {
         if let Some(c) = &chat {
             self.status(c, "Waiting for the graphics card");
         }
-        let guard = tokio::select! {
+        let _one = tokio::select! {
             _ = cancel.cancelled() => bail!("stopped"),
-            g = self.stage.clear() => g,
+            g = self.painting.lock() => g,
+        };
+        let only = self.card_for(&e, true).await;
+        // With a card to itself the picture does not have to wait for the text model to leave.
+        let guard = if only.is_some() && self.settings().cards == settings::Cards::Apart {
+            None
+        } else {
+            tokio::select! {
+                _ = cancel.cancelled() => bail!("stopped"),
+                g = self.stage.clear() => Some(g),
+            }
         };
         self.emit(Event::Changed);
         if let Some(c) = &chat {
@@ -480,7 +533,8 @@ impl Core {
         let vram = if e.backend == settings::Backend::Cpu {
             0
         } else {
-            self.hw.vram_mb().max(1)
+            let second = self.hw.cards().nth(1).filter(|_| guard.is_none());
+            second.map_or(self.hw.vram_mb(), |g| g.vram_mb).max(1)
         };
         let i = images::draw(
             &self.paths,
@@ -489,6 +543,7 @@ impl Core {
             &r,
             &s.models_dir,
             vram,
+            only.as_ref(),
             cancel,
             |step, steps| {
                 if let (Some(c), true) = (&chat, step > 0) {
@@ -668,18 +723,19 @@ impl Core {
 
     pub fn overview(&self) -> Overview {
         let s = self.settings();
+        let hw = self.hw();
         let c = self.catalog.read();
         let id = |r: Role| self.pick(r).ok().map(|m| m.id);
         Overview {
             version: env!("CARGO_PKG_VERSION").into(),
-            hardware: self.hw.clone(),
+            hardware: hw.clone(),
             models: c
                 .models
                 .iter()
                 .map(|m| ModelView {
                     size: m.size(),
                     need_mb: m.need_mb(),
-                    fit: m.fit(&self.hw),
+                    fit: m.fit(&hw),
                     installed: m.installed(&s.models_dir),
                     model: m.clone(),
                 })
@@ -697,8 +753,8 @@ impl Core {
                 video: id(Role::Video),
                 speech: id(Role::Speech),
             },
-            starter: catalog::recommend(&c.models, &self.hw, false),
-            starter_uncensored: catalog::recommend(&c.models, &self.hw, true),
+            starter: catalog::recommend(&c.models, &hw, false),
+            starter_uncensored: catalog::recommend(&c.models, &hw, true),
             free_space: hardware::free_space(&s.models_dir),
             can_see: conductor::can_see(self),
             chat_prompt: conductor::CHAT_PROMPT,
