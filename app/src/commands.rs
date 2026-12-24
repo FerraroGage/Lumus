@@ -5,6 +5,7 @@ use lumus_core::images::{self, ImageRequest};
 use lumus_core::settings::Settings;
 use lumus_core::store::{self, Chat, ChatInfo, ImageInfo};
 use lumus_core::update::{self, Update};
+use lumus_core::Route;
 use lumus_core::{
     engines::Engine, tools, CancellationToken, Core, Decision, Event, HubPick, Overview,
 };

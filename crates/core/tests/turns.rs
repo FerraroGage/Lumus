@@ -16,12 +16,15 @@ struct World {
     rx: UnboundedReceiver<Event>,
 }
 
+/// Cargo has changed where it puts test programs, so this looks upwards for the examples folder.
 fn engine() -> PathBuf {
-    let mut p = std::env::current_exe().unwrap();
-    p.pop();
-    p.pop();
-    p.join("examples")
-        .join(format!("stand_in_engine{}", std::env::consts::EXE_SUFFIX))
+    let name = format!("stand_in_engine{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe()
+        .unwrap()
+        .ancestors()
+        .map(|d| d.join("examples").join(&name))
+        .find(|p| p.is_file())
+        .expect("the stand-in engine is built with the tests")
 }
 
 async fn world() -> World {

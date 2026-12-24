@@ -12,7 +12,7 @@ import { FIT, Progress } from "./models";
 import { ProjectPanel } from "./project";
 import type { Message, Part, Role } from "./types";
 
-type Route = "auto" | Role;
+type Route = "auto" | "team" | Role;
 const route = signal<Route>("auto");
 const drafts = new Map<string, string>();
 export const panelOpen = signal(true);
@@ -57,6 +57,7 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
   const waiting = p.status === "waiting";
   const [show, setShow] = useState(false);
   const cmd = p.name === "run_command";
+  const self = p.name === "change_prompt";
   const change = p.diff !== null && !cmd;
   const open = show || waiting;
   const lines = change ? p.diff!.split("\n") : [];
@@ -83,9 +84,9 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
       )}
       {waiting && (
         <div class="ask">
-          <span>{cmd ? "Run this command on your PC?" : "Save this change?"}</span>
+          <span>{cmd ? "Run this command on your PC?" : self ? "Follow these instructions from now on?" : "Save this change?"}</span>
           <Button small kind="primary" onClick={() => say("allow")}>{cmd ? "Run it" : "Save"}</Button>
-          <Button small onClick={() => say("always")}>{cmd ? "Always run this one" : "Save all in this chat"}</Button>
+          {!self && <Button small onClick={() => say("always")}>{cmd ? "Always run this one" : "Save all in this chat"}</Button>}
           <Button small kind="quiet" onClick={() => say("deny")}>No</Button>
         </div>
       )}
@@ -120,7 +121,19 @@ function Offer({ p, chat, message }: { p: Extract<Part, { type: "offer" }>; chat
   );
 }
 
-const WHO: Record<Role, [string, "chat" | "file" | "images" | "video" | "speech"]> = { chat: ["Answering", "chat"], code: ["Coding", "file"], image: ["Drawing", "images"], video: ["Filming", "video"], speech: ["Reading aloud", "speech"] };
+/** One helper's part of a job. What it handed back can be opened. */
+const Step = ({ p }: { p: Extract<Part, { type: "step" }> }) => (
+  <details class={`tool step ${p.status}`}>
+    <summary class="tool-head">
+      <span class="tool-title">{p.title}</span>
+      <span class="step-by">{p.model}</span>
+      {p.status === "running" ? <span class="lamp" aria-label="Working" /> : p.status === "failed" ? <span class="tool-state">Failed</span> : <Icon name="check" size={14} />}
+    </summary>
+    {p.output && <div class="tool-body"><Markdown text={p.output} /></div>}
+  </details>
+);
+
+const WHO: Record<Role | "team", [string, "chat" | "file" | "images" | "video" | "speech" | "team"]> = { team: ["Team led", "team"], chat: ["Answering", "chat"], code: ["Coding", "file"], image: ["Drawing", "images"], video: ["Filming", "video"], speech: ["Reading aloud", "speech"] };
 const PartView = ({ p, live, chat, message }: { p: Part; live: boolean; chat: string; message: string }) => {
   const [big, setBig] = useState(false);
   switch (p.type) {
@@ -135,8 +148,10 @@ const PartView = ({ p, live, chat, message }: { p: Part; live: boolean; chat: st
       );
     case "handoff":
       return (
-        <div class="handoff"><Icon name={WHO[p.to][1]} size={16} />{WHO[p.to][0]} with {p.model}</div>
+        <div class="handoff"><Icon name={WHO[p.to][1]} size={16} />{WHO[p.to][0]} {p.to === "team" ? "by" : "with"} {p.model}</div>
       );
+    case "step":
+      return <Step p={p} />;
     case "offer":
       return <Offer p={p} chat={chat} message={message} />;
     case "tool":
@@ -181,7 +196,7 @@ const MessageView = memo(({ m, live, last, chat }: { m: Message; live: boolean; 
   );
 }, (a, b) => a.m === b.m && a.live === b.live && a.last === b.last);
 
-const ROUTES: { value: Route; label: string }[] = [{ value: "auto", label: "Auto" }, { value: "chat", label: "Chat" }, { value: "code", label: "Code" }, { value: "image", label: "Picture" }, { value: "video", label: "Video" }, { value: "speech", label: "Read aloud" }];
+const ROUTES: { value: Route; label: string }[] = [{ value: "auto", label: "Auto" }, { value: "chat", label: "Chat" }, { value: "code", label: "Code" }, { value: "image", label: "Picture" }, { value: "video", label: "Video" }, { value: "speech", label: "Read aloud" }, { value: "team", label: "Team" }];
 
 const IDEAS: { icon: "file" | "images" | "video" | "speech" | "chat"; title: string; text: string }[] = [
   { icon: "file", title: "Make a game", text: "Make a game where I land a small rocket on moving platforms. Fuel runs out, the wind picks up each level, and it keeps my best score." },
@@ -229,7 +244,7 @@ function Composer() {
     const p = (await open({ multiple: true, title: "Attach files" })) as string[] | null;
     if (p) setFiles([...files, ...p.filter((x) => !files.includes(x))].slice(0, 8));
   };
-  const pick = route.value === "auto" ? null : byId(route.value === "chat" ? o.inUse.conductor : route.value === "code" ? o.inUse.coder : o.inUse[route.value]);
+  const pick = route.value === "auto" ? null : byId(route.value === "team" ? o.settings.teamLead ?? o.inUse.conductor : route.value === "chat" ? o.inUse.conductor : route.value === "code" ? o.inUse.coder : o.inUse[route.value]);
 
   return (
     <div class="composer-wrap">
@@ -244,7 +259,7 @@ function Composer() {
           onInput={(e) => change(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void go(); } }} />
         <div class="composer-bar">
-          <select aria-label="Who answers" title="Auto sends your message to the right model" value={route.value} onChange={(e) => (route.value = e.currentTarget.value as Route)}>{ROUTES.map((r) => <option value={r.value}>{r.label}</option>)}</select>
+          <select aria-label="Who answers" title="Auto sends your message to the right model. Team has one model split the job between several." value={route.value} onChange={(e) => (route.value = e.currentTarget.value as Route)}>{ROUTES.map((r) => <option value={r.value}>{r.label}</option>)}</select>
           <IconButton icon="clip" label="Attach files" onClick={() => void attach()} />
           <button type="button" class={`folder${project ? " on" : ""}`} onClick={() => void attachProject()} title={project ?? "Choose a folder to work in"} disabled={working}>
             <Icon name="folder" size={16} /><span>{project ? base(project) : "Open folder"}</span>

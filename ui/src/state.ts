@@ -93,13 +93,13 @@ export function newChat(project: string | null = null) {
   setTimeout(() => document.getElementById("composer")?.focus(), 0);
 }
 
-export async function send(text: string, files: string[], route: Role | null): Promise<boolean> {
+export async function send(text: string, files: string[], route: Role | "team" | null): Promise<boolean> {
   const c = await act<Chat>("send", { chat: current.value?.id ?? null, text, files, project: current.value ? null : pendingProject.value, route });
   if (!c) return false;
   started(c);
   return true;
 }
-export async function retry(route: Role | null = null) {
+export async function retry(route: Role | "team" | null = null) {
   const id = current.value?.id;
   const c = id && (await act<Chat>("retry", { chat: id, route }));
   if (c) started(c);

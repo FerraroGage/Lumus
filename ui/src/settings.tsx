@@ -3,11 +3,19 @@ import { useState } from "preact/hooks";
 import { open } from "@tauri-apps/plugin-dialog";
 import { act, call, overview, refresh, saveSettings, toast, update, updateReady } from "./state";
 import { Button, Choice, confirm, copy, Dialog, Field, Switch } from "./ui";
-import type { Backend, Update } from "./types";
+import type { Backend, Can, Update } from "./types";
 
 const Line = ({ name, text, children }: { name: string; text?: ComponentChildren; children: ComponentChildren }) => (
   <div class="line"><div><b>{name}</b>{text && <p>{text}</p>}</div><div class="line-act">{children}</div></div>
 );
+const CAN: { key: keyof Can; name: string; text: string }[] = [
+  { key: "editFiles", name: "Change files", text: "Only inside the folder a chat works in." },
+  { key: "runCommands", name: "Run commands", text: "It still asks you before each one." },
+  { key: "draw", name: "Make pictures", text: "" },
+  { key: "film", name: "Make videos", text: "" },
+  { key: "speak", name: "Read aloud", text: "" },
+  { key: "changePrompt", name: "Change its own system prompt", text: "Tell it in a chat how to behave from now on. It writes the new prompt and you approve it." },
+];
 const CTX = [8192, 16384, 32768, 65536, 131072];
 const Ctx = ({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) => (
   <select aria-label={label} value={value} onChange={(e) => onChange(Number(e.currentTarget.value))}>
@@ -34,6 +42,20 @@ export function SettingsPage() {
     if (!u) toast("You have the newest version.");
   };
   const u = update.value;
+  const texts = o.models.filter((m) => m.installed && m.roles.some((r) => r === "chat" || r === "code"));
+  const helpers = o.models.filter((m) => m.installed);
+  const helps = (id: string) => !s.teamHelpers.length || s.teamHelpers.includes(id);
+  const setHelper = (id: string, on: boolean) => {
+    const now = helpers.filter((m) => (m.id === id ? on : helps(m.id))).map((m) => m.id);
+    if (!now.length) return toast("The lead needs at least one helper.", true);
+    void saveSettings({ teamHelpers: now.length === helpers.length ? [] : now });
+  };
+  const prompt = (name: string, text: string, own: string, original: string, save: (v: string) => void) => (
+    <div class="line tall">
+      <div class="line-top"><div><b>{name}</b><p>{text}</p></div>{own && <Button small onClick={() => confirm("Put the original back?", "Your version will be lost.", "Put back original", () => save(""))}>Put back original</Button>}</div>
+      <Field area rows={8} label={name} value={own || original} onSave={save} />
+    </div>
+  );
   return (
     <div class="page settings">
       <header class="page-head"><h1>Settings</h1></header>
@@ -45,6 +67,21 @@ export function SettingsPage() {
         <Line name="Voice" text="Used when you ask to hear something."><select aria-label="Voice" value={s.voice} onChange={(e) => void saveSettings({ voice: Number(e.currentTarget.value) })}>{Array.from({ length: 10 }, (_, i) => <option value={i}>{i < 5 ? `Woman ${i + 1}` : `Man ${i - 4}`}</option>)}</select></Line>
         <Line name="New projects go in" text={<span class="selectable">{s.projectsDir}</span>}><Button small onClick={() => void folder("projectsDir")}>Change</Button></Line>
         <div class="line tall"><div><b>Your instructions</b><p>Added to every chat. For example, how you like answers or which language to code in.</p></div><Field area label="Your instructions" value={s.instructions} onSave={(instructions) => void saveSettings({ instructions })} /></div>
+      </section>
+      <section>
+        <h2>What the AI can do</h2>
+        {CAN.map((c) => <Line name={c.name} text={c.text || undefined}><Switch label={c.name} on={s.can[c.key]} onChange={(on) => void saveSettings({ can: { ...s.can, [c.key]: on } })} /></Line>)}
+      </section>
+      <section>
+        <h2>System prompts</h2>
+        {prompt("Chat", "What the chat model is told before every conversation.", s.chatPrompt, o.chatPrompt, (chatPrompt) => void saveSettings({ chatPrompt }))}
+        {prompt("Coding", "What the coding model is told. Take care: it relies on this to use its tools.", s.codePrompt, o.codePrompt, (codePrompt) => void saveSettings({ codePrompt }))}
+      </section>
+      <section>
+        <h2>Team</h2>
+        <Line name="Use a team for big jobs" text="One model plans the work, gives each part to the model that suits it, checks the results and asks for repairs. Slower than a single model. You can always start one yourself by picking Team under the message box."><Switch label="Use a team for big jobs" on={s.team} onChange={(team) => void saveSettings({ team })} /></Line>
+        <Line name="Lead model" text="Pick your strongest one. It does the planning and checking."><select aria-label="Lead model" value={s.teamLead ?? ""} onChange={(e) => void saveSettings({ teamLead: e.currentTarget.value || null })}><option value="">Same as chat</option>{texts.map((m) => <option value={m.id}>{m.name}</option>)}</select></Line>
+        {helpers.length > 0 && <div class="line tall"><div><b>Helpers</b><p>Models the lead may give work to.</p></div><div class="helpers">{helpers.map((m) => <label><input type="checkbox" checked={helps(m.id)} onChange={(e) => { setHelper(m.id, e.currentTarget.checked); e.currentTarget.checked = helps(m.id); }} />{m.name}</label>)}</div></div>}
       </section>
       <section>
         <h2>Performance</h2>

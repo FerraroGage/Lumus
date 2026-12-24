@@ -9,10 +9,12 @@ export interface Model {
   image: { steps: number; cfg: number; width: number; height: number } | null;
   size: number; needMb: number; fit: Fit; installed: boolean;
 }
+export interface Can { editFiles: boolean; runCommands: boolean; draw: boolean; film: boolean; speak: boolean; changePrompt: boolean }
 export interface Settings {
   theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
-  context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: "auto" | "always" | "never"; instructions: string; idleMinutes: number;
+  context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: "auto" | "always" | "never"; instructions: string; chatPrompt: string; codePrompt: string;
+  can: Can; team: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
   gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; setupDone: boolean;
 }
 export interface Picks { conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null }
@@ -26,14 +28,15 @@ export interface Overview {
   settings: Settings; models: Model[];
   engines: { engine: "text" | "image" | "speech"; tag: string; backend: Backend; exe: string }[];
   downloads: Download[]; loaded: string | null; inUse: Picks; starter: Picks; starterUncensored: Picks;
-  freeSpace: number | null; canSee: boolean; dataDir: string; gatewayError: string | null;
+  freeSpace: number | null; canSee: boolean; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null;
 }
 export interface ImageInfo { kind: "image" | "video" | "audio"; seconds: number; path: string; prompt: string; negative: string; model: string; width: number; height: number; steps: number; seed: number; created: number }
 export type ToolStatus = "running" | "waiting" | "done" | "failed" | "denied";
 export type Part =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
-  | { type: "handoff"; to: Role; model: string }
+  | { type: "handoff"; to: Role | "team"; model: string }
+  | { type: "step"; title: string; job: string; model: string; status: "running" | "done" | "failed"; output: string }
   | { type: "tool"; id: string; name: string; title: string; status: ToolStatus; output: string; diff: string | null }
   | ({ type: "image" } & ImageInfo)
   | { type: "offer"; role: Role; status: "waiting" | "downloading" | "done" | "declined"; options: { id: string; name: string; summary: string; size: number; fit: Fit; uncensored: boolean }[]; chosen: string | null; plan: object | null }

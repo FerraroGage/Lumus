@@ -94,7 +94,7 @@ export async function copy(text: string, what = "Copied.") {
 }
 
 /** Saves when the field loses focus or Enter is pressed, not on every key. */
-export function Field({ value, onSave, label, type = "text", area, ...rest }: { value: string; onSave: (v: string) => void; label: string; type?: "text" | "number" | "password"; area?: boolean; placeholder?: string; min?: number; max?: number }) {
+export function Field({ value, onSave, label, type = "text", area, ...rest }: { value: string; onSave: (v: string) => void; label: string; type?: "text" | "number" | "password"; area?: boolean; rows?: number; placeholder?: string; min?: number; max?: number }) {
   const [v, set] = useState(value);
   useEffect(() => set(value), [value]);
   const save = () => v !== value && onSave(v);
