@@ -2147,6 +2147,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "walkdir",
  "which",
  "windows 0.61.3",

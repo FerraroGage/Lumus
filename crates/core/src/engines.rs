@@ -179,7 +179,10 @@ pub fn choose<'a>(
         let want = key(&name);
         let rt: Vec<&Asset> = assets
             .iter()
-            .filter(|a| a.name.to_lowercase().starts_with("cudart"))
+            .filter(|a| {
+                let n = a.name.to_lowercase();
+                n.starts_with("cudart") && os_words.iter().any(|w| n.contains(w))
+            })
             .collect();
         let hit = rt.iter().find(|a| {
             a.name
@@ -336,10 +339,7 @@ async fn speech_assets(http: &reqwest::Client, os: &str, arch: &str) -> Result<V
 
 /// Folders with libraries the engine needs that are not beside it.
 pub fn library_dirs(i: &Installed) -> Vec<PathBuf> {
-    let Some(top) = i.exe.ancestors().find(|d| d.join("sherpa_onnx").is_dir()) else {
-        return vec![];
-    };
-    vec![top.join("sherpa_onnx").join("lib")]
+    libraries_of(&i.exe).into_iter().collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -396,8 +396,11 @@ async fn unpack(
             .context("The engine download could not be unpacked")?;
         tokio::fs::remove_file(&file).await.ok();
     }
-    let exe = find_exe(&dir, engine)
+    let mut exe = find_exe(&dir, engine)
         .context("The engine download did not contain the program it should")?;
+    if cfg!(windows) && engine == Engine::Speech {
+        exe = beside_libraries(exe)?;
+    }
     let i = Installed {
         engine,
         tag,
@@ -420,6 +423,22 @@ async fn unpack(
         }
     }
     Ok(i)
+}
+
+/// Windows brings its own copy of a library that the voice engine needs in another version,
+/// and prefers it to anything in PATH. Only the program's own folder comes before it.
+fn beside_libraries(exe: PathBuf) -> Result<PathBuf> {
+    let lib = libraries_of(&exe).context("The voice engine download is incomplete")?;
+    let to = lib.join(exe.file_name().context("bad program name")?);
+    if to != exe {
+        std::fs::copy(&exe, &to)?;
+    }
+    Ok(to)
+}
+
+fn libraries_of(exe: &Path) -> Option<PathBuf> {
+    let top = exe.ancestors().find(|d| d.join("sherpa_onnx").is_dir())?;
+    Some(top.join("sherpa_onnx").join("lib"))
 }
 
 fn find_exe(dir: &Path, engine: Engine) -> Option<PathBuf> {
@@ -487,6 +506,7 @@ mod tests {
     #[test]
     fn picks_text_engine() {
         let v = a(&[
+            "cudart-llama-b9000-bin-ubuntu-cuda-12.8-x64.tar.gz",
             "cudart-llama-bin-win-cuda-12.4-x64.zip",
             "cudart-llama-bin-win-cuda-13.1-x64.zip",
             "llama-b9000-bin-win-cuda-12.4-x64.zip",
@@ -565,6 +585,22 @@ mod tests {
             n(Backend::Cpu, "linux"),
             ["sd-master-abc-bin-Linux-Ubuntu-24.04-x86_64.zip"]
         );
+    }
+
+    #[test]
+    fn voice_engine_moves_to_its_libraries() {
+        let t = tempfile::tempdir().unwrap();
+        let lib = t.path().join("sherpa_onnx/lib");
+        let bin = t.path().join("bin-2.0.data/data/Scripts");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("tts.exe"), "x").unwrap();
+        let exe = beside_libraries(bin.join("tts.exe")).unwrap();
+        assert_eq!(exe, lib.join("tts.exe"));
+        assert!(exe.is_file());
+        // Doing it again must not empty the file.
+        assert_eq!(beside_libraries(exe.clone()).unwrap(), exe);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"x");
     }
 
     #[test]

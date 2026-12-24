@@ -202,7 +202,9 @@ impl Model {
         }
         let room = vram + ram.saturating_sub(4500);
         if need > room {
-            return Fit::No;
+            // On a small PC the weights can stay on the disk and be read as they are needed.
+            let squeezes = ram < 12_000 && total <= room;
+            return if squeezes { Fit::Slow } else { Fit::No };
         }
         if self.moe && vram >= 6000 && need <= vram * 5 / 2 {
             return Fit::Great;
@@ -429,6 +431,17 @@ mod tests {
             let u = c.get(u.conductor.as_deref().unwrap()).unwrap();
             assert!(u.uncensored, "no uncensored conductor for {v}/{r}");
         }
+    }
+
+    #[test]
+    fn a_small_pc_still_gets_a_chat() {
+        let c = builtin();
+        let mut small = hw(0, 8);
+        // Windows keeps part of the memory for itself.
+        small.ram_mb = 7900;
+        let s = recommend(&c.models, &small, false);
+        assert!(s.conductor.is_some() && s.coder.is_some() && s.speech.is_some());
+        assert!(recommend(&c.models, &small, true).conductor.is_some());
     }
 
     #[test]
