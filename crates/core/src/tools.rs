@@ -1,6 +1,7 @@
 //! File tools for the coding model. Everything stays inside the project folder.
 
 use crate::paths::{write_atomic, Paths};
+use crate::settings::Can;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,7 +23,25 @@ pub const SKIP: &[&str] = &[
 ];
 const MAX_READ: usize = 48_000;
 
-pub fn specs() -> Value {
+/// Offers only what the settings allow, so a model does not plan around a tool it cannot use.
+pub fn specs(can: &Can) -> Value {
+    let mut all = every();
+    if let Some(a) = all.as_array_mut() {
+        a.retain(|t| allowed(can, t["function"]["name"].as_str().unwrap_or("")));
+    }
+    all
+}
+
+pub fn allowed(can: &Can, tool: &str) -> bool {
+    match tool {
+        "write_file" | "edit_file" | "delete_file" => can.edit_files,
+        "make_image" => can.edit_files && can.draw,
+        "run_command" => can.run_commands,
+        _ => true,
+    }
+}
+
+fn every() -> Value {
     let f = |name: &str, desc: &str, props: Value, req: &[&str]| json!({"type":"function","function":{"name":name,"description":desc,"parameters":{"type":"object","properties":props,"required":req}}});
     let path = json!({"type":"string","description":"Path relative to the project folder"});
     json!([
@@ -230,6 +249,13 @@ pub struct Change {
     pub diff: String,
     pub added: usize,
     pub removed: usize,
+}
+
+pub fn diff(before: &str, after: &str) -> String {
+    similar::TextDiff::from_lines(before, after)
+        .unified_diff()
+        .context_radius(3)
+        .to_string()
 }
 
 fn change(root: &Path, path: PathBuf, before: &str, after: Option<String>) -> Change {

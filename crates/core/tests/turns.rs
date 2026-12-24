@@ -3,7 +3,7 @@
 use lumus_core::catalog::{Model, Role};
 use lumus_core::settings::EditMode;
 use lumus_core::store::{Chat, Message, Part};
-use lumus_core::{Core, Decision, Event};
+use lumus_core::{Core, Decision, Event, Route};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -114,7 +114,7 @@ async fn answers_a_question() {
             "How do heat pumps work?".into(),
             vec![],
             None,
-            Some(Role::Chat),
+            Some(Role::Chat.into()),
         )
         .unwrap();
     let (m, _) = w.finish(&c, Decision::Allow).await;
@@ -453,4 +453,133 @@ async fn first_message_without_any_model() {
             m.parts
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lead_model_divides_a_job() {
+    let mut w = world().await;
+    let c = w
+        .core
+        .send(
+            None,
+            "Make a game with art and a story".into(),
+            vec![],
+            None,
+            Some(Route::Team),
+        )
+        .unwrap();
+    let (m, asked) = w.finish(&c, Decision::Allow).await;
+    let steps: Vec<_> = m
+        .parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Step {
+                title,
+                job,
+                model,
+                status,
+                output,
+            } => Some((
+                title.as_str(),
+                job.as_str(),
+                model.as_str(),
+                status.as_str(),
+                output.clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let jobs: Vec<_> = steps.iter().map(|s| s.1).collect();
+    assert_eq!(jobs.len(), 3, "{:?}", m.parts);
+    assert!(steps.iter().all(|s| s.3 == "done"), "{steps:?}");
+    // The plan named models that do not exist, so each job went to one that can do it.
+    assert!(steps[0].2.contains("painter"), "{steps:?}");
+    assert!(steps[1].2.contains("maker"), "{steps:?}");
+    assert!(
+        steps[1].4.contains("index.html"),
+        "the lead is told which files there are"
+    );
+    assert!(asked > 0, "file changes are still approved by the user");
+    let saved = lumus_core::store::load_chat(&w.core.paths, &c.id).unwrap();
+    assert!(
+        saved.project.unwrap().join("assets").is_dir(),
+        "art lands in the project"
+    );
+    assert!(matches!(m.parts.last(), Some(Part::Text { .. })));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_step_gets_one_repair() {
+    let mut w = world().await;
+    let broken = w.dir.path().join("broken.gguf");
+    std::fs::write(&broken, "weights").unwrap();
+    let mut s = w.core.settings();
+    s.coder = Some(w.core.add_file(broken, Role::Code).unwrap());
+    w.core.set_settings(s).await.unwrap();
+    let c = w
+        .core
+        .send(
+            None,
+            "Make a game with art and a story".into(),
+            vec![],
+            None,
+            Some(Route::Team),
+        )
+        .unwrap();
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    let how: Vec<_> = m
+        .parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Step { status, .. } => Some(status.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(how, ["done", "failed", "done", "done"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switched_off_means_off() {
+    let mut w = world().await;
+    let mut s = w.core.settings();
+    s.can.draw = false;
+    s.can.run_commands = false;
+    w.core.set_settings(s).await.unwrap();
+    let c = w.send("Draw a night train");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert_eq!(kinds(&m), ["text"]);
+    assert!(m.text().contains("switched off"));
+    // The stand-in asks for the drawing and command tools anyway.
+    let c = w.send("Make a game");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert!(!m.parts.iter().any(|p| matches!(p, Part::Image(_))));
+    assert!(!m
+        .parts
+        .iter()
+        .any(|p| matches!(p, Part::Tool { name, .. } if name == "run_command")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rewrites_its_own_prompt_only_when_allowed_and_agreed() {
+    let mut w = world().await;
+    let ask = "Talk like a pirate from now on";
+    let c = w.send(ask);
+    w.finish(&c, Decision::Allow).await;
+    assert_eq!(w.core.settings().chat_prompt, "", "off unless switched on");
+
+    let mut s = w.core.settings();
+    s.can.change_prompt = true;
+    w.core.set_settings(s).await.unwrap();
+    let c = w.send(ask);
+    let (_, asked) = w.finish(&c, Decision::Deny).await;
+    assert_eq!((asked, w.core.settings().chat_prompt.as_str()), (1, ""));
+    let c = w.send(ask);
+    w.finish(&c, Decision::Allow).await;
+    assert!(w.core.settings().chat_prompt.contains("pirate"));
+
+    // Saving the built-in text means "use the built-in one".
+    let mut s = w.core.settings();
+    s.chat_prompt = w.core.overview().chat_prompt.into();
+    w.core.set_settings(s).await.unwrap();
+    assert_eq!(w.core.settings().chat_prompt, "");
 }

@@ -13,6 +13,7 @@ pub mod settings;
 pub mod speech;
 pub mod stage;
 pub mod store;
+pub mod team;
 pub mod tools;
 pub mod update;
 
@@ -102,6 +103,21 @@ pub enum Event {
     },
 }
 
+/// Who should answer, when the user picked instead of leaving it to the chat model.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Route {
+    Team,
+    #[serde(untagged)]
+    One(Role),
+}
+
+impl From<Role> for Route {
+    fn from(r: Role) -> Self {
+        Route::One(r)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Decision {
@@ -166,6 +182,9 @@ pub struct Overview {
     pub starter_uncensored: catalog::Starter,
     pub free_space: Option<u64>,
     pub can_see: bool,
+    /// The built-in system prompts, to show and to go back to.
+    pub chat_prompt: &'static str,
+    pub code_prompt: &'static str,
     pub data_dir: PathBuf,
     pub gateway_error: Option<String>,
 }
@@ -261,6 +280,15 @@ impl Core {
         s.context = s.context.clamp(4096, 262_144);
         s.claude_context = s.claude_context.clamp(16_384, 262_144);
         s.gateway_token = old.gateway_token.clone();
+        // A box left with the built-in text keeps following it when an update improves it.
+        for (own, built_in) in [
+            (&mut s.chat_prompt, conductor::CHAT_PROMPT),
+            (&mut s.code_prompt, conductor::CODE_PROMPT),
+        ] {
+            if own.trim() == built_in.trim() {
+                own.clear();
+            }
+        }
         s.hf_token = s.hf_token.trim().to_string();
         std::fs::create_dir_all(&s.models_dir)
             .with_context(|| format!("Could not use the folder {}", s.models_dir.display()))?;
@@ -291,6 +319,16 @@ impl Core {
 
     pub fn models(&self) -> Vec<Model> {
         self.catalog.read().models.clone()
+    }
+
+    pub fn ready_models(&self) -> Vec<Model> {
+        let dir = self.settings().models_dir;
+        let c = self.catalog.read();
+        c.models
+            .iter()
+            .filter(|m| m.installed(&dir))
+            .cloned()
+            .collect()
     }
 
     pub fn installed_model(&self, id: &str) -> Result<Model> {
@@ -663,6 +701,8 @@ impl Core {
             starter_uncensored: catalog::recommend(&c.models, &self.hw, true),
             free_space: hardware::free_space(&s.models_dir),
             can_see: conductor::can_see(self),
+            chat_prompt: conductor::CHAT_PROMPT,
+            code_prompt: conductor::CODE_PROMPT,
             data_dir: self.paths.root.clone(),
             gateway_error: self.gateway_error.lock().clone(),
             settings: s,
@@ -1154,7 +1194,7 @@ impl Core {
         text: String,
         files: Vec<PathBuf>,
         project: Option<PathBuf>,
-        route: Option<Role>,
+        route: Option<Route>,
     ) -> Result<Chat> {
         let plan = route.map(|r| conductor::plan_for(r, &text));
         let text = text.trim().to_string();
@@ -1191,7 +1231,7 @@ impl Core {
     }
 
     /// Drops the last answer and asks again.
-    pub fn retry(self: &Arc<Self>, chat: &str, route: Option<Role>) -> Result<Chat> {
+    pub fn retry(self: &Arc<Self>, chat: &str, route: Option<Route>) -> Result<Chat> {
         let mut c = store::load_chat(&self.paths, chat)?;
         while c.messages.last().is_some_and(|m| m.role != "user") {
             c.messages.pop();

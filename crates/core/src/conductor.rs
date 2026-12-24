@@ -8,7 +8,7 @@ use crate::settings::{new_id, EditMode, Thinking};
 use crate::speech::SpeechRequest;
 use crate::store::{now, save_chat, Chat, Choice, ImageInfo, MediaKind, Message, Part, Plan};
 use crate::tools;
-use crate::{Core, Decision, Event};
+use crate::{team, Core, Decision, Event, Route};
 use anyhow::{bail, Result};
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -21,13 +21,13 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_STEPS: usize = 60;
 
-const CHAT_PROMPT: &str = "You are the assistant in Lumus, an app that runs AI models on the user's own computer. Answer directly and plainly. Use Markdown when it helps. If you are not sure about something, say so.
+pub const CHAT_PROMPT: &str = "You are the assistant in Lumus, an app that runs AI models on the user's own computer. Answer directly and plainly. Use Markdown when it helps. If you are not sure about something, say so.
 
 The user can also ask in this chat for pictures, short videos, text read aloud, games and apps, changes to files on their computer, and new AI models to download. Other models handle those requests; you only see this conversation. Music and sound effects are not possible in Lumus yet, so say so if asked.";
 
 const SPEECH_PROMPT: &str = "Write exactly the words that should be spoken aloud for the user, and nothing else: no title, no notes, no stage directions, no Markdown. If the user gave the words, repeat them unchanged. If they point to something earlier in the conversation, use that text. If they ask for something new, such as a story or a greeting, write it. Write in English.";
 
-const CODE_PROMPT: &str = "You are a careful programmer working in a folder on the user's computer. Use the tools to look at files and change them; do not paste whole files into your answer.
+pub const CODE_PROMPT: &str = "You are a careful programmer working in a folder on the user's computer. Use the tools to look at files and change them; do not paste whole files into your answer.
 
 How to work:
 - In an existing project, look at the relevant files before changing them and match their style.
@@ -38,6 +38,8 @@ How to work:
 - When you need artwork, make_image can draw it. Drawing takes a while, so only use it when pictures matter.
 - After the work is done, reply with a short summary of what you made or changed and how to use it.
 - If a tool reports an error, read it and fix the cause.";
+
+const SELF_PROMPT: &str = "You are changing the standing instructions (the system prompt) of an AI assistant because its user asked for a change. You get the current instructions and the request. Reply with the complete new instructions and nothing else: no comments, no quotes, no code fence. Keep everything that the request does not affect, word for word. Write to the assistant as \"you\". If the user asks to forget or undo a change, take it out.";
 
 const ROUTE_PROMPT: &str = "You direct requests to the right specialist. Read the latest user message and choose a route:
 - \"image\": the user wants a picture, photo, drawing, logo, wallpaper or other still artwork made.
@@ -57,7 +59,11 @@ fn plan(route: &str) -> Plan {
 }
 
 /// The user picked the specialist, so their words go to it as they are.
-pub fn plan_for(r: Role, ask: &str) -> Plan {
+pub fn plan_for(r: impl Into<Route>, ask: &str) -> Plan {
+    let r = match r.into() {
+        Route::Team => return plan("team"),
+        Route::One(r) => r,
+    };
     match r {
         Role::Chat => Plan {
             hard: true,
@@ -80,6 +86,10 @@ pub fn plan_for(r: Role, ask: &str) -> Plan {
         },
     }
 }
+
+const ROUTES: [&str; 8] = [
+    "chat", "code", "image", "video", "speech", "models", "team", "self",
+];
 
 fn role_of(route: &str) -> Role {
     match route {
@@ -125,7 +135,7 @@ fn guess(ask: &str) -> Plan {
 }
 
 /// Reasoning is capped so a small model cannot circle on one question for minutes.
-fn thinking(body: &mut Value, on: bool, budget: u32) {
+pub(crate) fn thinking(body: &mut Value, on: bool, budget: u32) {
     body["chat_template_kwargs"] =
         json!({"enable_thinking": on, "reasoning_effort": if on { "medium" } else { "low" }});
     if on {
@@ -135,22 +145,22 @@ fn thinking(body: &mut Value, on: bool, budget: u32) {
 }
 
 /// Keeps the message on disk and on screen in step.
-struct Turn {
-    core: Arc<Core>,
-    chat: Chat,
-    msg: Message,
+pub(crate) struct Turn {
+    pub core: Arc<Core>,
+    pub chat: Chat,
+    pub msg: Message,
     saved: Instant,
 }
 
 impl Turn {
-    fn push(&mut self, p: Part) -> usize {
+    pub fn push(&mut self, p: Part) -> usize {
         self.msg.parts.push(p);
         let i = self.msg.parts.len() - 1;
         self.sync(i);
         i
     }
 
-    fn sync(&mut self, i: usize) {
+    pub fn sync(&mut self, i: usize) {
         self.core.emit(Event::Part {
             chat: self.chat.id.clone(),
             message: self.msg.id.clone(),
@@ -162,7 +172,7 @@ impl Turn {
         }
     }
 
-    fn append(&mut self, thinking: bool, s: &str) {
+    pub fn append(&mut self, thinking: bool, s: &str) {
         let same = match self.msg.parts.last() {
             Some(Part::Text { .. }) => !thinking,
             Some(Part::Thinking { .. }) => thinking,
@@ -234,7 +244,7 @@ pub fn title_from(text: &str) -> String {
     }
 }
 
-fn slug(s: &str) -> String {
+pub(crate) fn slug(s: &str) -> String {
     let mut out = String::new();
     for w in s
         .to_lowercase()
@@ -310,6 +320,12 @@ pub async fn run(core: Arc<Core>, chat: Chat, given: Option<Plan>, cancel: Cance
             {
                 t.tool(i, "failed", None);
             }
+            if let Part::Step { status, .. } = &mut t.msg.parts[i] {
+                if status == "running" {
+                    *status = "failed".into();
+                    t.sync(i);
+                }
+            }
         }
         if cancel.is_cancelled() {
             t.push(Part::Error {
@@ -349,9 +365,29 @@ async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> 
         return Ok(());
     }
     let role = role_of(&plan.route);
+    let can = core.settings().can;
+    let off = match plan.route.as_str() {
+        "image" if !can.draw => Some("Making pictures"),
+        "video" if !can.film => Some("Making videos"),
+        "speech" if !can.speak => Some("Reading aloud"),
+        "self" if !can.change_prompt => Some("Changing my own instructions"),
+        "code" if !can.edit_files && t.chat.project.is_none() => Some("Changing files"),
+        _ => None,
+    };
+    if let Some(what) = off {
+        t.push(Part::Text {
+            text: format!("{what} is switched off. You can switch it on in Settings, under What the AI can do."),
+        });
+        return Ok(());
+    }
     if core.pick(role).is_err() {
         offer(t, role, plan);
         return Ok(());
+    }
+    match plan.route.as_str() {
+        "team" => return team::run(t, cancel).await,
+        "self" => return change_prompt(t, cancel).await,
+        _ => {}
     }
     match role {
         Role::Image | Role::Video => {
@@ -391,7 +427,7 @@ async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> 
             Ok(())
         }
         Role::Speech => speak(t, plan, cancel).await,
-        Role::Code => code(t, cancel).await,
+        Role::Code => code(t, None, None, cancel).await.map(|_| ()),
         Role::Chat => answer(t, plan.hard, cancel).await,
     }
 }
@@ -565,7 +601,68 @@ async fn speak(t: &mut Turn, plan: Plan, cancel: &CancellationToken) -> Result<(
     Ok(())
 }
 
-async fn picture(t: &mut Turn, r: ImageRequest, cancel: &CancellationToken) -> Result<ImageInfo> {
+/// The model writes its new system prompt; nothing changes until the user has read it and agreed.
+async fn change_prompt(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
+    let core = t.core.clone();
+    let s = core.settings();
+    let now = own_or(&s.chat_prompt, CHAT_PROMPT);
+    let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
+    t.msg.model = Some(l.name.clone());
+    core.status(&t.chat.id, "Rewriting its instructions");
+    let ask = t.chat.messages.last().map(for_history).unwrap_or_default();
+    let mut body = json!({"messages": [
+        {"role": "system", "content": SELF_PROMPT},
+        {"role": "user", "content": format!("Current instructions:\n{now}\n\nRequest from the user:\n{}", tools::shorten(&ask, 6000))},
+    ], "temperature": 0.3});
+    thinking(&mut body, false, 0);
+    let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
+    drop(l);
+    let new = r.text.trim().trim_matches('`').trim().to_string();
+    if r.cut_off || new.is_empty() || new.len() > 20_000 {
+        bail!("The model did not manage to write new instructions. You can edit them yourself in Settings.");
+    }
+    if new == now.trim() {
+        t.push(Part::Text {
+            text: "My instructions already say that, so nothing was changed.".into(),
+        });
+        return Ok(());
+    }
+    let i = t.push(Part::Tool {
+        id: new_id(),
+        name: "change_prompt".into(),
+        title: "Change its own instructions".into(),
+        status: "running".into(),
+        output: String::new(),
+        diff: Some(tools::diff(now, &new)),
+    });
+    let text = if approve(t, i, cancel).await? == Decision::Deny {
+        t.tool(i, "denied", None);
+        "I left my instructions as they were."
+    } else {
+        // Read again: the settings may have changed while the question was open.
+        let mut s = core.settings();
+        s.chat_prompt = new;
+        core.set_settings(s).await?;
+        t.tool(i, "done", None);
+        "Done. I will follow this from your next message on. You can edit it or go back to the original in Settings."
+    };
+    t.push(Part::Text { text: text.into() });
+    Ok(())
+}
+
+pub(crate) fn own_or<'a>(own: &'a str, built_in: &'a str) -> &'a str {
+    if own.trim().is_empty() {
+        built_in
+    } else {
+        own
+    }
+}
+
+pub(crate) async fn picture(
+    t: &mut Turn,
+    r: ImageRequest,
+    cancel: &CancellationToken,
+) -> Result<ImageInfo> {
     t.core
         .clone()
         .draw(r, Some(t.chat.id.clone()), cancel)
@@ -596,10 +693,20 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
         "\nLatest user message:\n{}",
         tools::shorten(&last, 6000)
     ));
+    let s = core.settings();
+    let mut routes = ROUTES.to_vec();
+    routes.retain(|r| (*r != "team" || s.team) && (*r != "self" || s.can.change_prompt));
+    let mut rules = ROUTE_PROMPT.to_string();
+    if s.team {
+        rules.push_str("\nThere is one more route, \"team\": a big job with several different parts that need different specialists, for example a game with its own drawn artwork and a written story. Use it only for those; one specialist is quicker for everything else.");
+    }
+    if s.can.change_prompt {
+        rules.push_str("\nThere is one more route, \"self\": the user wants to change how you behave from now on, such as your tone, your name, your rules or your system prompt. Not for a wish about a single answer.");
+    }
     let schema = json!({
         "type": "object",
         "properties": {
-            "route": {"type": "string", "enum": ["chat", "code", "image", "video", "speech", "models"]},
+            "route": {"type": "string", "enum": routes},
             "prompt": {"type": "string"},
             "shape": {"type": "string", "enum": ["square", "wide", "tall"]},
             "seconds": {"type": "integer"},
@@ -612,7 +719,7 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
         "additionalProperties": false
     });
     let body = json!({
-        "messages": [{"role": "system", "content": ROUTE_PROMPT}, {"role": "user", "content": u}],
+        "messages": [{"role": "system", "content": rules}, {"role": "user", "content": u}],
         "temperature": 0.2, "max_tokens": 500,
         "chat_template_kwargs": {"enable_thinking": false},
         "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "strict": true, "schema": schema}},
@@ -637,18 +744,26 @@ fn parse_plan(s: &str) -> Option<Plan> {
     if !["image", "video"].contains(&p.route.as_str()) {
         p.prompt.clear();
     }
-    ["chat", "code", "image", "video", "speech", "models"]
-        .contains(&p.route.as_str())
-        .then_some(p)
+    ROUTES.contains(&p.route.as_str()).then_some(p)
 }
 
 /// Earlier turns as plain text, with tool work reduced to one line each.
-fn for_history(m: &Message) -> String {
+pub(crate) fn for_history(m: &Message) -> String {
     let mut out: Vec<String> = vec![];
     for p in &m.parts {
         match p {
             Part::Text { text } => out.push(text.clone()),
             Part::Tool { title, status, .. } => out.push(format!("[{title}: {status}]")),
+            Part::Step {
+                title,
+                job,
+                status,
+                output,
+                ..
+            } => out.push(format!(
+                "[{job} helper, {title}: {status}]\n{}",
+                tools::shorten(output, 1500)
+            )),
             Part::Image(i) if i.kind == MediaKind::Audio => out.push("[read this out loud]".into()),
             Part::Image(i) => out.push(format!("[made a {}: {}]", i.kind.word(), i.prompt)),
             Part::Offer { .. } => out.push("[offered to download a model]".into()),
@@ -692,7 +807,7 @@ fn user_content(m: &Message, vision: bool) -> Value {
     json!(pics)
 }
 
-fn history(chat: &Chat, system: String, vision: bool, budget: usize) -> Vec<Value> {
+pub(crate) fn history(chat: &Chat, system: String, vision: bool, budget: usize) -> Vec<Value> {
     let mut msgs: Vec<Value> = vec![];
     let mut used = system.len() / 3;
     for (n, m) in chat.messages.iter().rev().enumerate() {
@@ -717,7 +832,7 @@ fn history(chat: &Chat, system: String, vision: bool, budget: usize) -> Vec<Valu
     msgs
 }
 
-fn system(core: &Core, base: &str) -> String {
+pub(crate) fn system(core: &Core, base: &str) -> String {
     let s = core.settings();
     let date = time::OffsetDateTime::now_local()
         .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
@@ -732,7 +847,7 @@ fn system(core: &Core, base: &str) -> String {
     p
 }
 
-async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken) -> Result<()> {
+pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken) -> Result<()> {
     let core = t.core.clone();
     let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
     t.msg.model = Some(l.name.clone());
@@ -743,7 +858,7 @@ async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken) -> Result<
     };
     core.status(&t.chat.id, if think { "Thinking" } else { "Writing" });
     let mut body = json!({
-        "messages": history(&t.chat, system(&core, CHAT_PROMPT), l.vision, l.context as usize * 6 / 10),
+        "messages": history(&t.chat, system(&core, own_or(&core.settings().chat_prompt, CHAT_PROMPT)), l.vision, l.context as usize * 6 / 10),
     });
     thinking(&mut body, think, 2048);
     let r = llm::chat(&core.local, &l, body, cancel, |d| match d {
@@ -763,14 +878,9 @@ async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken) -> Result<
     Ok(())
 }
 
-async fn code(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
+/// Makes the folder for a chat that has none yet.
+pub(crate) fn project(t: &mut Turn) -> Result<PathBuf> {
     let core = t.core.clone();
-    let model = core.pick(Role::Code)?;
-    t.msg.model = Some(model.name.clone());
-    t.push(Part::Handoff {
-        to: "code".into(),
-        model: model.name.clone(),
-    });
     if t.chat.project.is_none() {
         let p = new_project(&core.settings().projects_dir, &t.chat.title)?;
         t.chat.project = Some(p.clone());
@@ -779,10 +889,31 @@ async fn code(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
             path: p,
         });
     }
-    let root = tools::root(t.chat.project.as_deref().expect("set above"))?;
+    tools::root(t.chat.project.as_deref().expect("set above"))
+}
+
+/// Works in the project folder until the model says it is done, and returns its last words.
+/// A lead model passes the helper to use and its share of the job.
+pub(crate) async fn code(
+    t: &mut Turn,
+    helper: Option<&str>,
+    task: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    let core = t.core.clone();
+    if helper.is_none() {
+        let model = core.pick(Role::Code)?;
+        t.msg.model = Some(model.name.clone());
+        t.push(Part::Handoff {
+            to: "code".into(),
+            model: model.name,
+        });
+    }
+    let root = project(t)?;
+    let can = core.settings().can;
     let sys = format!(
         "{}\n\nThe project folder is \"{}\". Its files:\n{}",
-        system(&core, CODE_PROMPT),
+        system(&core, own_or(&core.settings().code_prompt, CODE_PROMPT)),
         root.file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
@@ -795,7 +926,7 @@ async fn code(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
     let mut repeat: (String, usize) = Default::default();
     for step in 0..MAX_STEPS {
         // Held for one answer at a time, so drawing a picture in between can use the card.
-        let l = core.load(Role::Code, None, Some(&t.chat.id)).await?;
+        let l = core.load(Role::Code, helper, Some(&t.chat.id)).await?;
         if step == 0 {
             msgs = history(
                 &t.chat,
@@ -803,6 +934,12 @@ async fn code(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
                 l.vision,
                 ctx.min(l.context as usize) / 2,
             );
+            if let Some(task) = task {
+                msgs = vec![
+                    json!({"role": "system", "content": sys}),
+                    json!({"role": "user", "content": task}),
+                ];
+            }
         }
         compact(&mut msgs, l.context as usize * 7 / 10);
         core.status(
@@ -813,7 +950,7 @@ async fn code(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
                 "Working"
             },
         );
-        let mut body = json!({"messages": msgs, "tools": tools::specs(), "temperature": 0.6});
+        let mut body = json!({"messages": msgs, "tools": tools::specs(&can), "temperature": 0.6});
         thinking(&mut body, core.settings().thinking != Thinking::Never, 3072);
         let mut told = 0;
         let id = t.chat.id.clone();
@@ -848,7 +985,7 @@ async fn code(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
                 msgs.push(json!({"role":"user","content":"Please continue, or summarise what you did if you are finished."}));
                 continue;
             }
-            return Ok(());
+            return Ok(r.text);
         }
 
         let calls: Vec<Value> = r
@@ -955,6 +1092,9 @@ async fn use_tool(
             .map(str::to_string)
             .ok_or_else(|| anyhow::anyhow!("{k} is missing"))
     };
+    if !tools::allowed(&t.core.settings().can, name) {
+        bail!("The user has switched this off in the settings. Carry on without it.");
+    }
     let path = s("path");
     let title = match name {
         "list_files" if path.is_empty() || path == "." => "Listed files".into(),
@@ -1186,7 +1326,7 @@ fn keep(b: &parking_lot::Mutex<Vec<u8>>, new: &[u8]) {
     }
 }
 
-async fn sprite(
+pub(crate) async fn sprite(
     t: &mut Turn,
     root: &Path,
     path: &str,
@@ -1198,6 +1338,7 @@ async fn sprite(
     }
     let dest = tools::resolve_write(root, path)?;
     let r = ImageRequest {
+        model: a["model"].as_str().map(str::to_string),
         prompt: a["prompt"].as_str().unwrap_or("").into(),
         width: a["width"].as_u64().unwrap_or(0).min(2048) as u32,
         height: a["height"].as_u64().unwrap_or(0).min(2048) as u32,

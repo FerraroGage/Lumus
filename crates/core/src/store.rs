@@ -22,6 +22,16 @@ pub enum Part {
         to: String,
         model: String,
     },
+    /// One helper's share of a job that a lead model divided up.
+    Step {
+        title: String,
+        job: String,
+        model: String,
+        /// running | done | failed
+        status: String,
+        #[serde(default)]
+        output: String,
+    },
     Tool {
         id: String,
         name: String,

@@ -1,0 +1,417 @@
+//! One model leads, others do the parts they are good at. The lead plans the job, hands out
+//! the steps, reads what came back, asks for repairs once if needed, and sums it up.
+
+use crate::catalog::{Model, Role};
+use crate::conductor::{self, Turn};
+use crate::images;
+use crate::images::ImageRequest;
+use crate::llm::{self, Delta};
+use crate::settings::Thinking;
+use crate::speech::SpeechRequest;
+use crate::store::Part;
+use crate::tools;
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+const MAX_STEPS: usize = 6;
+const MAX_REPAIRS: usize = 2;
+
+const LEAD_PROMPT: &str = "You lead a team of AI models on the user's computer. Split the latest request into steps and give each step to the model that suits it best.
+
+- Use as few steps as the job needs, at most 6. One step is fine.
+- The steps run one after another, and each helper sees the results of the steps before it. Put a step after the ones it depends on.
+- A helper sees the user's request and your task, nothing else from this conversation. Write each task so it can be done without asking questions: what to make, how it fits with the other steps, and what counts as finished.
+- \"code\" steps write and change files in one shared project folder and can run commands. Put everything about one program in as few code steps as possible.
+- \"image\" steps draw one picture each. The task is only a detailed description of the picture. If there is a code step, the picture is saved in the project folder, so plan pictures before the code that uses them.
+- \"video\" steps make one short silent clip. The task is only a description of it.
+- \"speech\" steps read text aloud. The task is exactly the words to say.
+- \"chat\" steps write, research from memory, plan or check the work of others.
+- title is a few words that tell the user what the step is.";
+
+const REVIEW_PROMPT: &str = "You lead a team of AI models. Your helpers have finished. Compare what they did with what the user asked for. If something important is missing, broken or failed, give up to 2 repair steps, written as clearly as the first ones. If the work does what was asked, or a repair is unlikely to help, return no steps. Do not polish.";
+
+const HELPER_PROMPT: &str = "You are one of several models working on a job together. Do only the task you are given, completely, and reply with the result itself. No greeting and no comments about the process.";
+
+const SUM_UP_PROMPT: &str = "You led a team of AI models and the work is finished. Tell the user the outcome in a few short sentences: what they have now and how to use it. Say plainly if something failed or is missing. If the user asked for a written answer, give that answer in full, using the helpers' work. Do not describe the process or the helpers.";
+
+#[derive(Clone, Debug, Deserialize)]
+struct Step {
+    title: String,
+    job: Role,
+    model: String,
+    task: String,
+}
+
+#[derive(Deserialize)]
+struct Steps {
+    steps: Vec<Step>,
+}
+
+struct Report {
+    step: Step,
+    ok: bool,
+    text: String,
+}
+
+fn suits(m: &Model, job: Role) -> bool {
+    if job.is_text() {
+        m.is_text()
+    } else {
+        m.has(job)
+    }
+}
+
+/// The installed models the lead may use, and the jobs that are possible with them.
+fn crew(t: &Turn) -> (Vec<Model>, Vec<Role>) {
+    let s = t.core.settings();
+    let picked = |m: &Model| s.team_helpers.is_empty() || s.team_helpers.contains(&m.id);
+    let models: Vec<Model> = t
+        .core
+        .ready_models()
+        .into_iter()
+        .filter(|m| picked(m))
+        .collect();
+    let jobs = Role::ALL
+        .into_iter()
+        .filter(|r| match r {
+            Role::Chat => true,
+            Role::Code => s.can.edit_files,
+            Role::Image => s.can.draw,
+            Role::Video => s.can.film,
+            Role::Speech => s.can.speak,
+        })
+        .filter(|r| models.iter().any(|m| suits(m, *r)))
+        .collect();
+    (models, jobs)
+}
+
+fn schema(models: &[Model], jobs: &[Role], max: usize) -> Value {
+    let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+    json!({
+        "type": "object",
+        "properties": {"steps": {"type": "array", "maxItems": max, "items": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "job": {"type": "string", "enum": jobs},
+                "model": {"type": "string", "enum": ids},
+                "task": {"type": "string"}
+            },
+            "required": ["title", "job", "model", "task"],
+            "additionalProperties": false
+        }}},
+        "required": ["steps"],
+        "additionalProperties": false
+    })
+}
+
+/// Small models mix up who does what, so a wrong pairing falls back to the usual model for the job.
+fn sort_out(t: &Turn, answer: &str, models: &[Model], jobs: &[Role], max: usize) -> Vec<Step> {
+    let Some(p) = answer
+        .find('{')
+        .zip(answer.rfind('}'))
+        .and_then(|(a, b)| answer.get(a..=b))
+        .and_then(|j| serde_json::from_str::<Steps>(j).ok())
+    else {
+        return vec![];
+    };
+    p.steps
+        .into_iter()
+        .filter(|s| jobs.contains(&s.job) && !s.task.trim().is_empty())
+        .filter_map(|mut s| {
+            if !models.iter().any(|m| m.id == s.model && suits(m, s.job)) {
+                let usual = t.core.pick(s.job).ok().map(|m| m.id);
+                s.model = models
+                    .iter()
+                    .find(|m| Some(&m.id) == usual.as_ref())
+                    .or_else(|| models.iter().find(|m| suits(m, s.job)))?
+                    .id
+                    .clone();
+            }
+            Some(s)
+        })
+        .take(max)
+        .collect()
+}
+
+pub(crate) async fn run(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
+    let core = t.core.clone();
+    let lead = core.team_lead()?;
+    let (models, jobs) = crew(t);
+    if models.is_empty() {
+        bail!("None of the helpers you picked in Settings are installed.");
+    }
+    t.msg.model = Some(lead.name.clone());
+    t.push(Part::Handoff {
+        to: "team".into(),
+        model: lead.name.clone(),
+    });
+
+    let list: String = models
+        .iter()
+        .map(|m| {
+            let can: Vec<&str> = m.roles.iter().map(|r| r.word()).collect();
+            format!(
+                "- {}: {}. Good at: {}. {}\n",
+                m.id,
+                m.name,
+                can.join(", "),
+                m.summary
+            )
+        })
+        .collect();
+    let rules = format!("{LEAD_PROMPT}\n\nYour helpers:\n{list}");
+    let shape = schema(&models, &jobs, MAX_STEPS);
+    let l = core
+        .load(Role::Chat, Some(&lead.id), Some(&t.chat.id))
+        .await?;
+    core.status(&t.chat.id, "Planning the work");
+    let mut body = json!({
+        "messages": conductor::history(&t.chat, conductor::system(&core, &rules), l.vision, l.context as usize / 2),
+        "temperature": 0.3,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "steps", "strict": true, "schema": shape}},
+    });
+    conductor::thinking(&mut body, false, 0);
+    let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
+    drop(l);
+    let steps = sort_out(t, &r.text, &models, &jobs, MAX_STEPS);
+    if steps.is_empty() {
+        tracing::warn!("no usable plan: {}", tools::shorten(&r.text, 300));
+        return conductor::answer(t, true, cancel).await;
+    }
+    tracing::info!("team: {} steps", steps.len());
+
+    let with_code = steps.iter().any(|s| s.job == Role::Code);
+    let ask = t
+        .chat
+        .messages
+        .last()
+        .map(conductor::for_history)
+        .unwrap_or_default();
+    let mut done: Vec<Report> = vec![];
+    for s in steps {
+        step(t, s, &ask, with_code, &mut done, cancel).await?;
+    }
+
+    let repairs = review(t, &lead, &ask, &done, &models, &jobs, cancel).await?;
+    for s in repairs {
+        step(t, s, &ask, with_code, &mut done, cancel).await?;
+    }
+    sum_up(t, &lead, &ask, &done, cancel).await
+}
+
+async fn step(
+    t: &mut Turn,
+    s: Step,
+    ask: &str,
+    with_code: bool,
+    done: &mut Vec<Report>,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let model = t.core.installed_model(&s.model)?;
+    let i = t.push(Part::Step {
+        title: s.title.clone(),
+        job: s.job.word().into(),
+        model: model.name.clone(),
+        status: "running".into(),
+        output: String::new(),
+    });
+    let r = work(t, &s, &model, ask, with_code, done, cancel).await;
+    if cancel.is_cancelled() {
+        bail!("stopped");
+    }
+    // One helper failing should not throw away the rest; the lead decides what to do about it.
+    let (ok, text) = match r {
+        Ok(text) => (true, text),
+        Err(e) => {
+            tracing::warn!("step failed: {e:#}");
+            (false, format!("{e:#}"))
+        }
+    };
+    if let Part::Step { status, output, .. } = &mut t.msg.parts[i] {
+        *status = if ok { "done" } else { "failed" }.into();
+        *output = tools::shorten(&text, 20_000);
+    }
+    t.sync(i);
+    done.push(Report { step: s, ok, text });
+    Ok(())
+}
+
+fn reports(done: &[Report], each: usize) -> String {
+    done.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            format!(
+                "Step {}, {} ({}): {}\n{}\n\n",
+                i + 1,
+                r.step.title,
+                r.step.job.word(),
+                if r.ok { "finished" } else { "FAILED" },
+                tools::shorten(&r.text, each)
+            )
+        })
+        .collect()
+}
+
+async fn work(
+    t: &mut Turn,
+    s: &Step,
+    model: &Model,
+    ask: &str,
+    with_code: bool,
+    done: &[Report],
+    cancel: &CancellationToken,
+) -> Result<String> {
+    let core = t.core.clone();
+    let mut task = format!("The user asked:\n{}\n\n", tools::shorten(ask, 6000));
+    if !done.is_empty() {
+        task.push_str(&format!(
+            "Results of the steps before yours:\n{}",
+            reports(done, 4000)
+        ));
+    }
+    task.push_str(&format!("Your task:\n{}", s.task));
+    match s.job {
+        Role::Chat => {
+            let l = core
+                .load(Role::Chat, Some(&model.id), Some(&t.chat.id))
+                .await?;
+            core.status(&t.chat.id, &format!("{} is working", model.name));
+            let mut body = json!({"messages": [
+                {"role": "system", "content": conductor::system(&core, HELPER_PROMPT)},
+                {"role": "user", "content": task},
+            ]});
+            conductor::thinking(
+                &mut body,
+                core.settings().thinking == Thinking::Always,
+                2048,
+            );
+            let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
+            if r.text.trim().is_empty() {
+                bail!("{} gave an empty answer", model.name);
+            }
+            Ok(r.text)
+        }
+        Role::Code => {
+            let said = conductor::code(t, Some(&model.id), Some(&task), cancel).await?;
+            let root = conductor::project(t)?;
+            Ok(format!(
+                "{said}\n\nFiles in the project now:\n{}",
+                tools::shorten(&tools::list(&root, "")?, 2000)
+            ))
+        }
+        Role::Image if with_code && core.settings().can.edit_files => {
+            let root = conductor::project(t)?;
+            let path = format!(
+                "assets/{}-{}.png",
+                conductor::slug(&s.title),
+                done.len() + 1
+            );
+            let a = json!({"prompt": s.task, "model": model.id});
+            conductor::sprite(t, &root, &path, &a, cancel).await
+        }
+        Role::Image | Role::Video => {
+            let (width, height) = images::shape(model, "");
+            let r = ImageRequest {
+                model: Some(model.id.clone()),
+                prompt: s.task.clone(),
+                width,
+                height,
+                video: s.job == Role::Video,
+                ..Default::default()
+            };
+            let i = conductor::picture(t, r, cancel).await?;
+            t.push(Part::Image(i));
+            Ok(format!(
+                "Made the {}: {}",
+                s.job.word(),
+                tools::shorten(&s.task, 300)
+            ))
+        }
+        Role::Speech => {
+            let id = t.chat.id.clone();
+            let r = SpeechRequest {
+                text: s.task.clone(),
+                ..Default::default()
+            };
+            let i = core.speak(r, Some(&id), cancel).await?;
+            t.push(Part::Image(i));
+            Ok("Read it aloud.".into())
+        }
+    }
+}
+
+async fn review(
+    t: &mut Turn,
+    lead: &Model,
+    ask: &str,
+    done: &[Report],
+    models: &[Model],
+    jobs: &[Role],
+    cancel: &CancellationToken,
+) -> Result<Vec<Step>> {
+    let core = t.core.clone();
+    let l = core
+        .load(Role::Chat, Some(&lead.id), Some(&t.chat.id))
+        .await?;
+    core.status(&t.chat.id, "Checking the work");
+    let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+    let mut body = json!({
+        "messages": [
+            {"role": "system", "content": format!("{REVIEW_PROMPT}\n\nHelpers: {}", ids.join(", "))},
+            {"role": "user", "content": format!("The user asked:\n{}\n\nWhat was done:\n{}", tools::shorten(ask, 6000), reports(done, 3000))},
+        ],
+        "temperature": 0.2,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "steps", "strict": true, "schema": schema(models, jobs, MAX_REPAIRS)}},
+    });
+    conductor::thinking(&mut body, false, 0);
+    let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
+    drop(l);
+    Ok(sort_out(t, &r.text, models, jobs, MAX_REPAIRS))
+}
+
+async fn sum_up(
+    t: &mut Turn,
+    lead: &Model,
+    ask: &str,
+    done: &[Report],
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let core = t.core.clone();
+    let l = core
+        .load(Role::Chat, Some(&lead.id), Some(&t.chat.id))
+        .await?;
+    core.status(&t.chat.id, "Writing");
+    let mut body = json!({"messages": [
+        {"role": "system", "content": conductor::system(&core, SUM_UP_PROMPT)},
+        {"role": "user", "content": format!("I asked:\n{}\n\nWhat your helpers did:\n{}", tools::shorten(ask, 6000), reports(done, 6000))},
+    ]});
+    conductor::thinking(&mut body, false, 0);
+    let r = llm::chat(&core.local, &l, body, cancel, |d| {
+        if let Delta::Text(s) = d {
+            t.append(false, s)
+        }
+    })
+    .await?;
+    if r.text.trim().is_empty() {
+        let failed = done.iter().filter(|r| !r.ok).count();
+        let text = match failed {
+            0 => "All steps are finished.".to_string(),
+            n => format!("{} of {} steps are finished.", done.len() - n, done.len()),
+        };
+        t.push(Part::Text { text });
+    }
+    Ok(())
+}
+
+impl crate::Core {
+    pub fn team_lead(&self) -> Result<Model> {
+        let own = self.settings().team_lead;
+        own.and_then(|id| self.installed_model(&id).ok())
+            .filter(|m| m.is_text())
+            .map_or_else(|| self.pick(Role::Chat), Ok)
+            .context("The lead needs a chat model")
+    }
+}

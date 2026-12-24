@@ -123,13 +123,13 @@ async fn send(
     text: String,
     files: Vec<PathBuf>,
     project: Option<PathBuf>,
-    route: Option<Role>,
+    route: Option<Route>,
 ) -> R<Chat> {
     say(core.send(chat, text, files, project, route))
 }
 
 #[tauri::command]
-async fn retry(core: C<'_>, chat: String, route: Option<Role>) -> R<Chat> {
+async fn retry(core: C<'_>, chat: String, route: Option<Route>) -> R<Chat> {
     say(core.retry(&chat, route))
 }
 

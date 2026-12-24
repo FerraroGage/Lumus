@@ -54,9 +54,30 @@ async fn chat(Json(q): Json<Value>) -> Response {
     let msgs = q["messages"].as_array().cloned().unwrap_or_default();
     let last = msgs.last().cloned().unwrap_or_default();
     let said = last["content"].as_str().unwrap_or("").to_lowercase();
+    let rules = msgs[0]["content"].as_str().unwrap_or("");
+    if rules.contains("changing the standing instructions") {
+        return text("You are a pirate. Answer in rhyme.");
+    }
+    if q["response_format"]["json_schema"]["name"] == "steps" {
+        let step = |title: &str, job: &str, task: &str| json!({"title": title, "job": job, "model": "someone-else", "task": task});
+        let steps = if !rules.starts_with("You lead a team of AI models. Your helpers") {
+            vec![
+                step("Ship art", "image", "a small rocket"),
+                step("The game", "code", "Write the game."),
+                step("Story", "chat", "Write a short story."),
+            ]
+        } else if said.contains("failed") {
+            vec![step("Second try", "chat", "Describe the ship in words.")]
+        } else {
+            vec![]
+        };
+        return text(&json!({"steps": steps}).to_string());
+    }
     if q.get("response_format").is_some() {
         let ask = said.rsplit("latest user message:").next().unwrap_or("");
-        let route = if ask.contains("aloud") {
+        let route = if ask.contains("from now on") && rules.contains("\"self\"") {
+            "self"
+        } else if ask.contains("aloud") {
             "speech"
         } else if ask.contains("which models") {
             "models"

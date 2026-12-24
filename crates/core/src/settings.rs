@@ -31,6 +31,32 @@ pub enum Thinking {
     Never,
 }
 
+/// What the models may do in a chat. Checked where the work happens, not only in the prompt.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Can {
+    pub edit_files: bool,
+    pub run_commands: bool,
+    pub draw: bool,
+    pub film: bool,
+    pub speak: bool,
+    /// Rewrite its own system prompt when asked to. The user still sees and approves the new text.
+    pub change_prompt: bool,
+}
+
+impl Default for Can {
+    fn default() -> Self {
+        Self {
+            edit_files: true,
+            run_commands: true,
+            draw: true,
+            film: true,
+            speak: true,
+            change_prompt: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -50,6 +76,16 @@ pub struct Settings {
     pub edit_mode: EditMode,
     pub thinking: Thinking,
     pub instructions: String,
+    /// The user's own system prompts. Empty means the built-in one.
+    pub chat_prompt: String,
+    pub code_prompt: String,
+    pub can: Can,
+    /// Let a lead model split big jobs between several models without being told to.
+    pub team: bool,
+    /// Empty means the chat model.
+    pub team_lead: Option<String>,
+    /// Models the lead may use. Empty means all that are installed.
+    pub team_helpers: Vec<String>,
     pub idle_minutes: u32,
     pub gateway_port: u16,
     pub gateway_token: String,
@@ -76,6 +112,12 @@ impl Default for Settings {
             edit_mode: EditMode::Ask,
             thinking: Thinking::Auto,
             instructions: String::new(),
+            chat_prompt: String::new(),
+            code_prompt: String::new(),
+            can: Can::default(),
+            team: false,
+            team_lead: None,
+            team_helpers: vec![],
             idle_minutes: 15,
             gateway_port: 4517,
             gateway_token: String::new(),
