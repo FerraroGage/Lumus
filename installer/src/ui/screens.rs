@@ -118,7 +118,7 @@ fn window_buttons(ui: &mut Ui, may_close: bool) {
 fn welcome(app: &mut App, ui: &mut Ui, frame: &mut eframe::Frame, enter: bool) {
     let open = app.options_open;
     let top = if open { 42.0 } else { 88.0 };
-    title(ui, top, if open { 44.0 } else { 58.0 }, "Luminaire");
+    title(ui, top, if open { 44.0 } else { 58.0 }, "Lumus");
     let tagline = if open { top + 66.0 } else { top + 92.0 };
     text(
         ui,
@@ -252,10 +252,10 @@ fn done(app: &mut App, ui: &mut Ui, enter: bool) {
         Face::Regular,
         19.0,
         INK,
-        "Luminaire is ready to use.",
+        "Lumus is ready to use.",
     );
     let open = place(X, 242.0, 190.0, 44.0);
-    if button(ui, open, "Open Luminaire", Kind::Primary).clicked() || enter {
+    if button(ui, open, "Open Lumus", Kind::Primary).clicked() || enter {
         if app.sample {
             return;
         }
@@ -304,7 +304,7 @@ fn error(app: &mut App, ui: &mut Ui, reason: &str, enter: bool) {
     );
     let log = crate::log::path().display().to_string();
     let log = if app.sample {
-        r"C:\Users\Alex\AppData\Local\Temp\luminaire-setup.log".into()
+        r"C:\Users\Alex\AppData\Local\Temp\lumus-setup.log".into()
     } else {
         log
     };
@@ -333,7 +333,7 @@ fn error(app: &mut App, ui: &mut Ui, reason: &str, enter: bool) {
 }
 
 fn confirm_removal(app: &mut App, ui: &mut Ui, enter: bool) {
-    title(ui, 50.0, 38.0, "Remove Luminaire");
+    title(ui, 50.0, 38.0, "Remove Lumus");
     let used = text(
         ui,
         X,
@@ -401,7 +401,7 @@ fn removed(app: &mut App, ui: &mut Ui, files_left: bool, enter: bool) {
         Face::Regular,
         18.0,
         INK,
-        "Luminaire is no longer installed.",
+        "Lumus is no longer installed.",
     ) + 16.0;
     if files_left {
         let note = "The list of installed files was missing, so the files in this folder were left in place:";

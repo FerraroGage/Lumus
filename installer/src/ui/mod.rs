@@ -219,7 +219,7 @@ impl App {
                 self.launch_when_done = false;
                 self.job = None;
                 self.screen = Screen::Error(
-                    "Luminaire is installed but would not start. Try opening it from the Start menu."
+                    "Lumus is installed but would not start. Try opening it from the Start menu."
                         .into(),
                 );
             }
@@ -250,7 +250,7 @@ impl eframe::App for App {
 fn run(app: App, start: Option<Job>) -> bool {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Luminaire Setup")
+            .with_title("Lumus Setup")
             .with_inner_size(SIZE)
             .with_min_inner_size(SIZE)
             .with_max_inner_size(SIZE)
@@ -264,7 +264,7 @@ fn run(app: App, start: Option<Job>) -> bool {
         ..Default::default()
     };
     let result = eframe::run_native(
-        "Luminaire Setup",
+        "Lumus Setup",
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_fonts(theme::fonts());
@@ -325,13 +325,14 @@ pub fn run_uninstall(plan: uninstall::Plan) -> (ExitCode, Option<PathBuf>) {
 
 #[cfg(debug_assertions)]
 pub fn preview(name: &str) -> ExitCode {
-    let dir = PathBuf::from(r"C:\Users\Alex\AppData\Local\Programs\Luminaire");
+    let dir = PathBuf::from(r"C:\Users\Alex\AppData\Local\Programs\Lumus");
     let screen = match name {
         "welcome" | "options" => Screen::Welcome,
         "progress" => Screen::Progress,
         "done" => Screen::Done,
         "error" => Screen::Error(
-            "Not enough disk space. Luminaire needs 164\u{a0}MB and this drive has 38\u{a0}MB free.".into(),
+            "Not enough disk space. Lumus needs 164\u{a0}MB and this drive has 38\u{a0}MB free."
+                .into(),
         ),
         "uninstall" => Screen::Uninstall,
         "removed" => Screen::Removed { files_left: false },
@@ -357,7 +358,7 @@ pub fn preview(name: &str) -> ExitCode {
     app.step = "Copying files".into();
     app.can_cancel = false;
     app.needs_bytes = 48 * 1024 * 1024;
-    app.data_dir = PathBuf::from(r"C:\Users\Alex\AppData\Local\Luminaire");
+    app.data_dir = PathBuf::from(r"C:\Users\Alex\AppData\Local\Lumus");
     app.data_size = Some(13_314_000_000);
     exit_code(run(app, None))
 }

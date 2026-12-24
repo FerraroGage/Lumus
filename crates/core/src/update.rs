@@ -6,8 +6,8 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
-pub const REPO: &str = "FerraroGage/luminaire";
-pub const SETUP: &str = "Luminaire-Setup-x64.exe";
+pub const REPO: &str = "FerraroGage/lumus";
+pub const SETUP: &str = "Lumus-Setup-x64.exe";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

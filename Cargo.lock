@@ -2099,11 +2099,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
-name = "luminaire"
+name = "lumus"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "luminaire-core",
+ "lumus-core",
  "serde",
  "serde_json",
  "tauri",
@@ -2119,7 +2119,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "luminaire-core"
+name = "lumus-core"
 version = "1.0.0"
 dependencies = [
  "anyhow",

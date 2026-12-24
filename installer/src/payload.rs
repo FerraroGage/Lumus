@@ -92,19 +92,16 @@ mod tests {
 
     #[test]
     fn flat_and_nested() {
-        let zip = zip_of(&[("luminaire.exe", "app"), ("data/a.txt", "hello")]);
+        let zip = zip_of(&[("lumus.exe", "app"), ("data/a.txt", "hello")]);
         let p = Payload::open(&zip).unwrap();
-        assert_eq!(names(&p), ["luminaire.exe", "data/a.txt"]);
+        assert_eq!(names(&p), ["lumus.exe", "data/a.txt"]);
         assert_eq!(p.total_size(), 8);
     }
 
     #[test]
     fn strips_wrapper_folder() {
-        let zip = zip_of(&[("Luminaire/luminaire.exe", "a"), ("Luminaire/x/y", "b")]);
-        assert_eq!(
-            names(&Payload::open(&zip).unwrap()),
-            ["luminaire.exe", "x/y"]
-        );
+        let zip = zip_of(&[("Lumus/lumus.exe", "a"), ("Lumus/x/y", "b")]);
+        assert_eq!(names(&Payload::open(&zip).unwrap()), ["lumus.exe", "x/y"]);
     }
 
     #[test]
@@ -117,7 +114,7 @@ mod tests {
             "uninstall.exe",
             "Install.json",
         ] {
-            let zip = zip_of(&[("luminaire.exe", "a"), (bad, "b")]);
+            let zip = zip_of(&[("lumus.exe", "a"), (bad, "b")]);
             assert!(Payload::open(&zip).is_err(), "{bad}");
         }
         assert!(Payload::open(&zip_of(&[("other.exe", "a")])).is_err());

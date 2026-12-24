@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use winreg::enums::*;
 use winreg::RegKey;
 
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Luminaire";
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lumus";
 const WEBVIEW2_CLIENT: &str =
     r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 const WEBVIEW2_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
@@ -133,10 +133,10 @@ impl System for Native {
     }
 
     fn lock(&self) -> Result<Box<dyn std::any::Any>> {
-        let name = wide(r"Local\LuminaireSetup");
+        let name = wide(r"Local\LumusSetup");
         let mutex = Owned(unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }?);
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-            bail!("Another copy of Luminaire setup is already working. Wait for it to finish.");
+            bail!("Another copy of Lumus setup is already working. Wait for it to finish.");
         }
         Ok(Box::new(mutex))
     }
@@ -160,7 +160,7 @@ impl System for Native {
                 if WaitForSingleObject(process.0, left) != WAIT_OBJECT_0 {
                     let _ = TerminateProcess(process.0, 1);
                     if WaitForSingleObject(process.0, 5000) != WAIT_OBJECT_0 {
-                        bail!("Luminaire is still running. Close it and try again.");
+                        bail!("Lumus is still running. Close it and try again.");
                     }
                 }
             }
@@ -186,8 +186,7 @@ impl System for Native {
 
     fn install_webview2(&self, step: &dyn Fn(&str)) -> Result<()> {
         // A folder of its own, so the installer cannot pick up a planted DLL.
-        let folder =
-            std::env::temp_dir().join(format!("luminaire-webview2-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("lumus-webview2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir(&folder).context("Could not create a temporary folder.")?;
         let result = download_and_run(&folder, step);
@@ -216,7 +215,7 @@ impl System for Native {
                 if let Some(dir) = target.parent() {
                     shell.SetWorkingDirectory(PCWSTR(wide(dir).as_ptr()))?;
                 }
-                shell.SetDescription(PCWSTR(wide("Luminaire").as_ptr()))?;
+                shell.SetDescription(PCWSTR(wide("Lumus").as_ptr()))?;
                 let file: IPersistFile = shell.cast()?;
                 file.Save(PCWSTR(wide(link).as_ptr()), true)
             })();
@@ -238,7 +237,7 @@ impl System for Native {
     fn register(&self, entry: &Registration) -> Result<()> {
         let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
             .create_subkey(UNINSTALL_KEY)
-            .context("Could not add Luminaire to Windows settings.")?;
+            .context("Could not add Lumus to Windows settings.")?;
         let quoted = |parts: &str| {
             let mut s = OsString::from("\"");
             s.push(entry.dir.join(UNINSTALL_EXE));
@@ -249,14 +248,14 @@ impl System for Native {
         let mut icon = entry.dir.join(APP_EXE).into_os_string();
         icon.push(",0");
 
-        key.set_value("DisplayName", &"Luminaire")?;
+        key.set_value("DisplayName", &"Lumus")?;
         key.set_value("DisplayVersion", &entry.version)?;
         key.set_value("DisplayIcon", &icon)?;
         key.set_value("Publisher", &"FerraroGage")?;
         key.set_value("InstallLocation", &entry.dir.as_os_str())?;
         key.set_value("UninstallString", &quoted("--uninstall"))?;
         key.set_value("QuietUninstallString", &quoted("--uninstall --silent"))?;
-        key.set_value("URLInfoAbout", &"https://github.com/FerraroGage/luminaire")?;
+        key.set_value("URLInfoAbout", &"https://github.com/FerraroGage/lumus")?;
         key.set_value("EstimatedSize", &entry.size_kb)?;
         key.set_value("NoModify", &1u32)?;
         key.set_value("NoRepair", &1u32)?;
@@ -266,7 +265,7 @@ impl System for Native {
     fn unregister(&self) -> Result<()> {
         match RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(e).context("Could not remove Luminaire from Windows settings.")
+                Err(e).context("Could not remove Lumus from Windows settings.")
             }
             _ => Ok(()),
         }
@@ -281,7 +280,7 @@ fn download_and_run(folder: &Path, step: &dyn Fn(&str)) -> Result<()> {
     }
     .map_err(|e| {
         crate::log::line(format!("WebView2 download: {e}"));
-        anyhow!("Luminaire needs Microsoft WebView2, and it could not be downloaded. Check your internet connection and try again.")
+        anyhow!("Lumus needs Microsoft WebView2, and it could not be downloaded. Check your internet connection and try again.")
     })?;
 
     // Kept open without write sharing so the file cannot change between the

@@ -52,7 +52,7 @@ pub fn fonts() -> FontDefinitions {
     );
     add(
         "display",
-        FontData::from_static(include_bytes!("../../assets/fonts/LuminaireSerif-600.ttf")),
+        FontData::from_static(include_bytes!("../../assets/fonts/LumusSerif-600.ttf")),
     );
 
     // Folder names can use scripts that these fonts do not cover.

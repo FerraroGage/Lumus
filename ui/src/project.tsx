@@ -41,7 +41,7 @@ export function ProjectPanel({ path, working }: { path: string; working: boolean
   }, [pageFile, path, working, tick]);
   useEffect(() => {
     const f = (e: MessageEvent) => {
-      if (e.source !== frame.current?.contentWindow || e.data?.luminaire !== "error") return;
+      if (e.source !== frame.current?.contentWindow || e.data?.lumus !== "error") return;
       setErrors((x) => (x.includes(e.data.text) || x.length > 4 ? x : [...x, String(e.data.text)]));
     };
     addEventListener("message", f);

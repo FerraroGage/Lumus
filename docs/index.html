@@ -3,23 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Luminaire: AI that runs on your own PC</title>
+<title>Lumus: AI that runs on your own PC</title>
 <meta name="description" content="A free Windows app that runs AI on your own PC. Ask in one chat for answers, games, file edits, pictures, short videos or speech.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#faf7f0" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#231e19" media="(prefers-color-scheme: dark)">
-<meta property="og:title" content="Luminaire">
+<meta property="og:title" content="Lumus">
 <meta property="og:description" content="AI that runs on your own PC, all from one chat.">
-<meta property="og:image" content="https://ferrarogage.github.io/luminaire/chat.png">
+<meta property="og:image" content="https://ferrarogage.github.io/lumus/chat.png">
 <link rel="icon" href="icon.svg">
 <link rel="preload" href="serif.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-@font-face { font-family: "Luminaire Serif"; font-weight: 200 900; src: url(serif.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Lumus Serif"; font-weight: 200 900; src: url(serif.woff2) format("woff2"); font-display: swap; }
 @font-face { font-family: "Hanken Grotesk"; font-weight: 100 900; src: url(hanken-grotesk.woff2) format("woff2"); font-display: swap; }
 :root {
   --bg: #faf7f0; --side: #f2ecdf; --card: #fffdf8; --sunk: #efe8d9; --line: #e2d9c7; --line-2: #b9ab93;
   --text: #2b241c; --muted: #6b5f50; --link: #8f3f20; --clay: #a94e2c; --clay-2: #913f21; --on-clay: #fffaf2; --glow: #f6bd55;
-  --serif: "Luminaire Serif", Georgia, serif;
+  --serif: "Lumus Serif", Georgia, serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -79,15 +79,15 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
 <body>
 <header class="wrap">
   <div class="bar">
-    <div class="brand"><img src="icon.svg" alt="" width="34" height="34">Luminaire</div>
-    <a href="https://github.com/FerraroGage/luminaire">Source code</a>
+    <div class="brand"><img src="icon.svg" alt="" width="34" height="34">Lumus</div>
+    <a href="https://github.com/FerraroGage/lumus">Source code</a>
   </div>
   <div class="hero">
     <div>
       <h1><span>Ask in one chat.</span> <span>It runs on your own PC.</span></h1>
-      <p class="lead">Luminaire is a free Windows app that runs AI on your computer. Ask it for an answer, a game, a change to your files, a picture, a short video or something read aloud.</p>
+      <p class="lead">Lumus is a free Windows app that runs AI on your computer. Ask it for an answer, a game, a change to your files, a picture, a short video or something read aloud.</p>
       <div class="get">
-        <a class="button" id="download" href="https://github.com/FerraroGage/luminaire/releases/latest/download/Luminaire-Setup-x64.exe">Download for Windows</a>
+        <a class="button" id="download" href="https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe">Download for Windows</a>
         <button class="button" id="share" type="button" hidden>Send the link to my PC</button>
       </div>
       <p class="note" id="note">Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more makes a big difference.</p>
@@ -100,7 +100,7 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
       <path d="M256 424v38M166 398l-26 30M346 398l26 30" style="stroke: var(--glow)" stroke-width="20" stroke-linecap="round"/>
     </svg>
   </div>
-  <img class="shot hero-shot" src="chat.png" width="1240" height="800" alt="A chat in Luminaire asking whether to download a voice, so it can read a bedtime story aloud">
+  <img class="shot hero-shot" src="chat.png" width="1240" height="800" alt="A chat in Lumus asking whether to download a voice, so it can read a bedtime story aloud">
 </header>
 <main class="wrap">
   <section>
@@ -123,7 +123,7 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
   <section class="split">
     <div>
       <h2>It checks what your PC can run</h2>
-      <p>Luminaire looks at your graphics card and memory and suggests models that fit. Every model says whether it will run well, run slowly or not fit at all.</p>
+      <p>Lumus looks at your graphics card and memory and suggests models that fit. Every model says whether it will run well, run slowly or not fit at all.</p>
       <p>You can also search Hugging Face, or add a model file you already have.</p>
     </div>
     <a href="models.png"><img class="shot" src="models.png" width="1240" height="800" loading="lazy" alt="The models page, listing models with how well each one runs on this PC"></a>
@@ -154,10 +154,10 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
   </section>
   <section>
     <h2>Your work stays at home</h2>
-    <p class="intro">No account and no tracking. Luminaire goes online to download models and engines, to search Hugging Face when you ask it to, and to look for a new version, which you can turn off.</p>
+    <p class="intro">No account and no tracking. Lumus goes online to download models and engines, to search Hugging Face when you ask it to, and to look for a new version, which you can turn off.</p>
   </section>
 </main>
-<footer class="wrap">Free and open source under the MIT licence. Fonts under the <a href="OFL.txt">Open Font License</a>. Not made by or connected to Anthropic. Claude is a trademark of Anthropic. <a href="https://github.com/FerraroGage/luminaire/issues">Report a problem</a></footer>
+<footer class="wrap">Free and open source under the MIT licence. Fonts under the <a href="OFL.txt">Open Font License</a>. Not made by or connected to Anthropic. Claude is a trademark of Anthropic. <a href="https://github.com/FerraroGage/lumus/issues">Report a problem</a></footer>
 <script>
 (function () {
   var ua = navigator.userAgent, d = document;
@@ -171,7 +171,7 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
   dl.className = "button plain"; dl.textContent = "Download anyway"; share.hidden = false;
   share.onclick = function () {
     var url = location.href.split("#")[0];
-    if (navigator.share) navigator.share({ title: "Luminaire", url: url }).catch(function () {});
+    if (navigator.share) navigator.share({ title: "Lumus", url: url }).catch(function () {});
     else navigator.clipboard.writeText(url).then(function () { share.textContent = "Link copied"; });
   };
 })();

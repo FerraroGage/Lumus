@@ -39,10 +39,10 @@ export function Setup() {
     <div class="setup">
       <div class="setup-side" aria-hidden="true"><Mark size={330} lit={started && !done} /></div>
       <main class="setup-main">
-        <h1>{started ? (done ? "Everything is ready" : "Getting your models") : "Set up Luminaire"}</h1>
+        <h1>{started ? (done ? "Everything is ready" : "Getting your models") : "Set up Lumus"}</h1>
         {!started ? (
           <>
-            <p class="lead">Your PC has {g && g.vramMb >= 2048 ? <>an <b>{g.name}</b> with {gb(g.vramMb)}</> : "no separate graphics card"} and {gb(o.hardware.ramMb)} of memory. These models suit it best. You can leave any of them out: Luminaire asks in the chat when it needs one.</p>
+            <p class="lead">Your PC has {g && g.vramMb >= 2048 ? <>an <b>{g.name}</b> with {gb(g.vramMb)}</> : "no separate graphics card"} and {gb(o.hardware.ramMb)} of memory. These models suit it best. You can leave any of them out: Lumus asks in the chat when it needs one.</p>
             <ul class="picks">
               {JOBS.map((j) => {
                 const m = byId(picks[j.key]);
@@ -67,7 +67,7 @@ export function Setup() {
           </>
         ) : (
           <>
-            <p class="lead">{done ? "You can unplug from the internet now. Everything runs on this PC." : "You can start using Luminaire while these finish. Closing it pauses them."}</p>
+            <p class="lead">{done ? "You can unplug from the internet now. Everything runs on this PC." : "You can start using Lumus while these finish. Closing it pauses them."}</p>
             <div class="setup-dl">{list.map((d) => <div key={d.id}><b>{d.name}</b>{d.status === "done" ? <span class="have-it"><Icon name="check" size={15} />Ready</span> : <Progress d={d} />}</div>)}</div>
             <div class="acts"><Button kind="primary" onClick={finish}>{done ? "Start" : "Continue in the background"}</Button></div>
           </>

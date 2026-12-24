@@ -47,7 +47,7 @@ async fn guard(State(core): State<Arc<Core>>, req: Request, next: Next) -> Respo
             return error(
                 StatusCode::UNAUTHORIZED,
                 "authentication_error",
-                "Wrong key. Copy it again from the Claude Code page in Luminaire.",
+                "Wrong key. Copy it again from the Claude Code page in Lumus.",
             );
         }
     }
@@ -91,8 +91,8 @@ pub async fn serve(core: Arc<Core>) -> anyhow::Result<()> {
 async fn models(State(core): State<Arc<Core>>) -> Json<Value> {
     let s = core.settings();
     let mut data = vec![
-        json!({"id":"luminaire-code","object":"model","type":"model","display_name":"Luminaire coding model"}),
-        json!({"id":"luminaire-chat","object":"model","type":"model","display_name":"Luminaire chat model"}),
+        json!({"id":"lumus-code","object":"model","type":"model","display_name":"Lumus coding model"}),
+        json!({"id":"lumus-chat","object":"model","type":"model","display_name":"Lumus chat model"}),
     ];
     data.extend(
         core.models()
@@ -167,7 +167,7 @@ async fn forward(core: Arc<Core>, path: &str, body: Bytes) -> Response {
         .ok()
         .filter(|m| m.is_text())
         .map(|m| m.id);
-    let role = if asked == "luminaire-chat" {
+    let role = if asked == "lumus-chat" {
         Role::Chat
     } else {
         Role::Code
@@ -248,7 +248,7 @@ async fn mcp(State(core): State<Arc<Core>>, Json(q): Json<Value>) -> Response {
         "initialize" => ok(json!({
             "protocolVersion": q["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "luminaire", "title": "Luminaire", "version": env!("CARGO_PKG_VERSION")}
+            "serverInfo": {"name": "lumus", "title": "Lumus", "version": env!("CARGO_PKG_VERSION")}
         })),
         "ping" => ok(json!({})),
         "tools/list" => ok(json!({"tools": mcp_tools()})),
@@ -347,7 +347,7 @@ pub struct Preview {
     root: Arc<parking_lot::Mutex<Option<PathBuf>>>,
 }
 
-const CATCH: &str = "<script>(function(){function s(m){parent.postMessage({luminaire:'error',text:String(m).slice(0,600)},'*')}addEventListener('error',function(e){s(e.message?e.message+(e.filename?' ('+e.filename.split('/').pop()+':'+e.lineno+')':''):'Could not load '+(e.target&&(e.target.src||e.target.href)||'a file'))},true);addEventListener('unhandledrejection',function(e){s(e.reason&&e.reason.message||e.reason)})})()</script>";
+const CATCH: &str = "<script>(function(){function s(m){parent.postMessage({lumus:'error',text:String(m).slice(0,600)},'*')}addEventListener('error',function(e){s(e.message?e.message+(e.filename?' ('+e.filename.split('/').pop()+':'+e.lineno+')':''):'Could not load '+(e.target&&(e.target.src||e.target.href)||'a file'))},true);addEventListener('unhandledrejection',function(e){s(e.reason&&e.reason.message||e.reason)})})()</script>";
 
 impl Preview {
     pub async fn start() -> anyhow::Result<Self> {

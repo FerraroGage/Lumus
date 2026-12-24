@@ -1,9 +1,9 @@
 [package]
-name = "luminaire-setup"
+name = "lumus-setup"
 version = "1.0.0"
 edition = "2021"
 license = "MIT"
-description = "Luminaire setup"
+description = "Lumus setup"
 publish = false
 
 [workspace]

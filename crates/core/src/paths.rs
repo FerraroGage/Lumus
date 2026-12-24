@@ -23,21 +23,21 @@ impl Paths {
         Ok(p)
     }
 
-    /// `LUMINAIRE_DATA` overrides the location, for portable setups and tests.
+    /// `LUMUS_DATA` overrides the location, for portable setups and tests.
     pub fn default_root() -> PathBuf {
-        if let Some(p) = std::env::var_os("LUMINAIRE_DATA") {
+        if let Some(p) = std::env::var_os("LUMUS_DATA") {
             return PathBuf::from(p);
         }
         dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("Luminaire")
+            .join("Lumus")
     }
 
     pub fn projects_default() -> PathBuf {
         dirs::document_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(std::env::temp_dir)
-            .join("Luminaire")
+            .join("Lumus")
     }
 
     pub fn engines(&self) -> PathBuf {

@@ -1,9 +1,9 @@
 use std::path::{Component, Path, PathBuf};
 
-pub const APP_EXE: &str = "luminaire.exe";
+pub const APP_EXE: &str = "lumus.exe";
 pub const UNINSTALL_EXE: &str = "uninstall.exe";
 pub const MANIFEST_FILE: &str = "install.json";
-pub const SHORTCUT_NAME: &str = "Luminaire.lnk";
+pub const SHORTCUT_NAME: &str = "Lumus.lnk";
 
 /// Turns an archive or manifest entry into a relative path that cannot leave
 /// the folder it is joined to, or `None` if it is not safe on Windows.
@@ -69,24 +69,24 @@ pub fn check_install_dir(dir: &Path, data_dir: &Path) -> Result<(), &'static str
         return Err("Choose a folder, not a whole drive.");
     }
     if same_path(dir, data_dir) || is_inside(dir, data_dir) || is_inside(data_dir, dir) {
-        return Err("That folder holds your Luminaire data. Choose a different one.");
+        return Err("That folder holds your Lumus data. Choose a different one.");
     }
     Ok(())
 }
 
 /// A folder picked in the browse dialog gets its own subfolder unless it is
-/// empty or already holds Luminaire.
+/// empty or already holds Lumus.
 pub fn folder_for_pick(picked: &Path) -> PathBuf {
     let named = picked
         .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("Luminaire"));
+        .is_some_and(|n| n.eq_ignore_ascii_case("Lumus"));
     let empty = std::fs::read_dir(picked)
         .map(|mut entries| entries.next().is_none())
         .unwrap_or(true);
     if picked.join(MANIFEST_FILE).is_file() || (empty && picked.parent().is_some()) || named {
         picked.to_path_buf()
     } else {
-        picked.join("Luminaire")
+        picked.join("Lumus")
     }
 }
 
@@ -124,30 +124,30 @@ mod tests {
 
     #[test]
     fn inside() {
-        let dir = Path::new(r"C:\Users\A\Programs\Luminaire");
+        let dir = Path::new(r"C:\Users\A\Programs\Lumus");
         assert!(is_inside(
-            Path::new(r"c:\users\a\programs\luminaire\luminaire.exe"),
+            Path::new(r"c:\users\a\programs\lumus\lumus.exe"),
             dir
         ));
         assert!(is_inside(
-            Path::new(r"\\?\C:\Users\A\Programs\Luminaire\x\y.exe"),
+            Path::new(r"\\?\C:\Users\A\Programs\Lumus\x\y.exe"),
             dir
         ));
         assert!(!is_inside(
-            Path::new(r"C:\Users\A\Programs\Luminaire2\luminaire.exe"),
+            Path::new(r"C:\Users\A\Programs\Lumus2\lumus.exe"),
             dir
         ));
         assert!(!is_inside(dir, dir));
         assert!(!is_inside(
-            Path::new(r"C:\Users\A\Programs\Luminaire\..\evil.exe"),
+            Path::new(r"C:\Users\A\Programs\Lumus\..\evil.exe"),
             dir
         ));
     }
 
     #[test]
     fn install_dir_rules() {
-        let data = Path::new("/home/u/local/Luminaire");
-        assert!(check_install_dir(Path::new("/home/u/local/Programs/Luminaire"), data).is_ok());
+        let data = Path::new("/home/u/local/Lumus");
+        assert!(check_install_dir(Path::new("/home/u/local/Programs/Lumus"), data).is_ok());
         assert!(check_install_dir(data, data).is_err());
         assert!(check_install_dir(&data.join("app"), data).is_err());
         assert!(check_install_dir(Path::new("/home/u/local"), data).is_err());
@@ -160,6 +160,6 @@ mod tests {
         let tmp = crate::testutil::TempDir::new();
         assert_eq!(folder_for_pick(tmp.path()), tmp.path());
         std::fs::write(tmp.path().join("notes.txt"), "x").unwrap();
-        assert_eq!(folder_for_pick(tmp.path()), tmp.path().join("Luminaire"));
+        assert_eq!(folder_for_pick(tmp.path()), tmp.path().join("Lumus"));
     }
 }

@@ -1,8 +1,8 @@
-# Luminaire
+# Lumus
 
 A Windows app for running AI models on your own PC. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It also connects to Claude Code. Your chats and files stay on your computer.
 
-**[Download for Windows](https://github.com/FerraroGage/luminaire/releases/latest/download/Luminaire-Setup-x64.exe)** or see the [website](https://ferrarogage.github.io/luminaire/).
+**[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** or see the [website](https://ferrarogage.github.io/lumus/).
 
 ![The chat asking whether to download a voice, so it can read a bedtime story aloud](docs/chat.png)
 
@@ -20,9 +20,9 @@ Only one text model is loaded at a time, and it makes room when a picture or vid
 
 ## Install
 
-1. Download and open `Luminaire-Setup-x64.exe`. It installs for your user only and does not need admin rights.
+1. Download and open `Lumus-Setup-x64.exe`. It installs for your user only and does not need admin rights.
 2. The installer is not signed, so Windows SmartScreen may say it does not know the app. Choose **More info**, then **Run anyway** if you got the file from this page.
-3. On first start, Luminaire looks at your graphics card and memory and suggests models that fit. Press Download.
+3. On first start, Lumus looks at your graphics card and memory and suggests models that fit. Press Download.
 
 To remove it, use Installed apps in Windows Settings. Your chats, pictures and models are kept unless you tick the box to delete them.
 
@@ -32,7 +32,7 @@ Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more
 
 ## Using it
 
-**Games and code.** Ask for what you want. Luminaire makes a folder in Documents, or use Open folder to work on a project you already have. It shows each change before saving and asks before it runs any command. Web pages and games open in the preview next to the chat, and if the page reports an error you can send it back with one click. Undo puts the files back the way they were before a message.
+**Games and code.** Ask for what you want. Lumus makes a folder in Documents, or use Open folder to work on a project you already have. It shows each change before saving and asks before it runs any command. Web pages and games open in the preview next to the chat, and if the page reports an error you can send it back with one click. Undo puts the files back the way they were before a message.
 
 **Pictures.** Ask in the chat. To set the shape, steps and seed yourself, use Draw with exact settings in the Library.
 
@@ -62,9 +62,9 @@ Other programs can use the OpenAI or Anthropic address shown on that page.
 
 ## Privacy
 
-There is no account and no tracking. Luminaire goes online to download models from Hugging Face and engines from GitHub and PyPI, to search Hugging Face when you ask it to, and to check for a new version, which you can turn off. The local server only accepts connections from your own PC and needs a key.
+There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to search Hugging Face when you ask it to, and to check for a new version, which you can turn off. The local server only accepts connections from your own PC and needs a key.
 
-Everything is kept in `%LOCALAPPDATA%\Luminaire`.
+Everything is kept in `%LOCALAPPDATA%\Lumus`.
 
 ## Build it yourself
 
@@ -74,19 +74,19 @@ You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 22 and Python 
 scripts\build.ps1
 ```
 
-This makes `target\Luminaire-Setup-x64.exe`. To run the tests:
+This makes `target\Lumus-Setup-x64.exe`. To run the tests:
 
 ```powershell
-cargo test -p luminaire-core
+cargo test -p lumus-core
 cargo test --manifest-path installer/Cargo.toml
 ```
 
 `crates/core` has all the logic and no window, `app` is the window, `ui` is what you see in it, and `installer` is the installer. The models offered are listed in `catalog/catalog.json`.
 
-The app also builds and runs on Linux with `cargo run -p luminaire` after `npm ci && npm run build` in `ui`, but there is no Linux package. macOS is untested.
+The app also builds and runs on Linux with `cargo run -p lumus` after `npm ci && npm run build` in `ui`, but there is no Linux package. macOS is untested.
 
 ## Licence and credits
 
 MIT. Text models run on [llama.cpp](https://github.com/ggml-org/llama.cpp), picture and video models on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), and voices on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The app downloads them from their own releases. The window uses [Tauri](https://tauri.app) and the installer uses [egui](https://github.com/emilk/egui). The typefaces are Source Serif 4, Hanken Grotesk and JetBrains Mono, under the Open Font License.
 
-Luminaire is not made by or connected to Anthropic. Claude is a trademark of Anthropic.
+Lumus is not made by or connected to Anthropic. Claude is a trademark of Anthropic.

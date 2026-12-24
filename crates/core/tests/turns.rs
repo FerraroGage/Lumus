@@ -1,9 +1,9 @@
 //! Whole turns against the stand-in engine, through the same calls the app makes.
 
-use luminaire_core::catalog::{Model, Role};
-use luminaire_core::settings::EditMode;
-use luminaire_core::store::{Chat, Message, Part};
-use luminaire_core::{Core, Decision, Event};
+use lumus_core::catalog::{Model, Role};
+use lumus_core::settings::EditMode;
+use lumus_core::store::{Chat, Message, Part};
+use lumus_core::{Core, Decision, Event};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,9 +25,9 @@ fn engine() -> PathBuf {
 }
 
 async fn world() -> World {
-    std::env::set_var("LUMINAIRE_TEXT_ENGINE", engine());
-    std::env::set_var("LUMINAIRE_IMAGE_ENGINE", engine());
-    std::env::set_var("LUMINAIRE_SPEECH_ENGINE", engine());
+    std::env::set_var("LUMUS_TEXT_ENGINE", engine());
+    std::env::set_var("LUMUS_IMAGE_ENGINE", engine());
+    std::env::set_var("LUMUS_SPEECH_ENGINE", engine());
     let dir = tempfile::tempdir().unwrap();
     let (tx, rx) = unbounded_channel();
     let core = Core::new(dir.path().join("data"), move |e| {
@@ -120,7 +120,7 @@ async fn answers_a_question() {
     let (m, _) = w.finish(&c, Decision::Allow).await;
     assert_eq!(kinds(&m), ["thinking", "text"]);
     assert_eq!(m.text(), "Here is **the answer** é to that.");
-    let saved = luminaire_core::store::load_chat(&w.core.paths, &c.id).unwrap();
+    let saved = lumus_core::store::load_chat(&w.core.paths, &c.id).unwrap();
     assert_eq!(saved.messages.len(), 2);
     let again = w.core.retry(&c.id, None).unwrap();
     assert_eq!(again.messages.len(), 1);
@@ -137,7 +137,7 @@ async fn draws_a_picture() {
     };
     assert_eq!((i.width, i.height), (1216, 832));
     assert!(i.path.is_file());
-    assert_eq!(luminaire_core::images::list(&w.core.paths).len(), 1);
+    assert_eq!(lumus_core::images::list(&w.core.paths).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -171,7 +171,7 @@ async fn builds_a_game_with_approval_and_undo() {
         .text()
         .await
         .unwrap();
-    assert!(r.contains("Press space") && r.contains("luminaire:'error'"));
+    assert!(r.contains("Press space") && r.contains("lumus:'error'"));
     assert_eq!(
         w.core
             .local
@@ -264,7 +264,7 @@ async fn serves_claude_code() {
     let w = world().await;
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
-    let app = luminaire_core::gateway::router(w.core.clone());
+    let app = lumus_core::gateway::router(w.core.clone());
     tokio::spawn(async move { axum::serve(l, app).await });
     let key = w.core.settings().gateway_token;
     let post = |path: &str, key: &str, b: Value| {
@@ -403,7 +403,7 @@ async fn offers_a_missing_model_and_carries_on() {
 }
 
 fn roundtrip(w: &World, c: &Chat) -> Chat {
-    luminaire_core::store::load_chat(&w.core.paths, &c.id).unwrap()
+    lumus_core::store::load_chat(&w.core.paths, &c.id).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]

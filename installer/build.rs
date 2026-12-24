@@ -4,27 +4,25 @@ use std::io::Write;
 use std::path::PathBuf;
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=LUMINAIRE_PAYLOAD");
-    println!("cargo:rerun-if-env-changed=LUMINAIRE_VERSION");
+    println!("cargo:rerun-if-env-changed=LUMUS_PAYLOAD");
+    println!("cargo:rerun-if-env-changed=LUMUS_VERSION");
     println!("cargo:rerun-if-changed=build.rs");
 
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("payload.zip");
-    match env::var_os("LUMINAIRE_PAYLOAD").filter(|v| !v.is_empty()) {
+    match env::var_os("LUMUS_PAYLOAD").filter(|v| !v.is_empty()) {
         Some(src) => {
             let src = PathBuf::from(src);
             println!("cargo:rerun-if-changed={}", src.display());
             check_payload(&src);
-            fs::copy(&src, &out).expect("could not copy LUMINAIRE_PAYLOAD");
+            fs::copy(&src, &out).expect("could not copy LUMUS_PAYLOAD");
         }
         None => {
-            println!(
-                "cargo:warning=LUMINAIRE_PAYLOAD is not set; embedding a placeholder payload"
-            );
+            println!("cargo:warning=LUMUS_PAYLOAD is not set; embedding a placeholder payload");
             write_placeholder(&out);
         }
     }
 
-    let version = env::var("LUMINAIRE_VERSION")
+    let version = env::var("LUMUS_VERSION")
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap());
@@ -36,22 +34,19 @@ fn main() {
 }
 
 fn check_payload(path: &PathBuf) {
-    let file = File::open(path).expect("could not open LUMINAIRE_PAYLOAD");
-    let zip = zip::ZipArchive::new(file).expect("LUMINAIRE_PAYLOAD is not a zip file");
+    let file = File::open(path).expect("could not open LUMUS_PAYLOAD");
+    let zip = zip::ZipArchive::new(file).expect("LUMUS_PAYLOAD is not a zip file");
     let has_app = zip
         .file_names()
         .flatten()
-        .any(|n| n == "luminaire.exe" || n.ends_with("/luminaire.exe"));
-    assert!(
-        has_app,
-        "LUMINAIRE_PAYLOAD does not contain luminaire.exe"
-    );
+        .any(|n| n == "lumus.exe" || n.ends_with("/lumus.exe"));
+    assert!(has_app, "LUMUS_PAYLOAD does not contain lumus.exe");
 }
 
 fn write_placeholder(out: &PathBuf) {
     let mut zip = zip::ZipWriter::new(File::create(out).unwrap());
     let options = zip::write::SimpleFileOptions::default();
-    zip.start_file("luminaire.exe", options).unwrap();
+    zip.start_file("lumus.exe", options).unwrap();
     zip.write_all(b"placeholder payload\n").unwrap();
     zip.finish().unwrap();
 }
@@ -67,11 +62,11 @@ fn embed_resources(version: &str) {
 
     let mut res = winresource::WindowsResource::new();
     res.set_icon(ICON)
-        .set("ProductName", "Luminaire")
-        .set("FileDescription", "Luminaire Setup")
+        .set("ProductName", "Lumus")
+        .set("FileDescription", "Lumus Setup")
         .set("CompanyName", "FerraroGage")
         .set("LegalCopyright", "MIT License")
-        .set("OriginalFilename", "luminaire-setup.exe")
+        .set("OriginalFilename", "lumus-setup.exe")
         .set("FileVersion", version)
         .set("ProductVersion", version)
         .set_version_info(winresource::VersionInfo::FILEVERSION, packed)

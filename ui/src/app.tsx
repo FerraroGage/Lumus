@@ -79,7 +79,7 @@ function Side() {
     <aside class="side">
       <div class="brand">
         <Mark size={27} lit={busy.value.size > 0} />
-        <span>Luminaire</span>
+        <span>Lumus</span>
       </div>
       <nav class="nav" aria-label="Pages">
         <button type="button" class={`new${page.value === "chat" && !current.value ? " on" : ""}`} onClick={() => newChat()} title="New chat (Ctrl+N)"><Icon name="plus" />New chat</button>
@@ -129,7 +129,7 @@ export function App() {
     return () => removeEventListener("keydown", key);
   }, []);
 
-  if (startError.value) return <main class="fatal"><h1>Luminaire could not start</h1><p class="selectable">{startError.value}</p></main>;
+  if (startError.value) return <main class="fatal"><h1>Lumus could not start</h1><p class="selectable">{startError.value}</p></main>;
   const o = overview.value;
   if (!o) return <main class="fatal" aria-busy="true"><Mark size={56} lit /></main>;
   const p = page.value;
@@ -152,7 +152,7 @@ export function App() {
         <div class="updating" role="status">
           <h2>Downloading the update</h2>
           <Meter value={updating.value.done / updating.value.total} label="Update" />
-          <p>Luminaire will close and open again on its own.</p>
+          <p>Lumus will close and open again on its own.</p>
         </div>
       )}
       <div class="toasts" role="status" aria-live="polite">

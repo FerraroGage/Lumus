@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 pub const VERSION: &str = env!("PL_VERSION");
-const TEMP_COPY_PREFIX: &str = "luminaire-uninstall-";
+const TEMP_COPY_PREFIX: &str = "lumus-uninstall-";
 
 fn main() -> ExitCode {
     let mut args = match args::parse(std::env::args_os().skip(1)) {

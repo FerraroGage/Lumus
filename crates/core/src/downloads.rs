@@ -43,7 +43,7 @@ pub fn hf_base() -> String {
 /// No total timeout: model files take hours on a slow line. A stalled read still fails.
 pub fn client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent(concat!("Luminaire/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Lumus/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
         .build()

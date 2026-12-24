@@ -35,7 +35,7 @@ pub fn uninstall(system: &dyn System, plan: &Plan, report: &dyn Fn(Progress)) ->
     let mut outcome = Outcome::default();
     crate::log::line(format!("removing {}", dir.display()));
 
-    say(0.1, "Closing Luminaire");
+    say(0.1, "Closing Lumus");
     system.close_app(dir)?;
 
     // Another copy may have been installed elsewhere since. Its shortcuts and
@@ -101,7 +101,7 @@ mod tests {
 
     fn installed(tmp: &TempDir) -> (crate::install::tests::Fake, PathBuf) {
         let (fake, plan) = setup(tmp);
-        let zip = zip_of(&[("luminaire.exe", "a"), ("res/x", "b")]);
+        let zip = zip_of(&[("lumus.exe", "a"), ("res/x", "b")]);
         crate::install::install(&fake, &zip, &plan, &|_| {}).unwrap();
         fs::create_dir_all(fake.data_dir().join("chats")).unwrap();
         fs::write(fake.data_dir().join("chats/1"), "hi").unwrap();
@@ -165,6 +165,6 @@ mod tests {
         )
         .unwrap();
         assert!(out.files_left);
-        assert!(dir.join("luminaire.exe").exists());
+        assert!(dir.join("lumus.exe").exists());
     }
 }

@@ -203,7 +203,7 @@ pub async fn releases(http: &reqwest::Client, repo: &str, n: u32) -> Result<Vec<
         ))
         .header("Accept", "application/vnd.github+json");
     // Only set on build servers, where the shared address runs into the anonymous limit.
-    if let Ok(t) = std::env::var("LUMINAIRE_GITHUB_TOKEN") {
+    if let Ok(t) = std::env::var("LUMUS_GITHUB_TOKEN") {
         req = req.bearer_auth(t);
     }
     let r = req
@@ -218,9 +218,9 @@ pub async fn releases(http: &reqwest::Client, repo: &str, n: u32) -> Result<Vec<
 
 pub fn installed(paths: &Paths, engine: Engine) -> Option<Installed> {
     let key = match engine {
-        Engine::Text => "LUMINAIRE_TEXT_ENGINE",
-        Engine::Image => "LUMINAIRE_IMAGE_ENGINE",
-        Engine::Speech => "LUMINAIRE_SPEECH_ENGINE",
+        Engine::Text => "LUMUS_TEXT_ENGINE",
+        Engine::Image => "LUMUS_IMAGE_ENGINE",
+        Engine::Speech => "LUMUS_SPEECH_ENGINE",
     };
     if let Some(exe) = std::env::var_os(key)
         .map(PathBuf::from)

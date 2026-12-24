@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 pub fn path() -> PathBuf {
-    std::env::temp_dir().join("luminaire-setup.log")
+    std::env::temp_dir().join("lumus-setup.log")
 }
 
 pub fn line(text: impl AsRef<str>) {

@@ -68,7 +68,7 @@ export async function saveSettings(patch: Partial<Settings>) {
   await refresh();
 }
 
-const LAST = "luminaire.chat";
+const LAST = "lumus.chat";
 export async function openChat(id: string) {
   const c = await act<Chat>("chat", { id });
   if (!c) return void loadChats();

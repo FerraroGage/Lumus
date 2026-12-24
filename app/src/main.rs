@@ -2,15 +2,15 @@
 
 mod commands;
 
-use luminaire_core::paths::Paths;
-use luminaire_core::Core;
+use lumus_core::paths::Paths;
+use lumus_core::Core;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
     let root = Paths::default_root();
     let _log = start_log(&root);
     std::panic::set_hook(Box::new(|p| tracing::error!("crash: {p}")));
-    tracing::info!("Luminaire {} starting", env!("CARGO_PKG_VERSION"));
+    tracing::info!("Lumus {} starting", env!("CARGO_PKG_VERSION"));
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -26,7 +26,7 @@ fn main() {
         .invoke_handler(commands::handler())
         .setup(move |app| {
             // After the single-instance check, so a second launch does not end the first.
-            luminaire_core::proc::bind_children_to_self();
+            lumus_core::proc::bind_children_to_self();
             let h = app.handle().clone();
             let core = Core::new(root.clone(), move |e| {
                 let _ = h.emit("core", e);
@@ -38,7 +38,7 @@ fn main() {
             tauri::async_runtime::spawn(async move { c.start() });
             app.manage(core);
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .title("Luminaire")
+                .title("Lumus")
                 .inner_size(1240.0, 800.0)
                 .min_inner_size(760.0, 540.0)
                 // The UI only ever shows its own pages; links open in the browser.
@@ -64,7 +64,7 @@ fn main() {
         }),
         Err(e) => {
             tracing::error!("could not start: {e:#}");
-            commands::fatal(&format!("Luminaire could not start.\n\n{e}"));
+            commands::fatal(&format!("Lumus could not start.\n\n{e}"));
             std::process::exit(1);
         }
     }
@@ -75,7 +75,7 @@ fn start_log(root: &std::path::Path) -> Option<tracing_appender::non_blocking::W
     std::fs::create_dir_all(&dir).ok()?;
     let file = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
-        .filename_prefix("luminaire")
+        .filename_prefix("lumus")
         .filename_suffix("log")
         .max_log_files(7)
         .build(dir)
@@ -85,7 +85,7 @@ fn start_log(root: &std::path::Path) -> Option<tracing_appender::non_blocking::W
         .with_writer(w)
         .with_ansi(false)
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("LUMINAIRE_LOG")
+            tracing_subscriber::EnvFilter::try_from_env("LUMUS_LOG")
                 .unwrap_or_else(|_| "info".into()),
         )
         .init();

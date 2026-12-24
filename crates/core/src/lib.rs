@@ -214,7 +214,7 @@ impl Core {
             if let Err(e) = gateway::serve(c.clone()).await {
                 tracing::error!("gateway: {e:#}");
                 let port = c.settings().gateway_port;
-                *c.gateway_error.lock() = Some(format!("Port {port} is in use by another program, so Claude Code cannot connect. Pick another port in Settings and restart Luminaire."));
+                *c.gateway_error.lock() = Some(format!("Port {port} is in use by another program, so Claude Code cannot connect. Pick another port in Settings and restart Lumus."));
                 c.emit(Event::Changed);
             }
         });

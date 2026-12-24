@@ -1,11 +1,11 @@
-use luminaire_core::catalog::Role;
-use luminaire_core::claude::{self, ClaudeStatus};
-use luminaire_core::downloads::{self, HubFile, HubRepo};
-use luminaire_core::images::{self, ImageRequest};
-use luminaire_core::settings::Settings;
-use luminaire_core::store::{self, Chat, ChatInfo, ImageInfo};
-use luminaire_core::update::{self, Update};
-use luminaire_core::{
+use lumus_core::catalog::Role;
+use lumus_core::claude::{self, ClaudeStatus};
+use lumus_core::downloads::{self, HubFile, HubRepo};
+use lumus_core::images::{self, ImageRequest};
+use lumus_core::settings::Settings;
+use lumus_core::store::{self, Chat, ChatInfo, ImageInfo};
+use lumus_core::update::{self, Update};
+use lumus_core::{
     engines::Engine, tools, CancellationToken, Core, Decision, Event, HubPick, Overview,
 };
 use serde::Serialize;
@@ -296,7 +296,7 @@ async fn install_update(app: AppHandle, core: C<'_>) -> R<()> {
     )?;
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("--update");
-    luminaire_core::proc::spawn_detached(&mut cmd)
+    lumus_core::proc::spawn_detached(&mut cmd)
         .map_err(|e| format!("The update could not be started: {e}"))?;
     app.exit(0);
     Ok(())
@@ -398,10 +398,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
 pub fn fatal(msg: &str) {
     #[cfg(windows)]
     {
-        let ps = format!("Add-Type -AssemblyName PresentationFramework;[void][Windows.MessageBox]::Show('{}','Luminaire')", msg.replace('\'', "''"));
+        let ps = format!("Add-Type -AssemblyName PresentationFramework;[void][Windows.MessageBox]::Show('{}','Lumus')", msg.replace('\'', "''"));
         let mut c = std::process::Command::new("powershell");
         c.args(["-NoProfile", "-Command", &ps]);
-        luminaire_core::proc::hide_window_std(&mut c);
+        lumus_core::proc::hide_window_std(&mut c);
         let _ = c.status();
     }
     eprintln!("{msg}");

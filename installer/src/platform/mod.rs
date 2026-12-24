@@ -40,10 +40,10 @@ pub trait System {
     fn unregister(&self) -> Result<()>;
 
     fn data_dir(&self) -> PathBuf {
-        self.local_app_data().join("Luminaire")
+        self.local_app_data().join("Lumus")
     }
 
     fn default_dir(&self) -> PathBuf {
-        self.local_app_data().join("Programs").join("Luminaire")
+        self.local_app_data().join("Programs").join("Lumus")
     }
 }

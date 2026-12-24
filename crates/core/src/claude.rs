@@ -61,7 +61,7 @@ pub fn status(s: &Settings) -> ClaudeStatus {
     let entry = claude_config()
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .map(|v| v["mcpServers"]["luminaire"].clone())
+        .map(|v| v["mcpServers"]["lumus"].clone())
         .filter(|v| v.is_object());
     let current = entry.as_ref().is_some_and(|e| {
         e["url"] == format!("{}/mcp", url(s))
@@ -85,7 +85,7 @@ fn claude_config() -> Option<PathBuf> {
 
 pub fn add_tools(s: &Settings) -> Result<()> {
     let exe = find().context("Claude Code is not installed")?;
-    let _ = run(&exe, &["mcp", "remove", "--scope", "user", "luminaire"]);
+    let _ = run(&exe, &["mcp", "remove", "--scope", "user", "lumus"]);
     run(
         &exe,
         &[
@@ -95,7 +95,7 @@ pub fn add_tools(s: &Settings) -> Result<()> {
             "user",
             "--transport",
             "http",
-            "luminaire",
+            "lumus",
             &format!("{}/mcp", url(s)),
             "--header",
             &format!("Authorization: Bearer {}", s.gateway_token),
@@ -106,13 +106,13 @@ pub fn add_tools(s: &Settings) -> Result<()> {
 
 pub fn remove_tools() -> Result<()> {
     let exe = find().context("Claude Code is not installed")?;
-    run(&exe, &["mcp", "remove", "--scope", "user", "luminaire"])?;
+    run(&exe, &["mcp", "remove", "--scope", "user", "lumus"])?;
     Ok(())
 }
 
 /// Applies to the one window it is set in. The user's normal Claude Code setup is not touched.
 pub fn env(s: &Settings) -> Vec<(&'static str, String)> {
-    let m = "luminaire-code".to_string();
+    let m = "lumus-code".to_string();
     vec![
         ("ANTHROPIC_BASE_URL", url(s)),
         ("ANTHROPIC_AUTH_TOKEN", s.gateway_token.clone()),

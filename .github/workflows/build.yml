@@ -24,12 +24,12 @@ jobs:
             ~/.cargo/registry
             target
           key: test-${{ hashFiles('Cargo.lock') }}
-      - run: cargo test --locked -p luminaire-core --no-fail-fast
+      - run: cargo test --locked -p lumus-core --no-fail-fast
       - run: cargo test --locked --manifest-path installer/Cargo.toml
       - name: Real engines and a real model
-        run: cargo test --locked -p luminaire-core --test live -- --ignored --nocapture
+        run: cargo test --locked -p lumus-core --test live -- --ignored --nocapture
         env:
-          LUMINAIRE_GITHUB_TOKEN: ${{ github.token }}
+          LUMUS_GITHUB_TOKEN: ${{ github.token }}
 
   installer:
     runs-on: windows-latest
@@ -54,9 +54,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Luminaire-Setup
+          name: Lumus-Setup
           path: |
-            target/Luminaire-Setup-x64.exe
+            target/Lumus-Setup-x64.exe
             window.png
 
   release:
@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Luminaire-Setup
+          name: Lumus-Setup
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,4 +77,4 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           grep -q "^version = \"$v\"" Cargo.toml || { echo "Tag $v does not match Cargo.toml"; exit 1; }
           awk -v v="$v" '$0 ~ "^## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" $(find . -name Luminaire-Setup-x64.exe) --title "Luminaire $v" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" $(find . -name Lumus-Setup-x64.exe) --title "Lumus $v" --notes-file notes.md

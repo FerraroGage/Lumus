@@ -108,17 +108,12 @@ mod tests {
         let dir = tmp.path().join("app");
         fs::create_dir_all(dir.join("res/deep")).unwrap();
         fs::create_dir_all(dir.join("mine")).unwrap();
-        for f in [
-            "luminaire.exe",
-            "res/deep/a",
-            "mine/keep.txt",
-            "uninstall.exe",
-        ] {
+        for f in ["lumus.exe", "res/deep/a", "mine/keep.txt", "uninstall.exe"] {
             fs::write(dir.join(f), "x").unwrap();
         }
-        let m = manifest(&["luminaire.exe", "res/deep/a", "uninstall.exe", "gone"]);
+        let m = manifest(&["lumus.exe", "res/deep/a", "uninstall.exe", "gone"]);
         assert!(remove_files(&dir, &m).is_empty());
-        assert!(!dir.join("luminaire.exe").exists());
+        assert!(!dir.join("lumus.exe").exists());
         assert!(!dir.join("res").exists());
         assert!(dir.join("mine/keep.txt").exists());
         assert!(dir.join("uninstall.exe").exists());
@@ -153,7 +148,7 @@ mod tests {
     #[test]
     fn shortcuts_must_have_our_name() {
         let m = Manifest {
-            desktop_shortcut: Some("/d/Luminaire.lnk".into()),
+            desktop_shortcut: Some("/d/Lumus.lnk".into()),
             start_menu_shortcut: Some("/d/notes.txt".into()),
             ..Default::default()
         };

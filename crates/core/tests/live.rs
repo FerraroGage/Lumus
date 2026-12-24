@@ -1,11 +1,11 @@
 //! Uses the real engines and a real small model. Downloads about 700 MB, so it
 //! only runs when asked: cargo test --test live -- --ignored
 
-use luminaire_core::catalog::Role;
-use luminaire_core::engines::{self, Engine};
-use luminaire_core::settings::Backend;
-use luminaire_core::store::Part;
-use luminaire_core::{CancellationToken, Core, Event, HubPick};
+use lumus_core::catalog::Role;
+use lumus_core::engines::{self, Engine};
+use lumus_core::settings::Backend;
+use lumus_core::store::Part;
+use lumus_core::{CancellationToken, Core, Event, HubPick};
 use std::time::Duration;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -14,7 +14,7 @@ use tokio::sync::mpsc::unbounded_channel;
 async fn chats_with_a_real_model() {
     let dir = std::env::var_os("LIVE_DIR")
         .map(Into::into)
-        .unwrap_or_else(|| std::env::temp_dir().join("luminaire-live"));
+        .unwrap_or_else(|| std::env::temp_dir().join("lumus-live"));
     let (tx, mut rx) = unbounded_channel();
     let core = Core::new(dir, move |e| {
         let _ = tx.send(e);
@@ -26,10 +26,9 @@ async fn chats_with_a_real_model() {
     core.set_settings(s).await.unwrap();
     core.start();
 
-    let files =
-        luminaire_core::downloads::hub_files(&core.http, "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "")
-            .await
-            .unwrap();
+    let files = lumus_core::downloads::hub_files(&core.http, "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "")
+        .await
+        .unwrap();
     let f = files.iter().find(|f| f.path.contains("q4_k_m")).unwrap();
     let id = core
         .add_from_hub(HubPick {
@@ -88,8 +87,8 @@ async fn chats_with_a_real_model() {
 #[ignore]
 async fn image_engine_accepts_our_options() {
     let t = tempfile::tempdir().unwrap();
-    let paths = luminaire_core::paths::Paths::new(t.path().into()).unwrap();
-    let http = luminaire_core::downloads::client();
+    let paths = lumus_core::paths::Paths::new(t.path().into()).unwrap();
+    let http = lumus_core::downloads::client();
     let e = engines::install(
         &http,
         &paths,
@@ -163,7 +162,7 @@ async fn speaks_with_a_real_voice() {
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    let r = luminaire_core::speech::SpeechRequest {
+    let r = lumus_core::speech::SpeechRequest {
         text: "The porch light is on.\nCome on in, it\u{2019}s caf\u{e9} time.".into(),
         voice: "male".into(),
     };

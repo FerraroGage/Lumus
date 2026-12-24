@@ -1,5 +1,5 @@
 [package]
-name = "luminaire-core"
+name = "lumus-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

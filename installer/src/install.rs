@@ -191,7 +191,7 @@ pub fn install(
         let need = total + SPARE_BYTES;
         if free < need {
             bail!(
-                "Not enough disk space. Luminaire needs {} and this drive has {} free.",
+                "Not enough disk space. Lumus needs {} and this drive has {} free.",
                 // Keeps the number and unit on one line.
                 human(need).replace(' ', "\u{a0}"),
                 human(free).replace(' ', "\u{a0}")
@@ -203,7 +203,7 @@ pub fn install(
         system.install_webview2(&|step| say(0.1, step, true))?;
     }
 
-    say(0.25, "Closing Luminaire", false);
+    say(0.25, "Closing Lumus", false);
     system.close_app(dir)?;
 
     let previous_dir = system
@@ -416,13 +416,10 @@ pub(crate) mod tests {
     fn installs_then_updates() {
         let tmp = TempDir::new();
         let (fake, mut plan) = setup(&tmp);
-        let v1 = zip_of(&[("luminaire.exe", "one"), ("old/lib.dll", "x")]);
+        let v1 = zip_of(&[("lumus.exe", "one"), ("old/lib.dll", "x")]);
         install(&fake, &v1, &plan, &|_| {}).unwrap();
         let dir = plan.dir.clone();
-        assert_eq!(
-            fs::read_to_string(dir.join("luminaire.exe")).unwrap(),
-            "one"
-        );
+        assert_eq!(fs::read_to_string(dir.join("lumus.exe")).unwrap(), "one");
         assert_eq!(
             fs::read_to_string(dir.join("uninstall.exe")).unwrap(),
             "setup"
@@ -436,18 +433,15 @@ pub(crate) mod tests {
         (plan.desktop, plan.start_menu) = existing_shortcuts(&dir);
         assert_eq!(plan.desktop, ShortcutChoice::Keep);
         plan.version = "1.1.0".into();
-        install(&fake, &zip_of(&[("luminaire.exe", "two")]), &plan, &|_| {}).unwrap();
+        install(&fake, &zip_of(&[("lumus.exe", "two")]), &plan, &|_| {}).unwrap();
 
-        assert_eq!(
-            fs::read_to_string(dir.join("luminaire.exe")).unwrap(),
-            "two"
-        );
+        assert_eq!(fs::read_to_string(dir.join("lumus.exe")).unwrap(), "two");
         assert!(!dir.join("old").exists());
         assert!(!desktop.exists());
         assert!(dir.join("mine.txt").exists());
         let m = Manifest::load(&dir).unwrap();
         assert_eq!(m.version, "1.1.0");
-        assert_eq!(m.files, ["luminaire.exe", "uninstall.exe"]);
+        assert_eq!(m.files, ["lumus.exe", "uninstall.exe"]);
         let leftovers = fs::read_dir(&dir).unwrap().flatten();
         assert!(leftovers
             .into_iter()
@@ -458,13 +452,13 @@ pub(crate) mod tests {
     fn moving_removes_the_old_copy() {
         let tmp = TempDir::new();
         let (fake, mut plan) = setup(&tmp);
-        let zip = zip_of(&[("luminaire.exe", "one")]);
+        let zip = zip_of(&[("lumus.exe", "one")]);
         install(&fake, &zip, &plan, &|_| {}).unwrap();
         let first = plan.dir.clone();
         plan.dir = tmp.path().join("elsewhere");
         install(&fake, &zip, &plan, &|_| {}).unwrap();
         assert!(!first.exists());
-        assert!(plan.dir.join("luminaire.exe").exists());
+        assert!(plan.dir.join("lumus.exe").exists());
     }
 
     #[test]
@@ -472,7 +466,7 @@ pub(crate) mod tests {
         let tmp = TempDir::new();
         let (mut fake, plan) = setup(&tmp);
         fake.free = Some(1024);
-        let err = install(&fake, &zip_of(&[("luminaire.exe", "a")]), &plan, &|_| {}).unwrap_err();
+        let err = install(&fake, &zip_of(&[("lumus.exe", "a")]), &plan, &|_| {}).unwrap_err();
         assert!(err.to_string().contains("disk space"));
         assert!(!plan.dir.exists());
     }

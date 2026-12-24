@@ -7,7 +7,7 @@ exclude = ["installer"]
 version = "1.0.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/FerraroGage/luminaire"
+repository = "https://github.com/FerraroGage/lumus"
 
 [profile.release]
 opt-level = "s"

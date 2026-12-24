@@ -1,7 +1,7 @@
 Hanken Grotesk
 Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk)
 
-Luminaire Serif, a modified copy of Source Serif 4
+Lumus Serif, a modified copy of Source Serif 4
 (c) 2014 - 2021 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

@@ -29,7 +29,7 @@ for pkg in ["preact", "@preact/signals", "@preact/signals-core", "marked", "domp
     add(f'{pkg} {j["version"]}', j.get("license"), d)
 
 with open(sys.argv[1], "w", encoding="utf-8") as f:
-    f.write("Luminaire contains the following software.\n")
+    f.write("Lumus contains the following software.\n")
     for key in out:
         names, text = seen[key]
         f.write(f"\n{'=' * 78}\n{', '.join(dict.fromkeys(names))}\n{'-' * 78}\n{text}\n")

@@ -61,7 +61,7 @@ export function ClaudePage() {
       </section>
       <section class="way">
         <h2>Give Claude Code your local models</h2>
-        <p>Keep using Claude as normal, and let it draw pictures, make clips, speak and hand off jobs to the models on this PC. Try asking it to "make a title screen with luminaire". Luminaire has to be open.</p>
+        <p>Keep using Claude as normal, and let it draw pictures, make clips, speak and hand off jobs to the models on this PC. Try asking it to "make a title screen with lumus". Lumus has to be open.</p>
         <div class="acts">
           {s?.toolsAdded ? <><span class="have-it">Added</span><Button disabled={wait} onClick={() => void tools(false)}>Remove</Button></>
             : <Button kind="primary" disabled={!s?.installed || wait} onClick={() => void tools(true)}>{wait ? "Adding" : s?.toolsStale ? "Reconnect" : "Add to Claude Code"}</Button>}
@@ -74,7 +74,7 @@ export function ClaudePage() {
         <dl class="addr">
           <dt>OpenAI address</dt><dd class="selectable">http://127.0.0.1:{o.settings.gatewayPort}/v1</dd>
           <dt>Anthropic address</dt><dd class="selectable">http://127.0.0.1:{o.settings.gatewayPort}</dd>
-          <dt>Models</dt><dd class="selectable">luminaire-code, luminaire-chat</dd>
+          <dt>Models</dt><dd class="selectable">lumus-code, lumus-chat</dd>
           <dt>Key</dt><dd><Button small icon="copy" onClick={() => void copy(o.settings.gatewayToken, "Key copied.")}>Copy key</Button></dd>
         </dl>
       </section>
