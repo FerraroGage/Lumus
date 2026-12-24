@@ -1,0 +1,174 @@
+//! Plays the part of all three engines in tests: speaks just enough of their
+//! command line and HTTP interface, and answers from a script.
+
+use axum::body::Body;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::Engine as _;
+use serde_json::{json, Value};
+
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const GAME: &str = "<!doctype html>\n<html>\n<head><title>Lander</title></head>\n<body style=\"margin:0;background:#101820;color:#fff;font:20px sans-serif\">\n<p style=\"padding:20px\">Press space to start</p>\n</body>\n</html>\n";
+
+fn arg(name: &str) -> Option<String> {
+    let a: Vec<String> = std::env::args().collect();
+    a.iter()
+        .position(|x| x == name)
+        .and_then(|i| a.get(i + 1))
+        .cloned()
+}
+
+fn sse(events: Vec<Value>) -> Response {
+    let mut b = String::new();
+    for e in events {
+        b.push_str(&format!("data: {e}\n\n"));
+    }
+    b.push_str("data: [DONE]\n\n");
+    Response::builder()
+        .header("content-type", "text/event-stream")
+        .body(Body::from(b))
+        .unwrap()
+}
+
+fn text(s: &str) -> Response {
+    let mut v: Vec<Value> = s
+        .split_inclusive(' ')
+        .map(|w| json!({"choices":[{"delta":{"content": w}}]}))
+        .collect();
+    v.push(json!({"choices":[{"delta":{},"finish_reason":"stop"}]}));
+    sse(v)
+}
+
+fn tool(name: &str, args: Value) -> Response {
+    let a = args.to_string();
+    let (x, y) = a.split_at(a.len() / 2);
+    sse(vec![
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":format!("c-{name}"),"function":{"name":name,"arguments":x}}]}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":y}}]}}]}),
+        json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+    ])
+}
+
+async fn chat(Json(q): Json<Value>) -> Response {
+    let msgs = q["messages"].as_array().cloned().unwrap_or_default();
+    let last = msgs.last().cloned().unwrap_or_default();
+    let said = last["content"].as_str().unwrap_or("").to_lowercase();
+    if q.get("response_format").is_some() {
+        let ask = said.rsplit("latest user message:").next().unwrap_or("");
+        let route = if ask.contains("aloud") {
+            "speech"
+        } else if ask.contains("which models") {
+            "models"
+        } else if ask.contains("animate") {
+            "video"
+        } else if ask.contains("draw") {
+            "image"
+        } else if ask.contains("game") || ask.contains("file") {
+            "code"
+        } else {
+            "chat"
+        };
+        let p = if route == "image" {
+            "A night train on a stone viaduct"
+        } else {
+            ""
+        };
+        return text(
+            &json!({"route": route, "prompt": p, "shape": "wide", "model_kind": "speech"})
+                .to_string(),
+        );
+    }
+    if q.get("tools").is_some() {
+        let done = msgs.iter().filter(|m| m["role"] == "tool").count();
+        let ask = msgs
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if ask.contains("escape") && done == 0 {
+            return tool(
+                "write_file",
+                json!({"path":"../outside.txt","content":"no"}),
+            );
+        }
+        if ask.contains("escape") {
+            return text(&format!(
+                "Result: {}",
+                last["content"].as_str().unwrap_or("")
+            ));
+        }
+        return match done {
+            0 => tool("write_file", json!({"path":"index.html","content": GAME})),
+            1 => tool(
+                "make_image",
+                json!({"path":"art/ship.png","prompt":"a small rocket","width":512,"height":512}),
+            ),
+            2 => tool("run_command", json!({"command":"echo checked"})),
+            _ => text("The game is ready. Press space to start."),
+        };
+    }
+    if q["chat_template_kwargs"]["enable_thinking"] == false {
+        return text("Good evening. Dinner is ready.");
+    }
+    sse(vec![
+        json!({"choices":[{"delta":{"reasoning_content":"They want a short answer."}}]}),
+        json!({"choices":[{"delta":{"content":"Here is **the answer** é"}}]}),
+        json!({"choices":[{"delta":{"content":" to that."},"finish_reason":"stop"}]}),
+    ])
+}
+
+async fn messages(Json(q): Json<Value>) -> Response {
+    Json(json!({"id":"m","type":"message","role":"assistant","model":q["model"],"stop_reason":"end_turn","content":[{"type":"text","text":"local"}],"usage":{"input_tokens":1,"output_tokens":1}})).into_response()
+}
+
+#[tokio::main]
+async fn main() {
+    if let Some(out) =
+        std::env::args().find_map(|a| a.strip_prefix("--output-filename=").map(String::from))
+    {
+        // One second of silence at 8 kHz.
+        let mut w = b"RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x80\x3e\x00\x00".to_vec();
+        w.resize(44 + 16_000, 0);
+        std::fs::write(out, w).unwrap();
+        return;
+    }
+    if let Some(out) = arg("-o") {
+        let steps: u32 = arg("--steps").and_then(|s| s.parse().ok()).unwrap_or(4);
+        for i in 1..=steps {
+            print!("\r  |====>   | {i}/{steps} - 0.05s/it");
+            use std::io::Write;
+            std::io::stdout().flush().unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        }
+        println!();
+        let png = std::env::var_os("STAND_IN_PNG")
+            .and_then(|p| std::fs::read(p).ok())
+            .unwrap_or_else(|| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(PNG)
+                    .unwrap()
+            });
+        std::fs::write(out, png).unwrap();
+        return;
+    }
+    if arg("-m").is_some_and(|m| m.contains("broken")) {
+        eprintln!("ggml_vulkan: Device memory allocation failed: ErrorOutOfDeviceMemory");
+        std::process::exit(1);
+    }
+    let port: u16 = arg("--port").unwrap().parse().unwrap();
+    let app = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/v1/chat/completions", post(chat))
+        .route("/v1/messages", post(messages))
+        .route(
+            "/v1/messages/count_tokens",
+            post(|| async { Json(json!({"input_tokens": 7})) }),
+        );
+    let l = tokio::net::TcpListener::bind(("127.0.0.1", port))
+        .await
+        .unwrap();
+    axum::serve(l, app).await.unwrap();
+}

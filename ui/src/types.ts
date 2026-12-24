@@ -1,0 +1,63 @@
+export type Role = "chat" | "code" | "image" | "video" | "speech";
+export type Fit = "great" | "slow" | "no";
+export type Backend = "auto" | "vulkan" | "cuda" | "cpu";
+
+export interface ModelFile { repo: string; path: string; kind: "model" | "vision" | "vae" | "encoder" | "part"; size: number }
+export interface Model {
+  id: string; name: string; maker: string; summary: string; roles: Role[]; uncensored: boolean; license: string; params: string;
+  moe: boolean; maxContext: number; files: ModelFile[]; custom: boolean; externalPath: string | null;
+  image: { steps: number; cfg: number; width: number; height: number } | null;
+  size: number; needMb: number; fit: Fit; installed: boolean;
+}
+export interface Settings {
+  theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
+  conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
+  context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: "auto" | "always" | "never"; instructions: string; idleMinutes: number;
+  gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; setupDone: boolean;
+}
+export interface Picks { conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null }
+export interface Download {
+  id: string; name: string; status: "queued" | "downloading" | "checking" | "paused" | "failed" | "done";
+  done: number; total: number; speed: number; error: string | null;
+}
+export interface Overview {
+  version: string;
+  hardware: { cpu: string; threads: number; ramMb: number; gpus: { name: string; vendor: string; vramMb: number }[] };
+  settings: Settings; models: Model[];
+  engines: { engine: "text" | "image" | "speech"; tag: string; backend: Backend; exe: string }[];
+  downloads: Download[]; loaded: string | null; inUse: Picks; starter: Picks; starterUncensored: Picks;
+  freeSpace: number | null; canSee: boolean; dataDir: string; gatewayError: string | null;
+}
+export interface ImageInfo { kind: "image" | "video" | "audio"; seconds: number; path: string; prompt: string; negative: string; model: string; width: number; height: number; steps: number; seed: number; created: number }
+export type ToolStatus = "running" | "waiting" | "done" | "failed" | "denied";
+export type Part =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "handoff"; to: Role; model: string }
+  | { type: "tool"; id: string; name: string; title: string; status: ToolStatus; output: string; diff: string | null }
+  | ({ type: "image" } & ImageInfo)
+  | { type: "offer"; role: Role; status: "waiting" | "downloading" | "done" | "declined"; options: { id: string; name: string; summary: string; size: number; fit: Fit; uncensored: boolean }[]; chosen: string | null; plan: object | null }
+  | { type: "attachment"; name: string; kind: "image" | "file"; path: string }
+  | { type: "error"; text: string; hint: string | null };
+export interface Message { id: string; role: "user" | "assistant"; parts: Part[]; created: number; model: string | null; changed: string[]; undone: boolean }
+export interface Chat { id: string; title: string; project: string | null; created: number; updated: number; messages: Message[] }
+export interface ChatInfo { id: string; title: string; project: string | null; updated: number }
+export interface ClaudeStatus { installed: boolean; version: string | null; path: string | null; toolsAdded: boolean; toolsStale: boolean }
+export interface Update { version: string; notes: string; url: string; automatic: boolean }
+export interface HubRepo { id: string; downloads: number; likes: number; gated: boolean }
+export interface HubFile { path: string; size: number; kind: "model" | "vision"; more: { path: string; size: number }[] }
+
+export type CoreEvent =
+  | { type: "message"; chat: string; message: Message }
+  | { type: "part"; chat: string; message: string; index: number; part: Part }
+  | { type: "delta"; chat: string; message: string; index: number; text: string }
+  | { type: "turnDone"; chat: string; message: Message; project: string | null }
+  | { type: "status"; chat: string; text: string }
+  | { type: "project"; chat: string; path: string }
+  | { type: "files"; chat: string }
+  | { type: "drawing"; chat: string | null; step: number; steps: number }
+  | { type: "drawn"; image: ImageInfo }
+  | { type: "downloads"; items: Download[] }
+  | { type: "changed" }
+  | { type: "resumed"; chat: Chat }
+  | { type: "updating"; done: number; total: number };

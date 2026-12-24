@@ -1,0 +1,92 @@
+# Luminaire
+
+A Windows app for running AI models on your own PC. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It also connects to Claude Code. Your chats and files stay on your computer.
+
+**[Download for Windows](https://github.com/FerraroGage/luminaire/releases/latest/download/Luminaire-Setup-x64.exe)** or see the [website](https://ferrarogage.github.io/luminaire/).
+
+![The chat asking whether to download a voice, so it can read a bedtime story aloud](docs/chat.png)
+
+## How it works
+
+You type in one box. The chat model reads each message and decides who should handle it:
+
+- it answers questions itself
+- a game, website, script or change to your files goes to the coding model
+- pictures, videos and speech each go to a model made for that
+
+If you ask for something and the right model is not on your PC, the chat offers to download one that fits your hardware. Say yes and it finishes the job when the download is done.
+
+Only one text model is loaded at a time, and it makes room when a picture or video is being made, so they can share a normal graphics card. You can also choose who answers from the menu under the message box.
+
+## Install
+
+1. Download and open `Luminaire-Setup-x64.exe`. It installs for your user only and does not need admin rights.
+2. The installer is not signed, so Windows SmartScreen may say it does not know the app. Choose **More info**, then **Run anyway** if you got the file from this page.
+3. On first start, Luminaire looks at your graphics card and memory and suggests models that fit. Press Download.
+
+To remove it, use Installed apps in Windows Settings. Your chats, pictures and models are kept unless you tick the box to delete them.
+
+### What you need
+
+Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more makes a big difference. Without one, everything but video still runs, but expect to wait. Most models take from 3 to 35 GB of disk space each. The voice takes 145 MB.
+
+## Using it
+
+**Games and code.** Ask for what you want. Luminaire makes a folder in Documents, or use Open folder to work on a project you already have. It shows each change before saving and asks before it runs any command. Web pages and games open in the preview next to the chat, and if the page reports an error you can send it back with one click. Undo puts the files back the way they were before a message.
+
+**Pictures.** Ask in the chat. To set the shape, steps and seed yourself, use Draw with exact settings in the Library.
+
+**Videos.** Ask in the chat. Clips are silent and up to 5 seconds long. This needs a graphics card with at least 4 GB, and a clip can take several minutes.
+
+**Speech.** Ask to hear something, or paste text and ask for it to be read. There are ten voices, in English only, and they work without a graphics card.
+
+Everything you make is kept in the Library.
+
+**Models.** The Models page marks each one as running well, running slowly or too big for your PC. There are uncensored versions of several chat models. You can search Hugging Face for any other GGUF model or add a file you already have.
+
+**Claude Code.** There are two ways to connect it, both on the Claude Code page:
+
+- Start Claude Code on your local coding model. This only affects the window it opens.
+- Add your local models to your normal Claude Code, so Claude can draw, make clips, speak and pass jobs to them.
+
+Other programs can use the OpenAI or Anthropic address shown on that page.
+
+## Good to know
+
+- It cannot make music or sound effects.
+- Local models are weaker than the big online ones. A 4B or 9B model makes simple games and scripts. Larger projects need a 24 GB card and a 27B model, and even then you should read what it wrote.
+- Claude Code sends long instructions, so the first answer from a local model can take minutes.
+- Commands you approve run with your normal user rights. Read them first.
+- Uncensored models do not refuse much. You are responsible for what you do with them.
+- Each model has its own licence, shown in the list.
+
+## Privacy
+
+There is no account and no tracking. Luminaire goes online to download models from Hugging Face and engines from GitHub and PyPI, to search Hugging Face when you ask it to, and to check for a new version, which you can turn off. The local server only accepts connections from your own PC and needs a key.
+
+Everything is kept in `%LOCALAPPDATA%\Luminaire`.
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 22 and Python 3 on Windows.
+
+```powershell
+scripts\build.ps1
+```
+
+This makes `target\Luminaire-Setup-x64.exe`. To run the tests:
+
+```powershell
+cargo test -p luminaire-core
+cargo test --manifest-path installer/Cargo.toml
+```
+
+`crates/core` has all the logic and no window, `app` is the window, `ui` is what you see in it, and `installer` is the installer. The models offered are listed in `catalog/catalog.json`.
+
+The app also builds and runs on Linux with `cargo run -p luminaire` after `npm ci && npm run build` in `ui`, but there is no Linux package. macOS is untested.
+
+## Licence and credits
+
+MIT. Text models run on [llama.cpp](https://github.com/ggml-org/llama.cpp), picture and video models on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), and voices on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The app downloads them from their own releases. The window uses [Tauri](https://tauri.app) and the installer uses [egui](https://github.com/emilk/egui). The typefaces are Source Serif 4, Hanken Grotesk and JetBrains Mono, under the Open Font License.
+
+Luminaire is not made by or connected to Anthropic. Claude is a trademark of Anthropic.

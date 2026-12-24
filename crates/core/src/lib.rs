@@ -1,0 +1,1361 @@
+pub mod catalog;
+pub mod claude;
+pub mod conductor;
+pub mod downloads;
+pub mod engines;
+pub mod gateway;
+pub mod hardware;
+pub mod images;
+pub mod llm;
+pub mod paths;
+pub mod proc;
+pub mod settings;
+pub mod speech;
+pub mod stage;
+pub mod store;
+pub mod tools;
+pub mod update;
+
+use anyhow::{bail, Context, Result};
+use catalog::{Catalog, FileKind, Fit, ImageDefaults, Model, ModelFile, Role};
+use downloads::{Meter, Progress, Status};
+use engines::{Engine, Installed};
+use hardware::Hardware;
+use images::ImageRequest;
+use parking_lot::{Mutex, RwLock};
+use paths::Paths;
+use serde::{Deserialize, Serialize};
+use settings::{new_id, Settings};
+use speech::SpeechRequest;
+use stage::{Lease, Stage};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use store::{now, Chat, ImageInfo, Message, Part, Plan};
+use tokio::sync::{oneshot, Notify, OnceCell};
+pub use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Event {
+    Message {
+        chat: String,
+        message: Message,
+    },
+    Part {
+        chat: String,
+        message: String,
+        index: usize,
+        part: Part,
+    },
+    Delta {
+        chat: String,
+        message: String,
+        index: usize,
+        text: String,
+    },
+    TurnDone {
+        chat: String,
+        message: Message,
+        project: Option<PathBuf>,
+    },
+    Status {
+        chat: String,
+        text: String,
+    },
+    Project {
+        chat: String,
+        path: PathBuf,
+    },
+    Files {
+        chat: String,
+    },
+    Drawing {
+        chat: Option<String>,
+        step: u32,
+        steps: u32,
+    },
+    Drawn {
+        image: ImageInfo,
+    },
+    Downloads {
+        items: Vec<Progress>,
+    },
+    /// Something about models, engines or settings changed; the UI reloads its overview.
+    Changed,
+    /// The app carried on with a chat by itself, after a download.
+    Resumed {
+        chat: Chat,
+    },
+    Updating {
+        done: u64,
+        total: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Decision {
+    Allow,
+    Always,
+    Deny,
+}
+
+struct Job {
+    p: Progress,
+    cancel: CancellationToken,
+}
+
+type Sink = Box<dyn Fn(Event) + Send + Sync>;
+
+pub struct Core {
+    pub paths: Paths,
+    pub hw: Hardware,
+    /// For the internet.
+    pub http: reqwest::Client,
+    /// For the engines on this machine.
+    pub local: reqwest::Client,
+    pub stage: Stage,
+    settings: RwLock<Settings>,
+    catalog: RwLock<Catalog>,
+    sink: Sink,
+    jobs: Mutex<Vec<Job>>,
+    wake: Notify,
+    waiting: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
+    /// "Always" answers. They last until the app closes, per chat.
+    grants: Mutex<HashSet<(String, String)>>,
+    turns: Mutex<HashMap<String, CancellationToken>>,
+    preview: OnceCell<gateway::Preview>,
+    installing: tokio::sync::Mutex<()>,
+    pub gateway_error: Mutex<Option<String>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelView {
+    #[serde(flatten)]
+    pub model: Model,
+    pub size: u64,
+    pub need_mb: u64,
+    pub fit: Fit,
+    pub installed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    pub version: String,
+    pub hardware: Hardware,
+    pub settings: Settings,
+    pub models: Vec<ModelView>,
+    pub engines: Vec<Installed>,
+    pub downloads: Vec<Progress>,
+    pub loaded: Option<String>,
+    pub in_use: catalog::Starter,
+    pub starter: catalog::Starter,
+    pub starter_uncensored: catalog::Starter,
+    pub free_space: Option<u64>,
+    pub can_see: bool,
+    pub data_dir: PathBuf,
+    pub gateway_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubPick {
+    pub repo: String,
+    pub path: String,
+    pub size: u64,
+    #[serde(default)]
+    pub more: Vec<downloads::HubPart>,
+    pub vision: Option<downloads::HubPart>,
+    pub role: Role,
+}
+
+impl Core {
+    pub fn new(root: PathBuf, sink: impl Fn(Event) + Send + Sync + 'static) -> Result<Arc<Self>> {
+        let paths = Paths::new(root.clone())
+            .with_context(|| format!("Could not create the data folder {}", root.display()))?;
+        let settings = Settings::load(&paths);
+        settings.save(&paths)?;
+        std::fs::create_dir_all(&settings.models_dir).ok();
+        Ok(Arc::new(Self {
+            hw: Hardware::detect(),
+            http: downloads::client(),
+            local: stage::local_client(),
+            stage: Stage::default(),
+            catalog: RwLock::new(Catalog::load(&paths)),
+            settings: RwLock::new(settings),
+            sink: Box::new(sink),
+            jobs: Default::default(),
+            wake: Notify::new(),
+            waiting: Default::default(),
+            grants: Default::default(),
+            turns: Default::default(),
+            preview: OnceCell::new(),
+            installing: Default::default(),
+            gateway_error: Default::default(),
+            paths,
+        }))
+    }
+
+    /// Background work: the download queue, the gateway and freeing idle memory.
+    pub fn start(self: &Arc<Self>) {
+        self.find_unfinished();
+        let c = self.clone();
+        tokio::spawn(async move { c.work_downloads().await });
+        let c = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = gateway::serve(c.clone()).await {
+                tracing::error!("gateway: {e:#}");
+                let port = c.settings().gateway_port;
+                *c.gateway_error.lock() = Some(format!("Port {port} is in use by another program, so Claude Code cannot connect. Pick another port in Settings and restart Luminaire."));
+                c.emit(Event::Changed);
+            }
+        });
+        let c = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let m = c.settings().idle_minutes;
+                if m > 0
+                    && c.stage
+                        .unload_if_idle(Duration::from_secs(m as u64 * 60))
+                        .await
+                {
+                    c.emit(Event::Changed);
+                }
+            }
+        });
+    }
+
+    pub fn emit(&self, e: Event) {
+        (self.sink)(e)
+    }
+
+    pub fn status(&self, chat: &str, text: &str) {
+        self.emit(Event::Status {
+            chat: chat.into(),
+            text: text.into(),
+        });
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.read().clone()
+    }
+
+    pub async fn set_settings(&self, mut s: Settings) -> Result<()> {
+        let old = self.settings();
+        anyhow::ensure!(s.gateway_port >= 1024, "The port must be 1024 or higher");
+        s.context = s.context.clamp(4096, 262_144);
+        s.claude_context = s.claude_context.clamp(16_384, 262_144);
+        s.gateway_token = old.gateway_token.clone();
+        s.hf_token = s.hf_token.trim().to_string();
+        std::fs::create_dir_all(&s.models_dir)
+            .with_context(|| format!("Could not use the folder {}", s.models_dir.display()))?;
+        s.save(&self.paths)?;
+        let backend_changed = old.backend != s.backend;
+        *self.settings.write() = s;
+        if backend_changed {
+            for e in Engine::ALL {
+                if engines::installed(&self.paths, e).is_some() {
+                    self.enqueue_engine(e);
+                }
+            }
+        }
+        self.emit(Event::Changed);
+        Ok(())
+    }
+
+    pub fn new_key(&self) -> Result<()> {
+        let mut s = self.settings.write();
+        s.gateway_token = settings::new_token();
+        s.save(&self.paths)?;
+        drop(s);
+        self.emit(Event::Changed);
+        Ok(())
+    }
+
+    // ---- models ----
+
+    pub fn models(&self) -> Vec<Model> {
+        self.catalog.read().models.clone()
+    }
+
+    pub fn installed_model(&self, id: &str) -> Result<Model> {
+        let dir = self.settings().models_dir;
+        self.catalog
+            .read()
+            .get(id)
+            .filter(|m| m.installed(&dir))
+            .cloned()
+            .context("This model is not installed")
+    }
+
+    /// The user's choice for a job if it is installed, otherwise the best installed stand-in.
+    pub fn pick(&self, role: Role) -> Result<Model> {
+        let s = self.settings();
+        let c = self.catalog.read();
+        let ready: Vec<&Model> = c
+            .models
+            .iter()
+            .filter(|m| m.installed(&s.models_dir))
+            .collect();
+        let want = match role {
+            Role::Chat => &s.conductor,
+            Role::Code => &s.coder,
+            Role::Image => &s.image,
+            Role::Video => &s.video,
+            Role::Speech => &s.speech,
+        };
+        // Any text model can chat and code; the others do one job each.
+        let suits = |m: &Model| m.has(role) || (role.is_text() && m.is_text());
+        let hit = want
+            .as_ref()
+            .and_then(|id| ready.iter().find(|m| &m.id == id && suits(m)))
+            .or_else(|| {
+                ready
+                    .iter()
+                    .find(|m| m.has(role) && m.fit(&self.hw) == Fit::Great)
+            })
+            .or_else(|| ready.iter().find(|m| m.has(role)))
+            .or_else(|| ready.iter().find(|m| suits(m)));
+        hit.map(|m| (*m).clone()).with_context(|| {
+            let what = role.word();
+            let jobs = self.jobs.lock();
+            let coming = jobs.iter().find(|j| {
+                j.p.status != Status::Done && c.get(&j.p.id).is_some_and(|m| m.has(role))
+            });
+            match coming {
+                Some(j) if matches!(j.p.status, Status::Paused | Status::Failed) => format!(
+                    "The download of {} has not finished. Resume it on the Models page.",
+                    j.p.name
+                ),
+                Some(j) => format!(
+                    "{} is still downloading. Try again when it is done.",
+                    j.p.name
+                ),
+                None => format!("No {what} model is installed yet. Get one on the Models page."),
+            }
+        })
+    }
+
+    pub async fn load(
+        self: &Arc<Self>,
+        role: Role,
+        id: Option<&str>,
+        chat: Option<&str>,
+    ) -> Result<Lease> {
+        let ctx = self.settings().context;
+        self.load_with(role, id, chat, ctx).await
+    }
+
+    pub async fn load_with(
+        self: &Arc<Self>,
+        role: Role,
+        id: Option<&str>,
+        chat: Option<&str>,
+        ctx: u32,
+    ) -> Result<Lease> {
+        let m = match id {
+            Some(id) => self.installed_model(id)?,
+            None => self.pick(role)?,
+        };
+        let e = self.need_engine(Engine::Text, chat).await?;
+        let s = self.settings();
+        let l = self
+            .stage
+            .acquire(&m, &e, &s.models_dir, ctx, |name| {
+                if let Some(c) = chat {
+                    self.status(c, &format!("Loading {name}"));
+                }
+            })
+            .await?;
+        self.emit(Event::Changed);
+        Ok(l)
+    }
+
+    /// Engines are fetched the first time they are needed.
+    async fn need_engine(&self, e: Engine, chat: Option<&str>) -> Result<Installed> {
+        if let Some(i) = engines::installed(&self.paths, e) {
+            return Ok(i);
+        }
+        let _one = self.installing.lock().await;
+        if let Some(i) = engines::installed(&self.paths, e) {
+            return Ok(i);
+        }
+        let b = engines::resolve_backend(self.settings().backend, &self.hw);
+        let mut meter = Meter::new(0);
+        engines::install(
+            &self.http,
+            &self.paths,
+            e,
+            b,
+            &CancellationToken::new(),
+            &mut |n, t| {
+                if let (true, Some(c)) = (meter.tick(n), chat) {
+                    self.status(
+                        c,
+                        &format!(
+                            "Downloading the {} ({}%)",
+                            e.label().to_lowercase(),
+                            n * 100 / t.max(1)
+                        ),
+                    );
+                }
+            },
+        )
+        .await
+    }
+
+    pub async fn draw(
+        self: Arc<Self>,
+        r: ImageRequest,
+        chat: Option<String>,
+        cancel: &CancellationToken,
+    ) -> Result<ImageInfo> {
+        let (m, r) = conductor::check_request(&r, &self)?;
+        let e = self.need_engine(Engine::Image, chat.as_deref()).await?;
+        if let Some(c) = &chat {
+            self.status(c, "Waiting for the graphics card");
+        }
+        let guard = tokio::select! {
+            _ = cancel.cancelled() => bail!("stopped"),
+            g = self.stage.clear() => g,
+        };
+        self.emit(Event::Changed);
+        if let Some(c) = &chat {
+            self.status(c, &format!("Loading {}", m.name));
+        }
+        let s = self.settings();
+        let vram = if e.backend == settings::Backend::Cpu {
+            0
+        } else {
+            self.hw.vram_mb().max(1)
+        };
+        let i = images::draw(
+            &self.paths,
+            &e,
+            &m,
+            &r,
+            &s.models_dir,
+            vram,
+            cancel,
+            |step, steps| {
+                if let (Some(c), true) = (&chat, step > 0) {
+                    let what = if r.video { "Filming" } else { "Drawing" };
+                    self.status(
+                        c,
+                        &if step == steps {
+                            "Finishing touches".to_string()
+                        } else {
+                            format!("{what}, step {step} of {steps}")
+                        },
+                    );
+                }
+                self.emit(Event::Drawing {
+                    chat: chat.clone(),
+                    step,
+                    steps,
+                });
+            },
+        )
+        .await?;
+        drop(guard);
+        self.emit(Event::Drawn { image: i.clone() });
+        Ok(i)
+    }
+
+    pub async fn speak(
+        &self,
+        r: SpeechRequest,
+        chat: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<ImageInfo> {
+        let m = self.pick(Role::Speech)?;
+        let e = self.need_engine(Engine::Speech, chat).await?;
+        let s = self.settings();
+        let i = speech::speak(
+            &self.paths,
+            &e,
+            &m,
+            &r.text,
+            speech::voice_number(&r.voice, s.voice),
+            &s.models_dir,
+            cancel,
+            |n, of| {
+                if let Some(c) = chat {
+                    self.status(
+                        c,
+                        &if of > 1 {
+                            format!("Recording, part {n} of {of}")
+                        } else {
+                            "Recording".into()
+                        },
+                    );
+                }
+            },
+        )
+        .await?;
+        self.emit(Event::Drawn { image: i.clone() });
+        Ok(i)
+    }
+
+    /// The user's answer to "shall I download this?". No model means no.
+    pub fn answer_offer(
+        self: &Arc<Self>,
+        chat: &str,
+        message: &str,
+        model: Option<String>,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            !self.turns.lock().contains_key(chat),
+            "Wait for the answer to finish first"
+        );
+        let mut c = store::load_chat(&self.paths, chat)?;
+        let m = c
+            .messages
+            .iter_mut()
+            .find(|m| m.id == message)
+            .context("This message no longer exists")?;
+        let (index, part) = m
+            .parts
+            .iter_mut()
+            .enumerate()
+            .find(|(_, p)| matches!(p, Part::Offer { .. }))
+            .context("There is nothing to download here")?;
+        let Part::Offer {
+            status,
+            options,
+            chosen,
+            ..
+        } = part
+        else {
+            unreachable!()
+        };
+        if let Some(id) = &model {
+            anyhow::ensure!(
+                options.iter().any(|o| &o.id == id),
+                "This model is not one of the choices"
+            );
+            self.enqueue_model(id)?;
+        }
+        *status = if model.is_some() {
+            "downloading"
+        } else {
+            "declined"
+        }
+        .into();
+        *chosen = model.clone();
+        let part = part.clone();
+        store::save_chat(&self.paths, &c)?;
+        self.emit(Event::Part {
+            chat: chat.into(),
+            message: message.into(),
+            index,
+            part,
+        });
+        if let Some(id) = model.filter(|id| self.installed_model(id).is_ok()) {
+            let c = self.clone();
+            tokio::spawn(async move { c.carry_on(&id).await });
+        }
+        Ok(())
+    }
+
+    /// A model arrived. Requests that were waiting for it start by themselves.
+    async fn carry_on(self: &Arc<Self>, model: &str) {
+        let waits = |p: &Part| matches!(p, Part::Offer { status, chosen, .. } if status == "downloading" && chosen.as_deref() == Some(model));
+        for info in store::list_chats(&self.paths) {
+            loop {
+                let Ok(mut c) = store::load_chat(&self.paths, &info.id) else {
+                    break;
+                };
+                if !c.messages.iter().any(|m| m.parts.iter().any(waits)) {
+                    break;
+                }
+                // The chat file belongs to the running answer until that is done.
+                if self.turns.lock().contains_key(&c.id) {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+                let last = c.messages.len() - 1;
+                let mut next = None;
+                for (n, m) in c.messages.iter_mut().enumerate() {
+                    for (index, p) in m.parts.iter_mut().enumerate() {
+                        if !waits(p) {
+                            continue;
+                        }
+                        let Part::Offer { status, plan, .. } = p else {
+                            continue;
+                        };
+                        *status = "done".into();
+                        if n == last {
+                            next = plan.clone();
+                        }
+                        self.emit(Event::Part {
+                            chat: info.id.clone(),
+                            message: m.id.clone(),
+                            index,
+                            part: p.clone(),
+                        });
+                    }
+                }
+                let r = match next {
+                    // The question is answered now, so the real answer takes its place.
+                    Some(plan) => {
+                        c.messages.pop();
+                        self.begin(c, Some(plan))
+                            .map(|chat| self.emit(Event::Resumed { chat }))
+                    }
+                    None => store::save_chat(&self.paths, &c),
+                };
+                if let Err(e) = r {
+                    tracing::error!("could not carry on after a download: {e:#}");
+                }
+                break;
+            }
+        }
+    }
+
+    pub fn overview(&self) -> Overview {
+        let s = self.settings();
+        let c = self.catalog.read();
+        let id = |r: Role| self.pick(r).ok().map(|m| m.id);
+        Overview {
+            version: env!("CARGO_PKG_VERSION").into(),
+            hardware: self.hw.clone(),
+            models: c
+                .models
+                .iter()
+                .map(|m| ModelView {
+                    size: m.size(),
+                    need_mb: m.need_mb(),
+                    fit: m.fit(&self.hw),
+                    installed: m.installed(&s.models_dir),
+                    model: m.clone(),
+                })
+                .collect(),
+            engines: Engine::ALL
+                .into_iter()
+                .filter_map(|e| engines::installed(&self.paths, e))
+                .collect(),
+            downloads: self.progress(),
+            loaded: self.stage.current().map(|c| c.1),
+            in_use: catalog::Starter {
+                conductor: id(Role::Chat),
+                coder: id(Role::Code),
+                image: id(Role::Image),
+                video: id(Role::Video),
+                speech: id(Role::Speech),
+            },
+            starter: catalog::recommend(&c.models, &self.hw, false),
+            starter_uncensored: catalog::recommend(&c.models, &self.hw, true),
+            free_space: hardware::free_space(&s.models_dir),
+            can_see: conductor::can_see(self),
+            data_dir: self.paths.root.clone(),
+            gateway_error: self.gateway_error.lock().clone(),
+            settings: s,
+        }
+    }
+
+    pub async fn delete_model(&self, id: &str) -> Result<()> {
+        self.cancel_download(id);
+        let s = self.settings();
+        let m = self
+            .catalog
+            .read()
+            .get(id)
+            .cloned()
+            .context("This model is not in the list")?;
+        if self.stage.current().is_some_and(|c| c.0 == id) {
+            self.stage.unload().await;
+        }
+        if m.external_path.is_none() {
+            let shared: HashSet<PathBuf> = self
+                .models()
+                .iter()
+                .filter(|o| o.id != id && o.installed(&s.models_dir))
+                .flat_map(|o| {
+                    o.files
+                        .iter()
+                        .map(|f| f.local(&s.models_dir))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for f in &m.files {
+                let p = f.local(&s.models_dir);
+                if shared.contains(&p) {
+                    continue;
+                }
+                if p.is_file() {
+                    std::fs::remove_file(&p)
+                        .with_context(|| format!("Could not delete {}", p.display()))?;
+                }
+                remove_part(&p);
+                // Only succeeds once the folder is empty.
+                let _ = p.parent().map(std::fs::remove_dir);
+            }
+        }
+        if m.custom {
+            let mut c = self.catalog.write();
+            c.models.retain(|x| x.id != id);
+            c.save_custom(&self.paths)?;
+        }
+        self.emit(Event::Changed);
+        Ok(())
+    }
+
+    fn add_custom(&self, m: Model) -> Result<String> {
+        let mut c = self.catalog.write();
+        let id = m.id.clone();
+        if let Some(old) = c.models.iter_mut().find(|x| x.id == id) {
+            if old.custom {
+                *old = m;
+            }
+        } else {
+            c.models.push(m);
+        }
+        c.save_custom(&self.paths)?;
+        Ok(id)
+    }
+
+    pub fn add_from_hub(&self, p: HubPick) -> Result<String> {
+        anyhow::ensure!(
+            !matches!(p.role, Role::Video | Role::Speech),
+            "Video and voice models can only come from the list for now."
+        );
+        let (maker, name) = p.repo.split_once('/').context("not a model name")?;
+        let file = p.path.rsplit('/').next().unwrap_or(&p.path);
+        let stem = file.trim_end_matches(".gguf").trim_end_matches(".GGUF");
+        let stem = stem.split("-00001-of-").next().unwrap_or(stem);
+        let mut files = vec![ModelFile {
+            repo: p.repo.clone(),
+            path: p.path.clone(),
+            kind: FileKind::Model,
+            size: p.size,
+        }];
+        files.extend(p.more.into_iter().map(|m| ModelFile {
+            repo: p.repo.clone(),
+            path: m.path,
+            kind: FileKind::Model,
+            size: m.size,
+        }));
+        if let Some(v) = p.vision {
+            files.push(ModelFile {
+                repo: p.repo.clone(),
+                path: v.path,
+                kind: FileKind::Vision,
+                size: v.size,
+            });
+        }
+        let id = self.add_custom(Model {
+            id: custom_id(&format!("{name}-{stem}")),
+            name: stem.replace(['_', '-'], " "),
+            maker: maker.into(),
+            summary: format!("Added from huggingface.co/{}", p.repo),
+            roles: vec![p.role],
+            uncensored: ["uncensored", "abliterated", "heretic"]
+                .iter()
+                .any(|w| p.repo.to_lowercase().contains(w)),
+            license: "See the model page".into(),
+            params: String::new(),
+            moe: false,
+            max_context: 0,
+            files,
+            image: (p.role == Role::Image).then(checkpoint_defaults),
+            custom: true,
+            external_path: None,
+        })?;
+        self.enqueue_model(&id)?;
+        Ok(id)
+    }
+
+    pub fn add_file(&self, path: PathBuf, role: Role) -> Result<String> {
+        let size = std::fs::metadata(&path)
+            .context("That file cannot be read")?
+            .len();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        match (role, ext.as_str()) {
+            (Role::Image, "safetensors" | "gguf" | "ckpt") | (Role::Chat | Role::Code, "gguf") => {}
+            (Role::Video | Role::Speech, _) => {
+                bail!("Video and voice models can only come from the list for now.")
+            }
+            (Role::Image, _) => bail!("Picture models are .safetensors, .ckpt or .gguf files."),
+            _ => bail!("Chat and coding models are .gguf files."),
+        }
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let id = self.add_custom(Model {
+            id: custom_id(&format!("file-{stem}")),
+            name: stem.replace(['_', '-'], " "),
+            maker: "Your file".into(),
+            summary: path.display().to_string(),
+            roles: vec![role],
+            uncensored: false,
+            license: "See where you got it".into(),
+            params: String::new(),
+            moe: false,
+            max_context: 0,
+            files: vec![ModelFile {
+                repo: "local/file".into(),
+                path: format!("{stem}.{ext}"),
+                kind: FileKind::Model,
+                size,
+            }],
+            image: (role == Role::Image).then(checkpoint_defaults),
+            custom: true,
+            external_path: Some(path),
+        })?;
+        self.emit(Event::Changed);
+        Ok(id)
+    }
+
+    // ---- downloads ----
+
+    pub fn progress(&self) -> Vec<Progress> {
+        self.jobs.lock().iter().map(|j| j.p.clone()).collect()
+    }
+
+    /// Downloads cut short by closing the app come back as paused.
+    fn find_unfinished(&self) {
+        let dir = self.settings().models_dir;
+        let models = self.models();
+        let mut jobs = self.jobs.lock();
+        for m in models
+            .iter()
+            .filter(|m| m.external_path.is_none() && !m.installed(&dir))
+        {
+            let on_disk = |f: &ModelFile| {
+                let p = f.local(&dir);
+                std::fs::metadata(&p)
+                    .or_else(|_| std::fs::metadata(part_of(&p)))
+                    .map(|m| m.len())
+                    .unwrap_or(0)
+            };
+            if m.files.iter().any(|f| part_of(&f.local(&dir)).is_file()) {
+                let done = m.files.iter().map(on_disk).sum();
+                jobs.push(Job {
+                    p: Progress {
+                        id: m.id.clone(),
+                        name: m.name.clone(),
+                        status: Status::Paused,
+                        done,
+                        total: m.size(),
+                        speed: 0,
+                        error: None,
+                    },
+                    cancel: CancellationToken::new(),
+                });
+            }
+        }
+    }
+
+    fn enqueue(&self, id: &str, name: &str, total: u64) {
+        let mut j = self.jobs.lock();
+        if j.iter().any(|j| {
+            j.p.id == id
+                && matches!(
+                    j.p.status,
+                    Status::Queued | Status::Downloading | Status::Checking
+                )
+        }) {
+            return;
+        }
+        let done = j
+            .iter()
+            .find(|j| j.p.id == id)
+            .map(|j| j.p.done)
+            .unwrap_or(0);
+        j.retain(|j| j.p.id != id);
+        j.push(Job {
+            p: Progress {
+                id: id.into(),
+                name: name.into(),
+                status: Status::Queued,
+                done,
+                total,
+                speed: 0,
+                error: None,
+            },
+            cancel: CancellationToken::new(),
+        });
+        drop(j);
+        self.wake.notify_one();
+        self.emit(Event::Downloads {
+            items: self.progress(),
+        });
+    }
+
+    pub fn enqueue_engine(&self, e: Engine) {
+        self.enqueue(&e.job(), e.label(), 0);
+    }
+
+    pub fn enqueue_model(&self, id: &str) -> Result<()> {
+        let m = self
+            .catalog
+            .read()
+            .get(id)
+            .cloned()
+            .context("This model is not in the list")?;
+        let dir = self.settings().models_dir;
+        if m.installed(&dir) {
+            return Ok(());
+        }
+        let need: u64 = m
+            .files
+            .iter()
+            .filter(|f| !f.local(&dir).is_file())
+            .map(|f| f.size)
+            .sum();
+        if let Some(free) = hardware::free_space(&dir) {
+            if free < need / 100 {
+                bail!(
+                    "The disk is full. {} needs {:.1} GB.",
+                    m.name,
+                    need as f64 / 1e9
+                );
+            }
+        }
+        let engine = Engine::for_role(m.roles[0]);
+        if engines::installed(&self.paths, engine).is_none() {
+            self.enqueue_engine(engine);
+        }
+        self.enqueue(id, &m.name, m.size());
+        Ok(())
+    }
+
+    pub fn pause_download(&self, id: &str) {
+        let mut l = self.jobs.lock();
+        if let Some(j) = l.iter_mut().find(|j| j.p.id == id) {
+            j.cancel.cancel();
+            j.p.status = Status::Paused;
+            j.p.speed = 0;
+        }
+        drop(l);
+        self.emit(Event::Downloads {
+            items: self.progress(),
+        });
+    }
+
+    pub fn resume_download(&self, id: &str) -> Result<()> {
+        match Engine::from_job(id) {
+            Some(e) => self.enqueue_engine(e),
+            None => return self.enqueue_model(id),
+        }
+        Ok(())
+    }
+
+    /// Stops a download and removes what it had so far.
+    pub fn cancel_download(&self, id: &str) {
+        let mut l = self.jobs.lock();
+        let had = l.iter().any(|j| j.p.id == id);
+        l.iter()
+            .filter(|j| j.p.id == id)
+            .for_each(|j| j.cancel.cancel());
+        l.retain(|j| j.p.id != id);
+        drop(l);
+        if !had {
+            return;
+        }
+        let dir = self.settings().models_dir;
+        if let Some(m) = self.catalog.read().get(id).cloned() {
+            // On Windows the file stays locked until the download task notices the stop.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(500));
+                m.files.iter().for_each(|f| remove_part(&f.local(&dir)));
+            });
+        }
+        self.emit(Event::Downloads {
+            items: self.progress(),
+        });
+    }
+
+    pub fn clear_finished(&self) {
+        self.jobs.lock().retain(|j| j.p.status != Status::Done);
+        self.emit(Event::Downloads {
+            items: self.progress(),
+        });
+    }
+
+    fn patch(&self, id: &str, cancel: &CancellationToken, f: impl FnOnce(&mut Progress)) {
+        // A paused job may already have been queued again under the same id.
+        if cancel.is_cancelled() {
+            return;
+        }
+        if let Some(j) = self.jobs.lock().iter_mut().find(|j| j.p.id == id) {
+            f(&mut j.p);
+        }
+        self.emit(Event::Downloads {
+            items: self.progress(),
+        });
+    }
+
+    async fn work_downloads(self: Arc<Self>) {
+        loop {
+            let next = self
+                .jobs
+                .lock()
+                .iter()
+                .find(|j| j.p.status == Status::Queued)
+                .map(|j| (j.p.id.clone(), j.cancel.clone()));
+            let Some((id, cancel)) = next else {
+                self.wake.notified().await;
+                continue;
+            };
+            self.patch(&id, &cancel, |p| p.status = Status::Downloading);
+            let r = match Engine::from_job(&id) {
+                Some(e) => self.fetch_engine(e, &id, &cancel).await,
+                None => self.fetch_model(&id, &cancel).await,
+            };
+            let ready = r.is_ok() && Engine::from_job(&id).is_none();
+            if let Err(e) = &r {
+                if !cancel.is_cancelled() {
+                    tracing::error!("download of {id} failed: {e:#}");
+                }
+            }
+            self.patch(&id, &cancel, |p| {
+                p.speed = 0;
+                match r {
+                    Ok(()) => {
+                        p.status = Status::Done;
+                        p.done = p.total;
+                    }
+                    Err(e) => {
+                        p.status = Status::Failed;
+                        p.error = Some(e.to_string());
+                    }
+                }
+            });
+            self.emit(Event::Changed);
+            if ready {
+                let c = self.clone();
+                tokio::spawn(async move { c.carry_on(&id).await });
+            }
+        }
+    }
+
+    async fn fetch_engine(&self, e: Engine, id: &str, cancel: &CancellationToken) -> Result<()> {
+        let _one = self.installing.lock().await;
+        // Windows cannot replace the files of a running program.
+        if e == Engine::Text {
+            self.stage.unload().await;
+        }
+        let b = engines::resolve_backend(self.settings().backend, &self.hw);
+        let mut m = Meter::new(0);
+        engines::install(&self.http, &self.paths, e, b, cancel, &mut |n, t| {
+            if m.tick(n) {
+                let v = m.speed as u64;
+                self.patch(id, cancel, |p| (p.done, p.total, p.speed) = (n, t, v));
+            }
+        })
+        .await?;
+        Ok(())
+    }
+
+    async fn fetch_model(&self, id: &str, cancel: &CancellationToken) -> Result<()> {
+        let s = self.settings();
+        let m = self
+            .catalog
+            .read()
+            .get(id)
+            .cloned()
+            .context("This model is no longer in the list")?;
+        let mut base = 0;
+        let mut meter: Option<Meter> = None;
+        for f in &m.files {
+            let mut was_checking = false;
+            downloads::fetch(
+                &self.http,
+                f,
+                &f.local(&s.models_dir),
+                &s.hf_token,
+                cancel,
+                &mut |n, checking| {
+                    let at = base + n;
+                    let mt = meter.get_or_insert_with(|| Meter::new(at));
+                    if mt.tick(at) || checking != was_checking {
+                        was_checking = checking;
+                        let v = if checking { 0 } else { mt.speed as u64 };
+                        self.patch(id, cancel, |p| {
+                            p.status = if checking {
+                                Status::Checking
+                            } else {
+                                Status::Downloading
+                            };
+                            (p.done, p.speed) = (at.min(p.total), v);
+                        });
+                    }
+                },
+            )
+            .await?;
+            base += f.size;
+            meter = None;
+        }
+        Ok(())
+    }
+
+    // ---- chats ----
+
+    pub fn wait_for(&self, id: &str) -> oneshot::Receiver<Decision> {
+        let (tx, rx) = oneshot::channel();
+        self.waiting.lock().insert(id.into(), tx);
+        rx
+    }
+
+    pub fn answer(&self, id: &str, d: Decision) {
+        if let Some(tx) = self.waiting.lock().remove(id) {
+            let _ = tx.send(d);
+        }
+    }
+
+    pub fn allowed(&self, chat: &str, what: &str) -> bool {
+        self.grants
+            .lock()
+            .contains(&(chat.to_string(), what.to_string()))
+    }
+
+    pub fn allow(&self, chat: &str, what: &str) {
+        self.grants
+            .lock()
+            .insert((chat.to_string(), what.to_string()));
+    }
+
+    pub fn busy(&self) -> Vec<String> {
+        self.turns.lock().keys().cloned().collect()
+    }
+
+    pub fn stop(&self, chat: &str) {
+        if let Some(c) = self.turns.lock().get(chat) {
+            c.cancel();
+        }
+    }
+
+    /// Adds the user's message and starts the answer. Returns the chat right away.
+    pub fn send(
+        self: &Arc<Self>,
+        chat: Option<String>,
+        text: String,
+        files: Vec<PathBuf>,
+        project: Option<PathBuf>,
+        route: Option<Role>,
+    ) -> Result<Chat> {
+        let plan = route.map(|r| conductor::plan_for(r, &text));
+        let text = text.trim().to_string();
+        anyhow::ensure!(
+            !text.is_empty() || !files.is_empty(),
+            "Write a message first"
+        );
+        let mut c = match chat {
+            Some(id) => store::load_chat(&self.paths, &id)?,
+            None => Chat {
+                id: new_id(),
+                title: conductor::title_from(&text),
+                project,
+                created: now(),
+                updated: now(),
+                messages: vec![],
+            },
+        };
+        let mut parts = vec![];
+        for f in files {
+            parts.push(self.attach(&f)?);
+        }
+        parts.push(Part::Text { text });
+        c.messages.push(Message {
+            id: new_id(),
+            role: "user".into(),
+            parts,
+            created: now(),
+            model: None,
+            changed: vec![],
+            undone: false,
+        });
+        self.begin(c, plan)
+    }
+
+    /// Drops the last answer and asks again.
+    pub fn retry(self: &Arc<Self>, chat: &str, route: Option<Role>) -> Result<Chat> {
+        let mut c = store::load_chat(&self.paths, chat)?;
+        while c.messages.last().is_some_and(|m| m.role != "user") {
+            c.messages.pop();
+        }
+        anyhow::ensure!(!c.messages.is_empty(), "There is nothing to try again");
+        let ask = c.messages.last().map(|m| m.text()).unwrap_or_default();
+        self.begin(c, route.map(|r| conductor::plan_for(r, &ask)))
+    }
+
+    fn begin(self: &Arc<Self>, mut c: Chat, plan: Option<Plan>) -> Result<Chat> {
+        let cancel = CancellationToken::new();
+        {
+            let mut t = self.turns.lock();
+            anyhow::ensure!(
+                !t.contains_key(&c.id),
+                "This chat is still working. Stop it first."
+            );
+            t.insert(c.id.clone(), cancel.clone());
+        }
+        c.updated = now();
+        if let Err(e) = store::save_chat(&self.paths, &c) {
+            self.turns.lock().remove(&c.id);
+            return Err(e);
+        }
+        let (core, chat) = (self.clone(), c.clone());
+        tokio::spawn(async move {
+            let id = chat.id.clone();
+            // Its own task, so even a panic cannot leave the chat marked as busy.
+            let r = tokio::spawn(conductor::run(core.clone(), chat, plan, cancel)).await;
+            core.turns.lock().remove(&id);
+            if let Err(e) = r {
+                tracing::error!("turn crashed: {e}");
+                core.status(&id, "");
+            }
+            core.emit(Event::Changed);
+        });
+        Ok(c)
+    }
+
+    fn attach(&self, f: &Path) -> Result<Part> {
+        let name = f
+            .file_name()
+            .context("not a file")?
+            .to_string_lossy()
+            .into_owned();
+        let meta = std::fs::metadata(f).with_context(|| format!("{name} cannot be read"))?;
+        anyhow::ensure!(
+            meta.is_file(),
+            "{name} is a folder. Open it as a project instead."
+        );
+        anyhow::ensure!(
+            meta.len() < 25_000_000,
+            "{name} is too big to attach. The limit is 25 MB."
+        );
+        let ext = f
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let kind = if ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&ext.as_str()) {
+            "image"
+        } else {
+            "file"
+        };
+        if kind == "file" {
+            let b = std::fs::read(f)?;
+            anyhow::ensure!(
+                !b.iter().take(8000).any(|c| *c == 0),
+                "{name} is not a text file or a picture."
+            );
+        }
+        // A copy, so the chat still makes sense after the original moves.
+        let dest = self.paths.attachments().join(format!(
+            "{}.{}",
+            new_id(),
+            if ext.is_empty() { "txt" } else { &ext }
+        ));
+        std::fs::copy(f, &dest)?;
+        Ok(Part::Attachment {
+            name,
+            kind: kind.into(),
+            path: dest,
+        })
+    }
+
+    pub fn rename_chat(&self, id: &str, title: &str) -> Result<()> {
+        let mut c = store::load_chat(&self.paths, id)?;
+        let t = title.trim();
+        anyhow::ensure!(!t.is_empty(), "A chat needs a name");
+        c.title = t.chars().take(120).collect();
+        store::save_chat(&self.paths, &c)
+    }
+
+    pub fn set_project(&self, id: &str, p: Option<PathBuf>) -> Result<()> {
+        anyhow::ensure!(
+            !self.turns.lock().contains_key(id),
+            "Wait for the answer to finish first"
+        );
+        let mut c = store::load_chat(&self.paths, id)?;
+        c.project = p;
+        store::save_chat(&self.paths, &c)
+    }
+
+    pub fn undo(&self, chat: &str, message: &str) -> Result<usize> {
+        anyhow::ensure!(
+            !self.turns.lock().contains_key(chat),
+            "Wait for the answer to finish first"
+        );
+        let mut c = store::load_chat(&self.paths, chat)?;
+        let m = c
+            .messages
+            .iter_mut()
+            .find(|m| m.id == message)
+            .context("This message no longer exists")?;
+        anyhow::ensure!(!m.undone, "These changes were already undone");
+        let n = tools::undo(&self.paths, message)?;
+        m.undone = true;
+        store::save_chat(&self.paths, &c)?;
+        self.emit(Event::Files { chat: chat.into() });
+        Ok(n)
+    }
+
+    pub async fn preview(&self, folder: PathBuf) -> Result<String> {
+        let p = self
+            .preview
+            .get_or_try_init(gateway::Preview::start)
+            .await?;
+        p.show(folder);
+        Ok(format!("http://127.0.0.1:{}/", p.port))
+    }
+
+    pub async fn shutdown(&self) {
+        self.turns.lock().values().for_each(|c| c.cancel());
+        self.jobs.lock().iter().for_each(|j| j.cancel.cancel());
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.stage.unload()).await;
+    }
+}
+
+fn part_of(p: &Path) -> PathBuf {
+    let mut n = p.as_os_str().to_os_string();
+    n.push(".part");
+    n.into()
+}
+
+fn remove_part(p: &Path) {
+    let _ = std::fs::remove_file(part_of(p));
+}
+
+fn custom_id(s: &str) -> String {
+    let s: String = s
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!(
+        "my-{}",
+        s.split('-')
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("-")
+    )
+}
+
+/// Suits all-in-one Stable Diffusion checkpoints, the usual kind people bring along.
+fn checkpoint_defaults() -> ImageDefaults {
+    ImageDefaults {
+        steps: 25,
+        cfg: 6.0,
+        width: 1024,
+        height: 1024,
+        ..Default::default()
+    }
+}

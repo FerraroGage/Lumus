@@ -1,0 +1,308 @@
+import { memo } from "./memo";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { signal } from "@preact/signals";
+import { open } from "@tauri-apps/plugin-dialog";
+import { act, activeDownloads, answerOffer, busy, byId, downloadOf, current, installed, overview, page, pendingProject, retry, send, src, status, toast } from "./state";
+import { base, size } from "./format";
+import { render } from "./markdown";
+import { Icon, Mark } from "./icons";
+import { Button, confirm, copy, IconButton } from "./ui";
+import { Film, MediaBar, Sound, Viewer } from "./library";
+import { FIT, Progress } from "./models";
+import { ProjectPanel } from "./project";
+import type { Message, Part, Role } from "./types";
+
+type Route = "auto" | Role;
+const route = signal<Route>("auto");
+const drafts = new Map<string, string>();
+export const panelOpen = signal(true);
+
+export async function pickFolder(): Promise<string | null> {
+  return (await open({ directory: true, title: "Choose a project folder" })) as string | null;
+}
+async function attachProject() {
+  const p = await pickFolder();
+  if (!p) return;
+  const c = current.value;
+  if (!c) pendingProject.value = p;
+  else if ((await act("set_project", { id: c.id, path: p })) !== undefined) current.value = { ...c, project: p };
+}
+
+function onMarkdownClick(e: MouseEvent) {
+  const t = e.target as HTMLElement;
+  if (t.closest("[data-copy]")) void copy(t.closest(".code")!.querySelector("code")!.textContent ?? "");
+  const a = t.closest("a");
+  if (a) {
+    e.preventDefault();
+    void act("open_link", { url: a.getAttribute("href") ?? "" });
+  }
+}
+export const Markdown = memo(({ text }: { text: string }) => {
+  const html = useMemo(() => render(text), [text]);
+  return <div class="md selectable" onClick={onMarkdownClick} dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
+export const Diff = memo(({ text }: { text: string }) => (
+  <pre class="diff selectable">
+    {text.split("\n").map((l) => {
+      if (l.startsWith("---") || l.startsWith("+++")) return null;
+      const k = l[0] === "+" ? "add" : l[0] === "-" ? "del" : l.startsWith("@@") ? "at" : "";
+      return <div class={k}>{l || " "}</div>;
+    })}
+  </pre>
+));
+
+const LABEL = { running: "", waiting: "Needs your OK", done: "", failed: "Failed", denied: "Not allowed" };
+const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
+  const waiting = p.status === "waiting";
+  const [show, setShow] = useState(false);
+  const cmd = p.name === "run_command";
+  const change = p.diff !== null && !cmd;
+  const open = show || waiting;
+  const lines = change ? p.diff!.split("\n") : [];
+  const add = lines.filter((l) => l[0] === "+" && !l.startsWith("+++")).length;
+  const del = lines.filter((l) => l[0] === "-" && !l.startsWith("---")).length;
+  const say = (decision: string) => void act("answer", { id: p.id, decision });
+  const more = change || !!p.output || (cmd && !!p.diff);
+  return (
+    <div class={`tool ${p.status}`}>
+      <button type="button" class="tool-head" disabled={!more} aria-expanded={open} onClick={() => setShow(!show)}>
+        <Icon name={cmd ? "terminal" : p.name === "make_image" ? "images" : p.name.includes("search") ? "search" : "file"} size={15} />
+        <span class={cmd ? "tool-title mono" : "tool-title"}>{p.title}</span>
+        {change && <span class="counts">{add > 0 && <b class="add">+{add}</b>} {del > 0 && <b class="del">-{del}</b>}</span>}
+        {LABEL[p.status] && <span class="tool-state">{LABEL[p.status]}</span>}
+        {p.status === "running" && <span class="lamp" aria-label="Running" />}
+        {more && <span class={`caret${open ? " open" : ""}`}><Icon name="chevron" size={13} /></span>}
+      </button>
+      {open && more && (
+        <div class="tool-body">
+          {cmd && p.diff && <pre class="selectable">{p.diff}</pre>}
+          {change && <Diff text={p.diff!} />}
+          {p.output && !(change && p.status === "done") && <pre class="selectable">{p.output}</pre>}
+        </div>
+      )}
+      {waiting && (
+        <div class="ask">
+          <span>{cmd ? "Run this command on your PC?" : "Save this change?"}</span>
+          <Button small kind="primary" onClick={() => say("allow")}>{cmd ? "Run it" : "Save"}</Button>
+          <Button small onClick={() => say("always")}>{cmd ? "Always run this one" : "Save all in this chat"}</Button>
+          <Button small kind="quiet" onClick={() => say("deny")}>No</Button>
+        </div>
+      )}
+    </div>
+  );
+});
+
+/** The question "shall I download this?", with the download itself once the answer is yes. */
+function Offer({ p, chat, message }: { p: Extract<Part, { type: "offer" }>; chat: string; message: string }) {
+  const [asked, setAsked] = useState(false);
+  const say = async (model: string | null) => { setAsked(true); await answerOffer(chat, message, model); setAsked(false); };
+  const got = p.options.find((o) => o.id === p.chosen);
+  const d = p.chosen ? downloadOf(p.chosen) : undefined;
+  const ready = !!p.chosen && !!byId(p.chosen)?.installed;
+  if (p.status === "done" || (p.status === "downloading" && ready)) return <p class="have-it"><Icon name="check" size={15} />{got?.name} is ready to use</p>;
+  if (p.status === "downloading" && d && got) return <div class="offer"><b>{got.name}</b><Progress d={d} /></div>;
+  if (p.status === "declined") return <p class="hint">Nothing was downloaded. <button type="button" class="link" onClick={() => (page.value = "models")}>See all models</button></p>;
+  return (
+    <div class="offer">
+      <ul>
+        {p.options.map((o, i) => (
+          <li key={o.id}>
+            <h3>{o.name}{o.uncensored && <em>Uncensored</em>}</h3>
+            <p>{o.summary}</p>
+            <small>{size(o.size)}, {FIT[o.fit].toLowerCase()}</small>
+            <Button small kind={i === 0 ? "primary" : "plain"} disabled={asked} onClick={() => void say(o.id)}>Download</Button>
+          </li>
+        ))}
+      </ul>
+      <footer><Button small kind="quiet" disabled={asked} onClick={() => void say(null)}>Not now</Button><Button small kind="quiet" onClick={() => (page.value = "models")}>See all models</Button></footer>
+    </div>
+  );
+}
+
+const WHO: Record<Role, [string, "chat" | "file" | "images" | "video" | "speech"]> = { chat: ["Answering", "chat"], code: ["Coding", "file"], image: ["Drawing", "images"], video: ["Filming", "video"], speech: ["Reading aloud", "speech"] };
+const PartView = ({ p, live, chat, message }: { p: Part; live: boolean; chat: string; message: string }) => {
+  const [big, setBig] = useState(false);
+  switch (p.type) {
+    case "text":
+      return <Markdown text={p.text} />;
+    case "thinking":
+      return (
+        <details class="thinking">
+          <summary>{live ? "Thinking" : "Thought it through"}</summary>
+          <div class="selectable">{p.text}</div>
+        </details>
+      );
+    case "handoff":
+      return (
+        <div class="handoff"><Icon name={WHO[p.to][1]} size={16} />{WHO[p.to][0]} with {p.model}</div>
+      );
+    case "offer":
+      return <Offer p={p} chat={chat} message={message} />;
+    case "tool":
+      return <Tool p={p} />;
+    case "image":
+      if (p.kind === "video") return <><Film m={p} /><MediaBar m={p} /></>;
+      if (p.kind === "audio") return <><Sound m={p} /><MediaBar m={p} /></>;
+      return (
+        <>
+          <button type="button" class="pic" onClick={() => setBig(true)}><img src={src(p.path)} alt={p.prompt} width={p.width} height={p.height} /></button>
+          {big && <Viewer image={p} onClose={() => setBig(false)} />}
+        </>
+      );
+    case "attachment":
+      return p.kind === "image" ? <img class="att-pic" src={src(p.path)} alt={p.name} /> : <span class="att"><Icon name="file" size={14} />{p.name}</span>;
+    case "error":
+      return <div class="err" role="alert"><p class="selectable">{p.text}</p>{p.hint && <p>{p.hint}</p>}</div>;
+  }
+};
+
+const MessageView = memo(({ m, live, last, chat }: { m: Message; live: boolean; last: boolean; chat: string }) => {
+  const text = m.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n\n");
+  const undo = () =>
+    confirm("Undo these changes?", `This puts ${m.changed.length === 1 ? "1 file" : `${m.changed.length} files`} back the way ${m.changed.length === 1 ? "it was" : "they were"} before this message, including edits you made to them since.`, "Undo changes", async () => {
+      if ((await act<number>("undo", { chat, message: m.id })) === undefined) return;
+      const c = current.value;
+      if (c?.id === chat) current.value = { ...c, messages: c.messages.map((x) => (x.id === m.id ? { ...x, undone: true } : x)) };
+      toast("Changes undone.");
+    });
+  return (
+    <article class={`msg ${m.role}`} aria-label={m.role === "user" ? "You" : m.model ?? "Answer"}>
+      {m.parts.map((p, i) => <PartView key={i} p={p} live={live && i === m.parts.length - 1} chat={chat} message={m.id} />)}
+      {m.role === "assistant" && !live && (
+        <footer>
+          {m.changed.length > 0 && (m.undone ? <span class="undone">Changes undone</span> : <Button small kind="quiet" icon="undo" onClick={undo}>Undo {m.changed.length} {m.changed.length === 1 ? "file" : "files"}</Button>)}
+          {text && <IconButton icon="copy" label="Copy answer" size={15} onClick={() => void copy(text)} />}
+          {last && <IconButton icon="retry" label="Try again" size={15} onClick={() => void retry()} />}
+          {m.model && <span class="by">{m.model}</span>}
+        </footer>
+      )}
+    </article>
+  );
+}, (a, b) => a.m === b.m && a.live === b.live && a.last === b.last);
+
+const ROUTES: { value: Route; label: string }[] = [{ value: "auto", label: "Auto" }, { value: "chat", label: "Chat" }, { value: "code", label: "Code" }, { value: "image", label: "Picture" }, { value: "video", label: "Video" }, { value: "speech", label: "Read aloud" }];
+
+const IDEAS: { icon: "file" | "images" | "video" | "speech" | "chat"; title: string; text: string }[] = [
+  { icon: "file", title: "Make a game", text: "Make a game where I land a small rocket on moving platforms. Fuel runs out, the wind picks up each level, and it keeps my best score." },
+  { icon: "images", title: "Draw a picture", text: "Draw a night train crossing a stone viaduct in heavy snow, warm light in the windows, seen from the valley below." },
+  { icon: "video", title: "Make a video", text: "Make a short video of paper boats drifting down a rainy street at dusk." },
+  { icon: "speech", title: "Hear something", text: "Tell me a two-minute bedtime story about a lighthouse keeper's cat, out loud." },
+  { icon: "chat", title: "Ask something", text: "Explain how a heat pump can put out more heat than the electricity it uses." },
+];
+const hello = () => { const h = new Date().getHours(); return h < 5 ? "Still up?" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
+
+function Composer() {
+  const id = current.value?.id ?? "new";
+  const [text, setText] = useState(drafts.get(id) ?? "");
+  const [files, setFiles] = useState<string[]>([]);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const working = busy.value.has(id);
+  const project = current.value ? current.value.project : pendingProject.value;
+  const o = overview.value!;
+
+  useEffect(() => {
+    setText(drafts.get(id) ?? "");
+    setFiles([]);
+    box.current?.focus();
+  }, [id]);
+  useLayoutEffect(() => {
+    const t = box.current!;
+    t.style.height = "0";
+    t.style.height = `${Math.min(t.scrollHeight, innerHeight * 0.4)}px`;
+  }, [text]);
+  useEffect(() => {
+    const f = (e: Event) => { setText((e as CustomEvent<string>).detail); box.current?.focus(); };
+    addEventListener("pl-draft", f);
+    return () => removeEventListener("pl-draft", f);
+  }, []);
+
+  const change = (t: string) => { setText(t); drafts.set(id, t); };
+  const go = async () => {
+    if (working || (!text.trim() && !files.length)) return;
+    const [t, f] = [text, files];
+    change("");
+    setFiles([]);
+    if (!(await send(t, f, route.value === "auto" ? null : route.value))) { change(t); setFiles(f); }
+  };
+  const attach = async () => {
+    const p = (await open({ multiple: true, title: "Attach files" })) as string[] | null;
+    if (p) setFiles([...files, ...p.filter((x) => !files.includes(x))].slice(0, 8));
+  };
+  const pick = route.value === "auto" ? null : byId(route.value === "chat" ? o.inUse.conductor : route.value === "code" ? o.inUse.coder : o.inUse[route.value]);
+
+  return (
+    <div class="composer-wrap">
+      {working && <div class="status" role="status"><Mark size={20} lit />{status.value[id] || "Starting"}</div>}
+      <form class="composer" onSubmit={(e) => { e.preventDefault(); void go(); }}>
+        {files.length > 0 && (
+          <div class="files">
+            {files.map((f) => <span class="att"><Icon name="file" size={14} />{base(f)}<IconButton icon="x" label={`Remove ${base(f)}`} size={12} onClick={() => setFiles(files.filter((x) => x !== f))} /></span>)}
+          </div>
+        )}
+        <textarea id="composer" ref={box} rows={1} value={text} aria-label="Message" placeholder={project ? `Ask about ${base(project)}, or say what to change` : "Ask for anything: an answer, a game, a picture, a video, a voice"}
+          onInput={(e) => change(e.currentTarget.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void go(); } }} />
+        <div class="composer-bar">
+          <select aria-label="Who answers" title="Auto sends your message to the right model" value={route.value} onChange={(e) => (route.value = e.currentTarget.value as Route)}>{ROUTES.map((r) => <option value={r.value}>{r.label}</option>)}</select>
+          <IconButton icon="clip" label="Attach files" onClick={() => void attach()} />
+          <button type="button" class={`folder${project ? " on" : ""}`} onClick={() => void attachProject()} title={project ?? "Choose a folder to work in"} disabled={working}>
+            <Icon name="folder" size={16} /><span>{project ? base(project) : "Open folder"}</span>
+          </button>
+          <span class="pick">{pick?.name}</span>
+          {working ? (
+            <button type="button" class="go stop" aria-label="Stop" title="Stop" onClick={() => void act("stop", { chat: id })}><Icon name="stop" /></button>
+          ) : (
+            <button type="submit" class="go" aria-label="Send" title="Send (Enter)" disabled={!text.trim() && !files.length}><Icon name="send" /></button>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function ChatPage() {
+  const c = current.value;
+  const list = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [away, setAway] = useState(false);
+  const down = () => { const l = list.current; if (l) l.scrollTop = l.scrollHeight; };
+  useLayoutEffect(() => { stick.current = true; down(); }, [c?.id]);
+  useLayoutEffect(() => { if (stick.current) down(); });
+  const project = c ? c.project : pendingProject.value;
+  const working = !!c && busy.value.has(c.id);
+  const none = installed.value.length === 0;
+
+  return (
+    <div class={`chat${project && panelOpen.value ? " with-panel" : ""}`}>
+      <section class={`talk${c ? "" : " fresh"}`}>
+        {c && (
+          <header class="bar">
+            <h1>{c.title}</h1>
+            {project && <IconButton icon="panel" label={panelOpen.value ? "Hide project" : "Show project"} aria-pressed={panelOpen.value} onClick={() => (panelOpen.value = !panelOpen.value)} />}
+          </header>
+        )}
+        <div class="list" ref={list} onScroll={(e) => {
+          const l = e.currentTarget;
+          stick.current = l.scrollHeight - l.scrollTop - l.clientHeight < 60;
+          setAway(!stick.current);
+        }}>
+          {c ? (
+            <div class="col">{c.messages.map((m, i) => <MessageView key={m.id} m={m} chat={c.id} last={i === c.messages.length - 1} live={working && i === c.messages.length - 1 && m.role === "assistant"} />)}</div>
+          ) : (
+            <div class="col"><h1><Mark size={40} />{hello()}</h1></div>
+          )}
+        </div>
+        {away && <button type="button" class="to-end" onClick={() => { stick.current = true; down(); }} aria-label="Go to the newest message"><Icon name="down" size={16} /></button>}
+        <Composer />
+        {!c && (
+          <div class="ideas">
+            {none ? <Button onClick={() => (page.value = "models")}>{activeDownloads.value.length ? "Your models are still downloading" : "No models yet. Choose some, or just ask"}</Button>
+              : IDEAS.map((i) => <Button small icon={i.icon} onClick={() => { route.value = "auto"; dispatchEvent(new CustomEvent("pl-draft", { detail: i.text })); }}>{i.title}</Button>)}
+          </div>
+        )}
+      </section>
+      {project && panelOpen.value && <ProjectPanel path={project} working={working} />}
+    </div>
+  );
+}

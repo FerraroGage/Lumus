@@ -1,0 +1,649 @@
+{
+ "models": [
+  {
+   "id": "gemma-4-26b",
+   "name": "Gemma 4 26B",
+   "maker": "Google",
+   "summary": "The strongest all-round chat model here that still answers quickly. Good at writing and explaining.",
+   "roles": [
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "26B",
+   "files": [
+    {
+     "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+     "path": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 16947541728
+    },
+    {
+     "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+     "path": "mmproj-F16.gguf",
+     "kind": "vision",
+     "size": 1193058784
+    }
+   ],
+   "moe": true,
+   "maxContext": 262144
+  },
+  {
+   "id": "gemma-4-12b",
+   "name": "Gemma 4 12B",
+   "maker": "Google",
+   "summary": "A capable everyday model for cards with 12 GB or more.",
+   "roles": [
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "12B",
+   "files": [
+    {
+     "repo": "unsloth/gemma-4-12b-it-GGUF",
+     "path": "gemma-4-12b-it-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 7121861440
+    },
+    {
+     "repo": "unsloth/gemma-4-12b-it-GGUF",
+     "path": "mmproj-F16.gguf",
+     "kind": "vision",
+     "size": 175115840
+    }
+   ],
+   "maxContext": 262144
+  },
+  {
+   "id": "qwen3.5-9b",
+   "name": "Qwen3.5 9B",
+   "maker": "Qwen",
+   "summary": "Good at both chat and code for its size. The best single model for an 8 GB card.",
+   "roles": [
+    "chat",
+    "code"
+   ],
+   "license": "Apache 2.0",
+   "params": "9B",
+   "files": [
+    {
+     "repo": "unsloth/Qwen3.5-9B-GGUF",
+     "path": "Qwen3.5-9B-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 5680522464
+    },
+    {
+     "repo": "unsloth/Qwen3.5-9B-GGUF",
+     "path": "mmproj-F16.gguf",
+     "kind": "vision",
+     "size": 918166080
+    }
+   ],
+   "maxContext": 262144
+  },
+  {
+   "id": "gemma-4-e4b",
+   "name": "Gemma 4 E4B",
+   "maker": "Google",
+   "summary": "Small and quick. Handles everyday questions and sorting requests on most PCs.",
+   "roles": [
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "E4B",
+   "files": [
+    {
+     "repo": "unsloth/gemma-4-E4B-it-GGUF",
+     "path": "gemma-4-E4B-it-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 4977171584
+    },
+    {
+     "repo": "unsloth/gemma-4-E4B-it-GGUF",
+     "path": "mmproj-F16.gguf",
+     "kind": "vision",
+     "size": 990372672
+    }
+   ],
+   "maxContext": 131072
+  },
+  {
+   "id": "qwen3.8-27b",
+   "name": "Qwen3.8 27B",
+   "maker": "Qwen",
+   "summary": "The best coder for a 24 GB card. Handles larger projects and long jobs.",
+   "roles": [
+    "code",
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "27B",
+   "files": [
+    {
+     "repo": "unsloth/Qwen3.8-27B-GGUF",
+     "path": "Qwen3.8-27B-UD-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 16564259744
+    },
+    {
+     "repo": "unsloth/Qwen3.8-27B-GGUF",
+     "path": "mmproj-F16.gguf",
+     "kind": "vision",
+     "size": 927607488
+    }
+   ],
+   "maxContext": 262144
+  },
+  {
+   "id": "qwen4-35b",
+   "name": "Qwen4 35B",
+   "maker": "Qwen",
+   "summary": "New and very capable. Splits itself between graphics card and memory, so it runs on 16 GB cards with 32 GB of memory.",
+   "roles": [
+    "code",
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "35B",
+   "files": [
+    {
+     "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+     "path": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+     "kind": "model",
+     "size": 10948032
+    },
+    {
+     "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+     "path": "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+     "kind": "model",
+     "size": 27989660224
+    },
+    {
+     "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+     "path": "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+     "kind": "model",
+     "size": 4897230240
+    },
+    {
+     "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+     "path": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+     "kind": "vision",
+     "size": 614194208
+    }
+   ],
+   "moe": true,
+   "maxContext": 1048576
+  },
+  {
+   "id": "qwen3-coder-30b",
+   "name": "Qwen3 Coder 30B",
+   "maker": "Qwen",
+   "summary": "Made for writing code with tools. Fast, because only a tenth of it works on each word.",
+   "roles": [
+    "code"
+   ],
+   "license": "Apache 2.0",
+   "params": "30B",
+   "files": [
+    {
+     "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+     "path": "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 18556689568
+    }
+   ],
+   "moe": true,
+   "maxContext": 262144
+  },
+  {
+   "id": "gpt-oss-20b",
+   "name": "gpt-oss 20B",
+   "maker": "OpenAI",
+   "summary": "Fast and dependable with tools. Runs well on 8 GB cards with some help from system memory.",
+   "roles": [
+    "code",
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "20B",
+   "files": [
+    {
+     "repo": "ggml-org/gpt-oss-20b-GGUF",
+     "path": "gpt-oss-20b-MXFP4.gguf",
+     "kind": "model",
+     "size": 12109566624
+    }
+   ],
+   "moe": true,
+   "maxContext": 131072
+  },
+  {
+   "id": "qwen3.5-4b",
+   "name": "Qwen3.5 4B",
+   "maker": "Qwen",
+   "summary": "The one for PCs without a graphics card. Fine for questions and small scripts.",
+   "roles": [
+    "chat",
+    "code"
+   ],
+   "license": "Apache 2.0",
+   "params": "4B",
+   "files": [
+    {
+     "repo": "unsloth/Qwen3.5-4B-GGUF",
+     "path": "Qwen3.5-4B-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 2740937888
+    },
+    {
+     "repo": "unsloth/Qwen3.5-4B-GGUF",
+     "path": "mmproj-F16.gguf",
+     "kind": "vision",
+     "size": 672423616
+    }
+   ],
+   "maxContext": 262144
+  },
+  {
+   "id": "huihui-gemma-4-12b",
+   "name": "Gemma 4 12B, uncensored",
+   "maker": "huihui-ai",
+   "summary": "Gemma 4 12B with its refusals removed.",
+   "roles": [
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "12B",
+   "files": [
+    {
+     "repo": "mradermacher/Huihui-gemma-4-12B-it-abliterated-GGUF",
+     "path": "Huihui-gemma-4-12B-it-abliterated.Q4_K_M.gguf",
+     "kind": "model",
+     "size": 7381382720
+    },
+    {
+     "repo": "mradermacher/Huihui-gemma-4-12B-it-abliterated-GGUF",
+     "path": "Huihui-gemma-4-12B-it-abliterated.mmproj-f16.gguf",
+     "kind": "vision",
+     "size": 122031616
+    }
+   ],
+   "uncensored": true,
+   "maxContext": 262144
+  },
+  {
+   "id": "huihui-qwen3.5-9b",
+   "name": "Qwen3.5 9B, uncensored",
+   "maker": "huihui-ai",
+   "summary": "Qwen3.5 9B with its refusals removed. Chats and codes.",
+   "roles": [
+    "chat",
+    "code"
+   ],
+   "license": "Apache 2.0",
+   "params": "9B",
+   "files": [
+    {
+     "repo": "mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF",
+     "path": "Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf",
+     "kind": "model",
+     "size": 5627045248
+    },
+    {
+     "repo": "mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF",
+     "path": "Huihui-Qwen3.5-9B-abliterated.mmproj-f16.gguf",
+     "kind": "vision",
+     "size": 918166016
+    }
+   ],
+   "uncensored": true,
+   "maxContext": 262144
+  },
+  {
+   "id": "huihui-qwen3.8-27b",
+   "name": "Qwen3.8 27B, uncensored",
+   "maker": "huihui-ai",
+   "summary": "The strongest uncensored model here. Chats and codes, and needs a 24 GB card to be quick.",
+   "roles": [
+    "code",
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "27B",
+   "files": [
+    {
+     "repo": "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
+     "path": "Huihui-Qwen3.8-27B-abliterated-UD-DW-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 16551316384
+    }
+   ],
+   "uncensored": true,
+   "maxContext": 262144
+  },
+  {
+   "id": "huihui-qwen3.5-4b",
+   "name": "Qwen3.5 4B, uncensored",
+   "maker": "huihui-ai",
+   "summary": "Small enough for any PC, with refusals removed.",
+   "roles": [
+    "chat"
+   ],
+   "license": "Apache 2.0",
+   "params": "4B",
+   "files": [
+    {
+     "repo": "mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF",
+     "path": "Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf",
+     "kind": "model",
+     "size": 2707514688
+    },
+    {
+     "repo": "mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF",
+     "path": "Huihui-Qwen3.5-4B-abliterated.mmproj-f16.gguf",
+     "kind": "vision",
+     "size": 672423552
+    }
+   ],
+   "uncensored": true,
+   "maxContext": 262144
+  },
+  {
+   "id": "z-image-turbo",
+   "name": "Z-Image Turbo",
+   "maker": "Tongyi",
+   "summary": "Realistic, detailed pictures in 8 steps, and it can write readable text in them.",
+   "roles": [
+    "image"
+   ],
+   "license": "Apache 2.0",
+   "params": "6B",
+   "files": [
+    {
+     "repo": "leejet/Z-Image-Turbo-GGUF",
+     "path": "z_image_turbo-Q4_K.gguf",
+     "kind": "model",
+     "size": 3864250304
+    },
+    {
+     "repo": "Comfy-Org/Z-Image-Turbo",
+     "path": "split_files/vae/ae.safetensors",
+     "kind": "vae",
+     "size": 335304388
+    },
+    {
+     "repo": "unsloth/Qwen3-4B-GGUF",
+     "path": "Qwen3-4B-Q4_K_M.gguf",
+     "kind": "encoder",
+     "size": 2497281312
+    }
+   ],
+   "image": {
+    "steps": 8,
+    "cfg": 1.0,
+    "width": 1024,
+    "height": 1024,
+    "split": true,
+    "encoderFlag": "--llm"
+   }
+  },
+  {
+   "id": "flux2-klein-4b",
+   "name": "FLUX.2 klein 4B",
+   "maker": "Black Forest Labs",
+   "summary": "The quickest one. Clean pictures in 4 steps, good for trying out ideas.",
+   "roles": [
+    "image"
+   ],
+   "license": "Apache 2.0",
+   "params": "4B",
+   "files": [
+    {
+     "repo": "leejet/FLUX.2-klein-4B-GGUF",
+     "path": "flux-2-klein-4b-Q4_0.gguf",
+     "kind": "model",
+     "size": 2460378560
+    },
+    {
+     "repo": "Comfy-Org/Flux-2-Klein-4B",
+     "path": "split_files/vae/flux2-vae.safetensors",
+     "kind": "vae",
+     "size": 336211292
+    },
+    {
+     "repo": "unsloth/Qwen3-4B-GGUF",
+     "path": "Qwen3-4B-Q4_K_M.gguf",
+     "kind": "encoder",
+     "size": 2497281312
+    }
+   ],
+   "image": {
+    "steps": 4,
+    "cfg": 1.0,
+    "width": 1024,
+    "height": 1024,
+    "split": true,
+    "encoderFlag": "--llm"
+   }
+  },
+  {
+   "id": "sd-1.5",
+   "name": "Stable Diffusion 1.5",
+   "maker": "Stability AI, Runway",
+   "summary": "Old and small. Rougher pictures, but it works on nearly any PC.",
+   "roles": [
+    "image"
+   ],
+   "license": "CreativeML OpenRAIL-M",
+   "params": "0.9B",
+   "files": [
+    {
+     "repo": "stable-diffusion-v1-5/stable-diffusion-v1-5",
+     "path": "v1-5-pruned-emaonly.safetensors",
+     "kind": "model",
+     "size": 4265146304
+    }
+   ],
+   "image": {
+    "steps": 20,
+    "cfg": 7.0,
+    "width": 512,
+    "height": 512
+   }
+  },
+  {
+   "id": "wan2.2-5b-turbo",
+   "name": "Wan 2.2 5B Turbo",
+   "maker": "Wan-AI, quanhaol",
+   "summary": "The one to start with. Short clips from a description or from a picture you attach, in 4 steps.",
+   "roles": [
+    "video"
+   ],
+   "license": "Apache 2.0",
+   "params": "5B",
+   "files": [
+    {
+     "repo": "hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF",
+     "path": "Wan2_2-TI2V-5B-Turbo-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 3437927136
+    },
+    {
+     "repo": "Comfy-Org/Wan-2.2",
+     "path": "split_files/vae/wan2.2_vae.safetensors",
+     "kind": "vae",
+     "size": 1409400960
+    },
+    {
+     "repo": "city96/umt5-xxl-encoder-gguf",
+     "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+     "kind": "encoder",
+     "size": 3655145312
+    }
+   ],
+   "image": {
+    "split": true,
+    "encoderFlag": "--t5xxl",
+    "sampler": "euler",
+    "steps": 4,
+    "cfg": 1.0,
+    "width": 832,
+    "height": 480,
+    "fps": 24,
+    "frames": 73,
+    "fromPicture": true,
+    "extra": [
+     "--flow-shift",
+     "5"
+    ]
+   }
+  },
+  {
+   "id": "wan2.1-1.3b",
+   "name": "Wan 2.1 1.3B",
+   "maker": "Wan-AI",
+   "summary": "Small enough for a 4 GB card. Rougher motion, and only from a description.",
+   "roles": [
+    "video"
+   ],
+   "license": "Apache 2.0",
+   "params": "1.3B",
+   "files": [
+    {
+     "repo": "samuelchristlie/Wan2.1-T2V-1.3B-GGUF",
+     "path": "Wan2.1-T2V-1.3B-Q8_0.gguf",
+     "kind": "model",
+     "size": 1535768800
+    },
+    {
+     "repo": "Comfy-Org/Wan-2.1",
+     "path": "split_files/vae/wan_2.1_vae.safetensors",
+     "kind": "vae",
+     "size": 253815318
+    },
+    {
+     "repo": "city96/umt5-xxl-encoder-gguf",
+     "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+     "kind": "encoder",
+     "size": 3655145312
+    }
+   ],
+   "image": {
+    "split": true,
+    "encoderFlag": "--t5xxl",
+    "sampler": "euler",
+    "steps": 25,
+    "cfg": 5.0,
+    "width": 832,
+    "height": 480,
+    "fps": 16,
+    "frames": 49,
+    "extra": [
+     "--flow-shift",
+     "3"
+    ]
+   }
+  },
+  {
+   "id": "wan2.2-5b",
+   "name": "Wan 2.2 5B",
+   "maker": "Wan-AI",
+   "summary": "Better detail and motion than Turbo, and several times slower.",
+   "roles": [
+    "video"
+   ],
+   "license": "Apache 2.0",
+   "params": "5B",
+   "files": [
+    {
+     "repo": "QuantStack/Wan2.2-TI2V-5B-GGUF",
+     "path": "Wan2.2-TI2V-5B-Q8_0.gguf",
+     "kind": "model",
+     "size": 5400179040
+    },
+    {
+     "repo": "Comfy-Org/Wan-2.2",
+     "path": "split_files/vae/wan2.2_vae.safetensors",
+     "kind": "vae",
+     "size": 1409400960
+    },
+    {
+     "repo": "city96/umt5-xxl-encoder-gguf",
+     "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+     "kind": "encoder",
+     "size": 3655145312
+    }
+   ],
+   "image": {
+    "split": true,
+    "encoderFlag": "--t5xxl",
+    "sampler": "euler",
+    "steps": 30,
+    "cfg": 5.0,
+    "width": 832,
+    "height": 480,
+    "fps": 24,
+    "frames": 73,
+    "fromPicture": true,
+    "extra": [
+     "--flow-shift",
+     "5"
+    ]
+   }
+  },
+  {
+   "id": "supertonic-3",
+   "name": "Supertonic 3",
+   "maker": "Supertone",
+   "summary": "Ten natural voices that read English aloud. Quick on any PC, no graphics card needed.",
+   "roles": [
+    "speech"
+   ],
+   "license": "OpenRAIL-M, MIT",
+   "params": "99M",
+   "files": [
+    {
+     "repo": "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+     "path": "vector_estimator.int8.onnx",
+     "kind": "model",
+     "size": 78400833
+    },
+    {
+     "repo": "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+     "path": "text_encoder.int8.onnx",
+     "kind": "part",
+     "size": 36416150
+    },
+    {
+     "repo": "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+     "path": "vocoder.int8.onnx",
+     "kind": "part",
+     "size": 25991073
+    },
+    {
+     "repo": "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+     "path": "duration_predictor.int8.onnx",
+     "kind": "part",
+     "size": 3700147
+    },
+    {
+     "repo": "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+     "path": "voice.bin",
+     "kind": "part",
+     "size": 517168
+    },
+    {
+     "repo": "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+     "path": "unicode_indexer.bin",
+     "kind": "part",
+     "size": 262144
+    },
+    {
+     "repo": "csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
+     "path": "tts.json",
+     "kind": "part",
+     "size": 8253
+    }
+   ]
+  }
+ ]
+}

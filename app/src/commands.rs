@@ -1,0 +1,408 @@
+use luminaire_core::catalog::Role;
+use luminaire_core::claude::{self, ClaudeStatus};
+use luminaire_core::downloads::{self, HubFile, HubRepo};
+use luminaire_core::images::{self, ImageRequest};
+use luminaire_core::settings::Settings;
+use luminaire_core::store::{self, Chat, ChatInfo, ImageInfo};
+use luminaire_core::update::{self, Update};
+use luminaire_core::{
+    engines::Engine, tools, CancellationToken, Core, Decision, Event, HubPick, Overview,
+};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
+
+type C<'a> = State<'a, Arc<Core>>;
+type R<T> = Result<T, String>;
+
+fn say<T>(r: anyhow::Result<T>) -> R<T> {
+    r.map_err(|e| format!("{e:#}"))
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> R<T> {
+    say(tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| Err(e.into())))
+}
+
+static DRAWING: Mutex<Option<CancellationToken>> = Mutex::new(None);
+
+#[tauri::command]
+async fn overview(core: C<'_>) -> R<Overview> {
+    let c = core.inner().clone();
+    blocking(move || Ok(c.overview())).await
+}
+
+#[tauri::command]
+async fn set_settings(core: C<'_>, settings: Settings) -> R<()> {
+    say(core.set_settings(settings).await)
+}
+
+#[tauri::command]
+fn new_key(core: C<'_>) -> R<()> {
+    say(core.new_key())
+}
+
+#[tauri::command]
+fn download(core: C<'_>, ids: Vec<String>) -> R<()> {
+    ids.iter().try_for_each(|i| say(core.enqueue_model(i)))
+}
+
+#[tauri::command]
+fn download_engine(core: C<'_>, engine: Engine) {
+    core.enqueue_engine(engine)
+}
+
+#[tauri::command]
+fn download_action(core: C<'_>, id: String, action: String) -> R<()> {
+    match action.as_str() {
+        "pause" => core.pause_download(&id),
+        "resume" => return say(core.resume_download(&id)),
+        "cancel" => core.cancel_download(&id),
+        _ => core.clear_finished(),
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn delete_model(core: C<'_>, id: String) -> R<()> {
+    say(core.delete_model(&id).await)
+}
+
+#[tauri::command]
+async fn unload(core: C<'_>) -> R<()> {
+    core.stage.unload().await;
+    core.emit(Event::Changed);
+    Ok(())
+}
+
+#[tauri::command]
+async fn hub_search(core: C<'_>, query: String) -> R<Vec<HubRepo>> {
+    say(downloads::hub_search(&core.http, &query, &core.settings().hf_token).await)
+}
+
+#[tauri::command]
+async fn hub_files(core: C<'_>, repo: String) -> R<Vec<HubFile>> {
+    say(downloads::hub_files(&core.http, &repo, &core.settings().hf_token).await)
+}
+
+#[tauri::command]
+fn add_from_hub(core: C<'_>, pick: HubPick) -> R<String> {
+    say(core.add_from_hub(pick))
+}
+
+#[tauri::command]
+fn add_file(core: C<'_>, path: PathBuf, role: Role) -> R<String> {
+    say(core.add_file(path, role))
+}
+
+#[tauri::command]
+async fn chats(core: C<'_>) -> R<Vec<ChatInfo>> {
+    let c = core.inner().clone();
+    blocking(move || Ok(store::list_chats(&c.paths))).await
+}
+
+#[tauri::command]
+fn chat(core: C<'_>, id: String) -> R<Chat> {
+    say(store::load_chat(&core.paths, &id))
+}
+
+#[tauri::command]
+fn busy(core: C<'_>) -> Vec<String> {
+    core.busy()
+}
+
+#[tauri::command]
+async fn send(
+    core: C<'_>,
+    chat: Option<String>,
+    text: String,
+    files: Vec<PathBuf>,
+    project: Option<PathBuf>,
+    route: Option<Role>,
+) -> R<Chat> {
+    say(core.send(chat, text, files, project, route))
+}
+
+#[tauri::command]
+async fn retry(core: C<'_>, chat: String, route: Option<Role>) -> R<Chat> {
+    say(core.retry(&chat, route))
+}
+
+#[tauri::command]
+async fn answer_offer(core: C<'_>, chat: String, message: String, model: Option<String>) -> R<()> {
+    say(core.answer_offer(&chat, &message, model))
+}
+
+#[tauri::command]
+fn stop(core: C<'_>, chat: String) {
+    core.stop(&chat)
+}
+
+#[tauri::command]
+fn answer(core: C<'_>, id: String, decision: Decision) {
+    core.answer(&id, decision)
+}
+
+#[tauri::command]
+fn rename_chat(core: C<'_>, id: String, title: String) -> R<()> {
+    say(core.rename_chat(&id, &title))
+}
+
+#[tauri::command]
+fn delete_chat(core: C<'_>, id: String) -> R<()> {
+    core.stop(&id);
+    say(store::delete_chat(&core.paths, &id))
+}
+
+#[tauri::command]
+fn set_project(core: C<'_>, id: String, path: Option<PathBuf>) -> R<()> {
+    say(core.set_project(&id, path))
+}
+
+#[tauri::command]
+fn undo(core: C<'_>, chat: String, message: String) -> R<usize> {
+    say(core.undo(&chat, &message))
+}
+
+#[derive(Serialize)]
+struct Entry {
+    path: String,
+    size: u64,
+}
+
+#[tauri::command]
+async fn project_files(path: PathBuf) -> R<Vec<Entry>> {
+    blocking(move || {
+        let root = tools::root(&path)?;
+        Ok(tools::walk(&root, &root)
+            .filter(|e| e.file_type().is_file())
+            .take(3000)
+            .map(|e| Entry {
+                path: tools::rel(&root, e.path()),
+                size: e.metadata().map(|m| m.len()).unwrap_or(0),
+            })
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_file(project: PathBuf, path: String) -> R<String> {
+    blocking(move || tools::read(&tools::root(&project)?, &path, 1)).await
+}
+
+#[tauri::command]
+async fn preview(core: C<'_>, project: PathBuf) -> R<String> {
+    say(core.preview(project).await)
+}
+
+#[tauri::command]
+async fn draw(core: C<'_>, request: ImageRequest) -> R<ImageInfo> {
+    let t = CancellationToken::new();
+    {
+        let mut d = DRAWING.lock().unwrap();
+        if d.is_some() {
+            return Err("A picture is already being made.".into());
+        }
+        *d = Some(t.clone());
+    }
+    let r = core.inner().clone().draw(request, None, &t).await;
+    *DRAWING.lock().unwrap() = None;
+    say(r)
+}
+
+#[tauri::command]
+fn stop_drawing() {
+    if let Some(t) = DRAWING.lock().unwrap().as_ref() {
+        t.cancel();
+    }
+}
+
+#[tauri::command]
+async fn image_list(core: C<'_>) -> R<Vec<ImageInfo>> {
+    let c = core.inner().clone();
+    blocking(move || Ok(images::list(&c.paths))).await
+}
+
+#[tauri::command]
+fn delete_image(core: C<'_>, path: PathBuf) -> R<()> {
+    say(images::delete(&core.paths, &path))
+}
+
+#[tauri::command]
+fn save_image(core: C<'_>, path: PathBuf, to: PathBuf) -> R<()> {
+    let from = say(images::own(&core.paths, &path))?;
+    std::fs::copy(from, to)
+        .map(|_| ())
+        .map_err(|e| format!("Could not save the file: {e}"))
+}
+
+#[tauri::command]
+async fn claude_status(core: C<'_>) -> R<ClaudeStatus> {
+    let s = core.settings();
+    blocking(move || Ok(claude::status(&s))).await
+}
+
+#[tauri::command]
+async fn claude_tools(core: C<'_>, add: bool) -> R<()> {
+    let s = core.settings();
+    blocking(move || {
+        if add {
+            claude::add_tools(&s)
+        } else {
+            claude::remove_tools()
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+fn claude_install() -> R<()> {
+    say(claude::install())
+}
+
+#[tauri::command]
+fn claude_launch(core: C<'_>, folder: PathBuf) -> R<()> {
+    say(core.pick(Role::Code).map(|_| ()))?;
+    say(claude::launch(&core.settings(), &folder))
+}
+
+#[tauri::command]
+fn claude_command(core: C<'_>) -> String {
+    claude::command_text(
+        &core.settings(),
+        if cfg!(windows) { "powershell" } else { "sh" },
+    )
+}
+
+#[tauri::command]
+async fn check_update(core: C<'_>) -> R<Option<Update>> {
+    say(update::check(&core.http).await)
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, core: C<'_>) -> R<()> {
+    let c = core.inner().clone();
+    let exe = say(
+        update::download(&core.http, &core.paths, &mut |done, total| {
+            c.emit(Event::Updating { done, total })
+        })
+        .await,
+    )?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--update");
+    luminaire_core::proc::spawn_detached(&mut cmd)
+        .map_err(|e| format!("The update could not be started: {e}"))?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Web links only, and only ones a person could have clicked.
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> R<()> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only web links can be opened.".into());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Opens a folder, or shows a file in its folder. Never runs a file.
+#[tauri::command]
+fn show_path(app: AppHandle, path: PathBuf) -> R<()> {
+    let p: &Path = &path;
+    if p.is_dir() {
+        return app
+            .opener()
+            .open_path(p.to_string_lossy(), None::<&str>)
+            .map_err(|e| e.to_string());
+    }
+    if !p.exists() {
+        return Err("It is no longer there.".into());
+    }
+    app.opener()
+        .reveal_item_in_dir(p)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn recent_log(core: C<'_>) -> String {
+    let mut f: Vec<PathBuf> = std::fs::read_dir(core.paths.logs())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    f.sort();
+    let t = f
+        .last()
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    tools::shorten(&t, 60_000)
+}
+
+pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        overview,
+        set_settings,
+        new_key,
+        download,
+        download_engine,
+        download_action,
+        delete_model,
+        unload,
+        hub_search,
+        hub_files,
+        add_from_hub,
+        add_file,
+        chats,
+        chat,
+        busy,
+        send,
+        retry,
+        answer_offer,
+        stop,
+        answer,
+        rename_chat,
+        delete_chat,
+        set_project,
+        undo,
+        project_files,
+        read_file,
+        preview,
+        draw,
+        stop_drawing,
+        image_list,
+        delete_image,
+        save_image,
+        claude_status,
+        claude_tools,
+        claude_install,
+        claude_launch,
+        claude_command,
+        check_update,
+        install_update,
+        open_link,
+        show_path,
+        recent_log
+    ]
+}
+
+pub fn fatal(msg: &str) {
+    #[cfg(windows)]
+    {
+        let ps = format!("Add-Type -AssemblyName PresentationFramework;[void][Windows.MessageBox]::Show('{}','Luminaire')", msg.replace('\'', "''"));
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-Command", &ps]);
+        luminaire_core::proc::hide_window_std(&mut c);
+        let _ = c.status();
+    }
+    eprintln!("{msg}");
+}

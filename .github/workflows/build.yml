@@ -1,0 +1,80 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --locked -p luminaire-core --no-fail-fast
+      - run: cargo test --locked --manifest-path installer/Cargo.toml
+      - name: Real engines and a real model
+        run: cargo test --locked -p luminaire-core --test live -- --ignored --nocapture
+        env:
+          LUMINAIRE_GITHUB_TOKEN: ${{ github.token }}
+
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            installer/target
+          key: installer-${{ hashFiles('Cargo.lock', 'installer/Cargo.lock') }}
+      - run: scripts/build.ps1
+      - run: scripts/smoke.ps1
+        env:
+          SHOT: ${{ github.workspace }}\window.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Luminaire-Setup
+          path: |
+            target/Luminaire-Setup-x64.exe
+            window.png
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Luminaire-Setup
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -q "^version = \"$v\"" Cargo.toml || { echo "Tag $v does not match Cargo.toml"; exit 1; }
+          awk -v v="$v" '$0 ~ "^## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" $(find . -name Luminaire-Setup-x64.exe) --title "Luminaire $v" --notes-file notes.md

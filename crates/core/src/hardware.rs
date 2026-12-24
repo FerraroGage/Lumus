@@ -1,0 +1,200 @@
+use serde::Serialize;
+use std::path::Path;
+
+#[derive(Clone, Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Gpu {
+    pub name: String,
+    pub vendor: String,
+    pub vram_mb: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Hardware {
+    pub cpu: String,
+    pub threads: usize,
+    pub ram_mb: u64,
+    pub gpus: Vec<Gpu>,
+}
+
+impl Hardware {
+    pub fn detect() -> Self {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        sys.refresh_cpu_all();
+        let mut gpus = platform_gpus();
+        // nvidia-smi reports the real total, DXGI rounds down a reserved slice.
+        for n in nvidia_smi() {
+            match gpus
+                .iter_mut()
+                .find(|g| g.vendor == "nvidia" && g.name == n.name)
+            {
+                Some(g) => g.vram_mb = n.vram_mb,
+                None => gpus.push(n),
+            }
+        }
+        gpus.sort_by_key(|g| std::cmp::Reverse(g.vram_mb));
+        Self {
+            cpu: sys
+                .cpus()
+                .first()
+                .map(|c| c.brand().trim().to_string())
+                .unwrap_or_default(),
+            threads: std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4),
+            ram_mb: sys.total_memory() / 1024 / 1024,
+            gpus,
+        }
+    }
+
+    /// Dedicated memory of the best card. Integrated graphics report under 2 GB
+    /// and are treated as no card at all.
+    pub fn vram_mb(&self) -> u64 {
+        self.gpus
+            .first()
+            .map(|g| g.vram_mb)
+            .filter(|v| *v >= 2048)
+            .unwrap_or(0)
+    }
+}
+
+fn nvidia_smi() -> Vec<Gpu> {
+    let mut cmd = std::process::Command::new("nvidia-smi");
+    cmd.args([
+        "--query-gpu=name,memory.total",
+        "--format=csv,noheader,nounits",
+    ]);
+    crate::proc::hide_window_std(&mut cmd);
+    let Ok(out) = cmd.output() else { return vec![] };
+    parse_nvidia_smi(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn parse_nvidia_smi(s: &str) -> Vec<Gpu> {
+    s.lines()
+        .filter_map(|l| {
+            let (name, mem) = l.rsplit_once(',')?;
+            Some(Gpu {
+                name: name.trim().into(),
+                vendor: "nvidia".into(),
+                vram_mb: mem.trim().parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn platform_gpus() -> Vec<Gpu> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
+    };
+    let mut out: Vec<Gpu> = vec![];
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+            return out;
+        };
+        let mut i = 0;
+        while let Ok(a) = factory.EnumAdapters1(i) {
+            i += 1;
+            let Ok(d) = a.GetDesc1() else { continue };
+            if d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                continue;
+            }
+            let len = d
+                .Description
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(d.Description.len());
+            let gpu = Gpu {
+                name: String::from_utf16_lossy(&d.Description[..len]),
+                vendor: vendor(d.VendorId),
+                vram_mb: (d.DedicatedVideoMemory / 1024 / 1024) as u64,
+            };
+            if !out
+                .iter()
+                .any(|g| g.name == gpu.name && g.vram_mb == gpu.vram_mb)
+            {
+                out.push(gpu);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn platform_gpus() -> Vec<Gpu> {
+    let mut out = vec![];
+    let Ok(rd) = std::fs::read_dir("/sys/class/drm") else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let dev = e.path().join("device");
+        let Ok(v) = std::fs::read_to_string(dev.join("mem_info_vram_total")) else {
+            continue;
+        };
+        if e.file_name().to_string_lossy().contains('-') {
+            continue;
+        }
+        out.push(Gpu {
+            name: "AMD Radeon".into(),
+            vendor: "amd".into(),
+            vram_mb: v.trim().parse::<u64>().unwrap_or(0) / 1024 / 1024,
+        });
+    }
+    out
+}
+
+#[allow(dead_code)]
+fn vendor(id: u32) -> String {
+    match id {
+        0x10de => "nvidia",
+        0x1002 | 0x1022 => "amd",
+        0x8086 => "intel",
+        _ => "other",
+    }
+    .into()
+}
+
+/// Free space on the disk that holds `path`, walking up to the nearest folder that exists.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let mut p = path;
+    while !p.exists() {
+        p = p.parent()?;
+    }
+    let p = p.canonicalize().ok()?;
+    let p = std::path::PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\").to_string());
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .iter()
+        .filter(|d| p.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .map(|d| d.available_space())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_nvidia_smi() {
+        let g =
+            parse_nvidia_smi("NVIDIA GeForce RTX 4070, 12282\nNVIDIA GeForce GTX 1060 6GB, 6144\n");
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].name, "NVIDIA GeForce RTX 4070");
+        assert_eq!(g[1].vram_mb, 6144);
+        assert!(parse_nvidia_smi("NVIDIA-SMI has failed").is_empty());
+    }
+
+    #[test]
+    fn ignores_integrated_graphics() {
+        let hw = Hardware {
+            gpus: vec![Gpu {
+                vram_mb: 512,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(hw.vram_mb(), 0);
+    }
+}

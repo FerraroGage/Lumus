@@ -1,0 +1,198 @@
+import { useEffect, useState } from "preact/hooks";
+import { signal } from "@preact/signals";
+import { open } from "@tauri-apps/plugin-dialog";
+import { act, byId, call, downloadOf, downloads, models, overview, refresh, saveSettings } from "./state";
+import { count, gb, left, size } from "./format";
+import { Icon } from "./icons";
+import { Button, Choice, confirm, Dialog, IconButton, Meter, Switch } from "./ui";
+import type { Download, HubFile, HubRepo, Model, Picks, Role } from "./types";
+
+export const ROLE: Record<Role, string> = { chat: "Chat", code: "Coding", image: "Pictures", video: "Video", speech: "Voice" };
+export const FIT = { great: "Runs well", slow: "Runs slowly", no: "Too big for this PC" };
+const JOB: Record<Role, keyof Picks> = { chat: "conductor", code: "coder", image: "image", video: "video", speech: "speech" };
+const isText = (r: Role) => r === "chat" || r === "code";
+const tab = signal<"all" | "mine" | Role>("all");
+const uncensoredOnly = signal(false);
+
+export function Progress({ d }: { d: Download }) {
+  const go = (action: string) => void act("download_action", { id: d.id, action });
+  const text = {
+    queued: "Waiting for its turn",
+    downloading: [`${size(d.done)} of ${size(d.total)}`, d.speed ? `${size(d.speed)}/s` : "", left(d.done, d.total, d.speed)].filter(Boolean).join(", "),
+    checking: "Checking the file",
+    paused: `Paused at ${size(d.done)} of ${size(d.total)}`,
+    failed: d.error ?? "Failed",
+    done: "Ready",
+  }[d.status];
+  return (
+    <div class={`dl ${d.status}`}>
+      <Meter value={d.total ? d.done / d.total : 0} label={d.name} />
+      <span class="dl-text">{text}</span>
+      {(d.status === "downloading" || d.status === "queued") && <IconButton icon="pause" label="Pause" onClick={() => go("pause")} />}
+      {(d.status === "paused" || d.status === "failed") && <Button small onClick={() => go("resume")}>{d.status === "failed" ? "Try again" : "Resume"}</Button>}
+      {d.status !== "done" && d.status !== "checking" && <IconButton icon="x" label="Cancel" onClick={() => go("cancel")} />}
+    </div>
+  );
+}
+
+function Crew() {
+  const o = overview.value!;
+  const rows: { role: Role; label: string; text: string }[] = [
+    { role: "chat", label: "Chat", text: "Answers you and sends each job to the right model" },
+    { role: "code", label: "Coding", text: "Builds games and apps, edits files" },
+    { role: "image", label: "Pictures", text: "Draws what you describe" },
+    { role: "video", label: "Video", text: "Clips of a few seconds" },
+    { role: "speech", label: "Voice", text: "Reads text out loud" },
+  ];
+  return (
+    <section class="crew" aria-label="Models in use">
+      {rows.map((r) => {
+        const list = models.value.filter((m) => m.installed && (m.roles.includes(r.role) || (isText(r.role) && m.roles.some(isText))));
+        const use = o.inUse[JOB[r.role]];
+        return (
+          <label key={r.role}>
+            <b>{r.label}</b>
+            <span>{r.text}</span>
+            <select disabled={!list.length} value={use ?? ""} onChange={(e) => void saveSettings({ [JOB[r.role]]: e.currentTarget.value })}>
+              {!list.length && <option value="">None installed</option>}
+              {list.map((m) => <option value={m.id}>{m.name}</option>)}
+            </select>
+          </label>
+        );
+      })}
+    </section>
+  );
+}
+
+function Row({ m }: { m: Model }) {
+  const d = downloadOf(m.id);
+  const working = d && d.status !== "done";
+  const remove = () =>
+    confirm(`Remove ${m.name}?`, m.externalPath ? "It leaves the list. Your file stays where it is." : `This frees up to ${size(m.size)}. You can download it again later.`, "Remove", async () => { await act("delete_model", { id: m.id }); await refresh(); });
+  return (
+    <li class={`model${m.installed ? " have" : ""}`}>
+      <div class="model-main">
+        <h3>{m.name}{m.uncensored && <em>Uncensored</em>}</h3>
+        <p>{m.summary}</p>
+        <p class="facts"><span>{m.maker}</span>{m.params && <span>{m.params}</span>}<span>{m.roles.map((r) => ROLE[r]).join(", ")}</span>{m.files.some((f) => f.kind === "vision") && <span>Sees pictures</span>}<span>{m.license}</span></p>
+      </div>
+      <div class={`fit ${m.fit}`}><span class="lamp" />{FIT[m.fit]}<small>{size(m.size)}</small></div>
+      <div class="model-act">
+        {m.installed ? <><span class="have-it"><Icon name="check" size={15} />Installed</span><IconButton icon="trash" label={`Remove ${m.name}`} onClick={remove} /></>
+          : !working && <Button small icon="down" kind={m.fit === "great" ? "primary" : "plain"} disabled={m.fit === "no"} title={m.fit === "no" ? `Needs about ${gb(m.needMb)} of memory` : undefined} onClick={() => void act("download", { ids: [m.id] })}>Get</Button>}
+      </div>
+      {working && <Progress d={d} />}
+    </li>
+  );
+}
+
+function HubDialog({ onClose }: { onClose: () => void }) {
+  const [q, setQ] = useState("");
+  const [repos, setRepos] = useState<HubRepo[] | null>(null);
+  const [repo, setRepo] = useState<HubRepo | null>(null);
+  const [files, setFiles] = useState<HubFile[] | null>(null);
+  const [role, setRole] = useState<Role>("chat");
+  const [err, setErr] = useState("");
+  const o = overview.value!;
+  const room = Math.max(o.hardware.gpus[0]?.vramMb ?? 0, 0);
+  useEffect(() => {
+    setErr("");
+    let on = true;
+    const t = setTimeout(() => call<HubRepo[]>("hub_search", { query: q }).then((r) => on && setRepos(r), (e) => on && setErr(String(e))), q ? 350 : 0);
+    return () => { on = false; clearTimeout(t); };
+  }, [q]);
+  useEffect(() => {
+    if (!repo) return;
+    setFiles(null);
+    setErr("");
+    setRole(/cod(er|ing|e)/i.test(repo.id) ? "code" : "chat");
+    call<HubFile[]>("hub_files", { repo: repo.id }).then(setFiles, (e) => setErr(String(e)));
+  }, [repo]);
+  const vision = files?.find((f) => f.kind === "vision") ?? null;
+  const get = async (f: HubFile) => {
+    if ((await act("add_from_hub", { pick: { repo: repo!.id, path: f.path, size: f.size, more: f.more, vision: vision && { path: vision.path, size: vision.size }, role } })) === undefined) return;
+    await refresh();
+    onClose();
+  };
+  return (
+    <Dialog title={repo ? repo.id : "Find on Hugging Face"} wide onClose={onClose}>
+      {err && <p class="err">{err}</p>}
+      {!repo ? (
+        <>
+          <label class="find big"><Icon name="search" size={17} /><input autofocus placeholder="Search GGUF models by name" value={q} onInput={(e) => setQ(e.currentTarget.value)} /></label>
+          <ul class="hub">
+            {repos?.map((r) => <li><button type="button" onClick={() => setRepo(r)}><span>{r.id}</span>{r.gated && <em>Needs an account</em>}<small>{count(r.downloads)} downloads</small></button></li>)}
+            {repos?.length === 0 && <p class="none">Nothing found. Try a shorter name.</p>}
+            {!repos && !err && <p class="none">Searching</p>}
+          </ul>
+        </>
+      ) : (
+        <>
+          <div class="hub-bar"><Button small kind="quiet" onClick={() => { setRepo(null); setErr(""); }}>Back to results</Button><Choice label="Use for" value={role === "image" ? "chat" : role} onChange={(v) => setRole(v)} options={[{ value: "chat", label: "Use for chat" }, { value: "code", label: "Use for coding" }]} /></div>
+          <p class="hint">Bigger files give better answers and need more memory. Q4_K_M is a good middle.</p>
+          <ul class="hub">
+            {files?.filter((f) => f.kind === "model").map((f) => {
+              const all = f.size + f.more.reduce((n, p) => n + p.size, 0);
+              const mb = all / 1048576;
+              return <li><button type="button" onClick={() => void get(f)}><span>{f.path.replace(/-00001-of-\d+/, "")}</span>{room > 0 && mb + 1500 < room && <em class="ok">Fits your graphics card</em>}<small>{size(all)}</small></button></li>;
+            })}
+            {files && !files.some((f) => f.kind === "model") && <p class="none">There is no GGUF model here.</p>}
+            {!files && !err && <p class="none">Loading files</p>}
+          </ul>
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+export function ModelsPage() {
+  const o = overview.value!;
+  const [hub, setHub] = useState(false);
+  const [file, setFile] = useState<string | null>(null);
+  const t = tab.value;
+  const g = o.hardware.gpus[0];
+  const order = { great: 0, slow: 1, no: 2 };
+  const list = models.value
+    .filter((m) => (t === "all" ? true : t === "mine" ? m.installed || !!downloadOf(m.id) : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => order[a.m.fit] - order[b.m.fit] || a.i - b.i)
+    .map((x) => x.m);
+  const engines = downloads.value.filter((d) => d.id.startsWith("engine-") && d.status !== "done");
+  const pick = async () => {
+    const p = (await open({ title: "Choose a model file", filters: [{ name: "Model files", extensions: ["gguf", "safetensors", "ckpt"] }] })) as string | null;
+    if (!p) return;
+    if (/\.gguf$/i.test(p)) setFile(p);
+    else if (await act("add_file", { path: p, role: "image" })) await refresh();
+  };
+  return (
+    <div class="page">
+      <header class="page-head">
+        <h1>Models</h1>
+        <p>{g && g.vramMb >= 2048 ? `${g.name}, ${gb(g.vramMb)}` : "No separate graphics card"}, {gb(o.hardware.ramMb)} memory{o.freeSpace !== null && `, ${size(o.freeSpace)} free on disk`}</p>
+        <span class="grow" />
+        <Button icon="file" onClick={() => void pick()}>Add a file</Button>
+        <Button icon="search" onClick={() => setHub(true)}>Find on Hugging Face</Button>
+      </header>
+      <Crew />
+      {engines.map((d) => <div class="engine-dl"><b>{d.name}</b><Progress d={d} /></div>)}
+      <div class="filters">
+        <Choice label="Show" value={t} onChange={(v) => (tab.value = v)} options={[{ value: "all", label: "All" }, { value: "chat", label: "Chat" }, { value: "code", label: "Coding" }, { value: "image", label: "Pictures" }, { value: "video", label: "Video" }, { value: "speech", label: "Voice" }, { value: "mine", label: "On this PC" }]} />
+        <label class="toggle"><Switch label="Uncensored only" on={uncensoredOnly.value} onChange={(v) => (uncensoredOnly.value = v)} />Uncensored only</label>
+      </div>
+      {uncensoredOnly.value && <p class="hint">These answer things most models refuse. They can also be wrong or offensive with full confidence, so use your own judgment.</p>}
+      <ul class="models">{list.map((m) => <Row key={m.id} m={m} />)}</ul>
+      {list.length === 0 && <p class="none">{t === "mine" ? "Nothing downloaded yet." : "No model matches."}</p>}
+      {hub && <HubDialog onClose={() => setHub(false)} />}
+      {file && (
+        <Dialog title="What is this model for?" onClose={() => setFile(null)}>
+          <p class="selectable">{file}</p>
+          <footer>
+            {(["chat", "code", "image"] as Role[]).map((r) => <Button onClick={async () => { const ok = await act("add_file", { path: file, role: r }); setFile(null); if (ok) await refresh(); }}>{ROLE[r]}</Button>)}
+          </footer>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+export const nameOf = (id: string | null) => byId(id)?.name;

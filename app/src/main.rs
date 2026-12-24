@@ -1,0 +1,93 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+
+use luminaire_core::paths::Paths;
+use luminaire_core::Core;
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+
+fn main() {
+    let root = Paths::default_root();
+    let _log = start_log(&root);
+    std::panic::set_hook(Box::new(|p| tracing::error!("crash: {p}")));
+    tracing::info!("Luminaire {} starting", env!("CARGO_PKG_VERSION"));
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .invoke_handler(commands::handler())
+        .setup(move |app| {
+            // After the single-instance check, so a second launch does not end the first.
+            luminaire_core::proc::bind_children_to_self();
+            let h = app.handle().clone();
+            let core = Core::new(root.clone(), move |e| {
+                let _ = h.emit("core", e);
+            })?;
+            let scope = app.asset_protocol_scope();
+            scope.allow_directory(core.paths.images(), false)?;
+            scope.allow_directory(core.paths.attachments(), false)?;
+            let c = core.clone();
+            tauri::async_runtime::spawn(async move { c.start() });
+            app.manage(core);
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title("Luminaire")
+                .inner_size(1240.0, 800.0)
+                .min_inner_size(760.0, 540.0)
+                // The UI only ever shows its own pages; links open in the browser.
+                .on_navigation(|u| {
+                    matches!(u.scheme(), "tauri" | "about")
+                        || matches!(
+                            u.host_str(),
+                            Some("tauri.localhost" | "localhost" | "127.0.0.1")
+                        )
+                })
+                .build()?;
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+
+    match app {
+        Ok(app) => app.run(|h, e| {
+            if let tauri::RunEvent::Exit = e {
+                if let Some(c) = h.try_state::<std::sync::Arc<Core>>() {
+                    tauri::async_runtime::block_on(c.shutdown());
+                }
+            }
+        }),
+        Err(e) => {
+            tracing::error!("could not start: {e:#}");
+            commands::fatal(&format!("Luminaire could not start.\n\n{e}"));
+            std::process::exit(1);
+        }
+    }
+}
+
+fn start_log(root: &std::path::Path) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    let dir = root.join("logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("luminaire")
+        .filename_suffix("log")
+        .max_log_files(7)
+        .build(dir)
+        .ok()?;
+    let (w, guard) = tracing_appender::non_blocking(file);
+    tracing_subscriber::fmt()
+        .with_writer(w)
+        .with_ansi(false)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("LUMINAIRE_LOG")
+                .unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    Some(guard)
+}

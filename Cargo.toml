@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "app"]
+exclude = ["installer"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/FerraroGage/luminaire"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+codegen-units = 4

@@ -1,0 +1,456 @@
+//! Whole turns against the stand-in engine, through the same calls the app makes.
+
+use luminaire_core::catalog::{Model, Role};
+use luminaire_core::settings::EditMode;
+use luminaire_core::store::{Chat, Message, Part};
+use luminaire_core::{Core, Decision, Event};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+
+struct World {
+    dir: tempfile::TempDir,
+    core: Arc<Core>,
+    rx: UnboundedReceiver<Event>,
+}
+
+fn engine() -> PathBuf {
+    let mut p = std::env::current_exe().unwrap();
+    p.pop();
+    p.pop();
+    p.join("examples")
+        .join(format!("stand_in_engine{}", std::env::consts::EXE_SUFFIX))
+}
+
+async fn world() -> World {
+    std::env::set_var("LUMINAIRE_TEXT_ENGINE", engine());
+    std::env::set_var("LUMINAIRE_IMAGE_ENGINE", engine());
+    std::env::set_var("LUMINAIRE_SPEECH_ENGINE", engine());
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = unbounded_channel();
+    let core = Core::new(dir.path().join("data"), move |e| {
+        let _ = tx.send(e);
+    })
+    .unwrap();
+    let mut s = core.settings();
+    s.projects_dir = dir.path().join("projects");
+    for (n, r) in [
+        ("talker.gguf", Role::Chat),
+        ("maker.gguf", Role::Code),
+        ("painter.safetensors", Role::Image),
+    ] {
+        let p = dir.path().join(n);
+        std::fs::write(&p, "weights").unwrap();
+        let id = core.add_file(p, r).unwrap();
+        match r {
+            Role::Chat => s.conductor = Some(id),
+            Role::Code => s.coder = Some(id),
+            _ => s.image = Some(id),
+        }
+    }
+    core.set_settings(s).await.unwrap();
+    World { dir, core, rx }
+}
+
+impl World {
+    /// Follows a turn to its end, answering every approval the same way.
+    async fn finish(&mut self, chat: &Chat, d: Decision) -> (Message, usize) {
+        let mut asked = 0;
+        loop {
+            let e = tokio::time::timeout(Duration::from_secs(30), self.rx.recv())
+                .await
+                .expect("turn hangs")
+                .unwrap();
+            match e {
+                Event::Part {
+                    part: Part::Tool { id, status, .. },
+                    ..
+                } if status == "waiting" => {
+                    asked += 1;
+                    self.core.answer(&id, d);
+                }
+                Event::TurnDone {
+                    chat: c, message, ..
+                } if c == chat.id => {
+                    while self.core.busy().contains(&c) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    return (message, asked);
+                }
+                _ => {}
+            }
+        }
+    }
+    fn send(&self, t: &str) -> Chat {
+        self.core.send(None, t.into(), vec![], None, None).unwrap()
+    }
+}
+
+fn kinds(m: &Message) -> Vec<String> {
+    m.parts
+        .iter()
+        .map(|p| {
+            serde_json::to_value(p).unwrap()["type"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_a_question() {
+    let mut w = world().await;
+    let c = w.send("How do heat pumps work?");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    // An easy question is answered without thinking first.
+    assert_eq!(kinds(&m), ["text"]);
+    let c = w
+        .core
+        .send(
+            None,
+            "How do heat pumps work?".into(),
+            vec![],
+            None,
+            Some(Role::Chat),
+        )
+        .unwrap();
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert_eq!(kinds(&m), ["thinking", "text"]);
+    assert_eq!(m.text(), "Here is **the answer** é to that.");
+    let saved = luminaire_core::store::load_chat(&w.core.paths, &c.id).unwrap();
+    assert_eq!(saved.messages.len(), 2);
+    let again = w.core.retry(&c.id, None).unwrap();
+    assert_eq!(again.messages.len(), 1);
+    w.finish(&c, Decision::Allow).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn draws_a_picture() {
+    let mut w = world().await;
+    let c = w.send("Draw a night train");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    let Some(Part::Image(i)) = m.parts.last() else {
+        panic!("{:?}", m.parts)
+    };
+    assert_eq!((i.width, i.height), (1216, 832));
+    assert!(i.path.is_file());
+    assert_eq!(luminaire_core::images::list(&w.core.paths).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn builds_a_game_with_approval_and_undo() {
+    let mut w = world().await;
+    let c = w.send("Make a lander game");
+    let (m, asked) = w.finish(&c, Decision::Allow).await;
+    assert_eq!(asked, 2, "one file change and one command");
+    assert!(!kinds(&m).contains(&"error".into()), "{:?}", m.parts);
+    let p = w.dir.path().join("projects/lander-game");
+    assert!(p.join("index.html").is_file() && p.join("art/ship.png").is_file());
+    assert_eq!(m.changed, ["index.html", "art/ship.png"]);
+    let out = m
+        .parts
+        .iter()
+        .find_map(|p| match p {
+            Part::Tool { name, output, .. } if name == "run_command" => Some(output.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(out.contains("checked"), "{out}");
+
+    let u = w.core.preview(p.clone()).await.unwrap();
+    let r = w
+        .core
+        .local
+        .get(&u)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(r.contains("Press space") && r.contains("luminaire:'error'"));
+    assert_eq!(
+        w.core
+            .local
+            .get(format!("{u}%2e%2e/%2e%2e/data/settings.json"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    w.core.undo(&c.id, &m.id).unwrap();
+    assert!(!p.join("index.html").exists());
+    assert!(w.core.undo(&c.id, &m.id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_changes_nothing() {
+    let mut w = world().await;
+    let c = w.send("Make a lander game");
+    let (m, asked) = w.finish(&c, Decision::Deny).await;
+    assert_eq!(asked, 2);
+    assert!(!w
+        .dir
+        .path()
+        .join("projects/lander-game/index.html")
+        .exists());
+    assert_eq!(m.changed, ["art/ship.png"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cannot_write_outside_the_project_and_commands_still_ask() {
+    let mut w = world().await;
+    let mut s = w.core.settings();
+    s.edit_mode = EditMode::Auto;
+    w.core.set_settings(s).await.unwrap();
+    let c = w.send("escape from this file");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert!(
+        m.text().contains("outside the project folder"),
+        "{}",
+        m.text()
+    );
+    assert!(!w.dir.path().join("projects/outside.txt").exists());
+    let c = w.send("Make a lander game");
+    let (_, asked) = w.finish(&c, Decision::Allow).await;
+    assert_eq!(asked, 1, "only the command");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stops_while_waiting() {
+    let mut w = world().await;
+    let c = w.send("Make a lander game");
+    loop {
+        if let Event::Part {
+            part: Part::Tool { status, .. },
+            ..
+        } = w.rx.recv().await.unwrap()
+        {
+            if status == "waiting" {
+                break;
+            }
+        }
+    }
+    w.core.stop(&c.id);
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert!(matches!(m.parts.last(), Some(Part::Error { text, .. }) if text == "Stopped."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn explains_running_out_of_memory() {
+    let mut w = world().await;
+    let p = w.dir.path().join("broken.gguf");
+    std::fs::write(&p, "x").unwrap();
+    let id = w.core.add_file(p, Role::Chat).unwrap();
+    let mut s = w.core.settings();
+    s.conductor = Some(id);
+    w.core.set_settings(s).await.unwrap();
+    let c = w.send("Hello");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert!(
+        matches!(m.parts.last(), Some(Part::Error { text, .. }) if text.contains("ran out of memory")),
+        "{:?}",
+        m.parts
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serves_claude_code() {
+    let w = world().await;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let app = luminaire_core::gateway::router(w.core.clone());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let key = w.core.settings().gateway_token;
+    let post = |path: &str, key: &str, b: Value| {
+        w.core
+            .local
+            .post(format!("{base}{path}"))
+            .bearer_auth(key)
+            .json(&b)
+            .send()
+    };
+
+    let q = json!({"model":"claude-anything","max_tokens":5,"messages":[{"role":"user","content":"hi"}]});
+    assert_eq!(
+        post("/v1/messages", "wrong", q.clone())
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let bad = w
+        .core
+        .local
+        .post(format!("{base}/v1/messages"))
+        .header("Host", "evil.example")
+        .bearer_auth(&key)
+        .json(&q)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 403);
+    let r: Value = post("/v1/messages", &key, q.clone())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["content"][0]["text"], "local");
+    assert_eq!(r["model"], w.core.pick(Role::Code).unwrap().id);
+    let r: Value = post("/v1/messages/count_tokens", &key, q)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["input_tokens"], 7);
+
+    let rpc = |m: &str, p: Value| {
+        post(
+            "/mcp",
+            &key,
+            json!({"jsonrpc":"2.0","id":1,"method":m,"params":p}),
+        )
+    };
+    let r: Value = rpc("tools/list", json!({}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 5);
+    let r: Value = rpc(
+        "tools/call",
+        json!({"name":"generate_image","arguments":{"prompt":"a fox"}}),
+    )
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(r["result"]["content"][0]["type"], "image", "{r}");
+    let r: Value = rpc("tools/call", json!({"name":"nope","arguments":{}}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["result"]["isError"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_your_own_file_keeps_it() {
+    let w = world().await;
+    let m: Model = w.core.pick(Role::Chat).unwrap();
+    w.core.delete_model(&m.id).await.unwrap();
+    assert!(m.external_path.unwrap().is_file());
+    assert!(w.core.models().iter().all(|x| x.id != m.id));
+}
+
+/// Asks, gets offered a voice, says yes, and hears it without asking again.
+#[tokio::test(flavor = "multi_thread")]
+async fn offers_a_missing_model_and_carries_on() {
+    let mut w = world().await;
+    let c = w.send("Say aloud that dinner is ready");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    let Some(Part::Offer {
+        role,
+        status,
+        options,
+        ..
+    }) = m.parts.last()
+    else {
+        panic!("{:?}", m.parts)
+    };
+    assert_eq!((*role, status.as_str()), (Role::Speech, "waiting"));
+    let id = options[0].id.clone();
+    assert!(w
+        .core
+        .answer_offer(&c.id, &m.id, Some("made-up".into()))
+        .is_err());
+
+    // Put the files in place, as a download would.
+    let dir = w.core.settings().models_dir;
+    for f in &w.core.models().iter().find(|m| m.id == id).unwrap().files {
+        let p = f.local(&dir);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "x").unwrap();
+    }
+    w.core.answer_offer(&c.id, &m.id, Some(id)).unwrap();
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert_eq!(kinds(&m), ["text", "handoff", "image"]);
+    let Some(Part::Image(i)) = m.parts.last() else {
+        panic!()
+    };
+    assert!(i.seconds == 1.0 && i.path.extension().unwrap() == "wav");
+    let saved = roundtrip(&w, &c);
+    assert_eq!(
+        saved.messages.len(),
+        2,
+        "the offer is replaced by the answer"
+    );
+    // No leftovers next to the recording.
+    assert_eq!(
+        std::fs::read_dir(i.path.parent().unwrap()).unwrap().count(),
+        2
+    );
+}
+
+fn roundtrip(w: &World, c: &Chat) -> Chat {
+    luminaire_core::store::load_chat(&w.core.paths, &c.id).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declined_offer_downloads_nothing() {
+    let mut w = world().await;
+    let c = w.send("Read this aloud: good night");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    w.core.answer_offer(&c.id, &m.id, None).unwrap();
+    assert!(w.core.progress().is_empty());
+    let last = roundtrip(&w, &c).messages.pop().unwrap();
+    assert!(matches!(last.parts.last(), Some(Part::Offer { status, .. }) if status == "declined"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_and_suggests_models() {
+    let mut w = world().await;
+    let c = w.send("Which models do I have for speaking?");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert!(
+        m.text().starts_with("You have no voice models yet."),
+        "{}",
+        m.text()
+    );
+    assert!(matches!(
+        m.parts.last(),
+        Some(Part::Offer { plan: None, .. })
+    ));
+}
+
+/// With nothing installed at all, the chat still answers with an offer.
+#[tokio::test(flavor = "multi_thread")]
+async fn first_message_without_any_model() {
+    let mut w = world().await;
+    for m in w.core.models().iter().filter(|m| m.custom) {
+        w.core.delete_model(&m.id).await.unwrap();
+    }
+    for (ask, want) in [
+        ("Hello there", Role::Chat),
+        ("Make me a snake game", Role::Code),
+        ("Read this aloud: hi", Role::Speech),
+    ] {
+        let c = w.send(ask);
+        let (m, _) = w.finish(&c, Decision::Allow).await;
+        assert!(
+            matches!(m.parts.last(), Some(Part::Offer { role, .. }) if *role == want),
+            "{ask}: {:?}",
+            m.parts
+        );
+    }
+}

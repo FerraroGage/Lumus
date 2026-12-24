@@ -1,0 +1,238 @@
+import { signal, computed, batch } from "@preact/signals";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Chat, ChatInfo, CoreEvent, Download, ImageInfo, Message, Model, Overview, Role, Settings, Update } from "./types";
+
+export type Page = "chat" | "library" | "models" | "claude" | "settings";
+
+export const page = signal<Page>("chat");
+export const overview = signal<Overview | null>(null);
+export const downloads = signal<Download[]>([]);
+export const chats = signal<ChatInfo[]>([]);
+export const current = signal<Chat | null>(null);
+export const status = signal<Record<string, string>>({});
+export const busy = signal<Set<string>>(new Set());
+export const pictures = signal<ImageInfo[]>([]);
+export const drawing = signal<{ step: number; steps: number } | null>(null);
+export const update = signal<Update | null>(null);
+export const updating = signal<{ done: number; total: number } | null>(null);
+export const filesTick = signal(0);
+export const pendingProject = signal<string | null>(null);
+export const startError = signal<string | null>(null);
+
+export interface Toast { id: number; text: string; bad: boolean; action?: { label: string; run: () => void } }
+export const toasts = signal<Toast[]>([]);
+let toastId = 0;
+export function toast(text: string, bad = false, action?: Toast["action"]) {
+  const id = ++toastId;
+  toasts.value = [...toasts.value.slice(-2), { id, text, bad, action }];
+  setTimeout(() => dismiss(id), bad ? 9000 : 4500);
+}
+export const dismiss = (id: number) => (toasts.value = toasts.value.filter((t) => t.id !== id));
+
+export const call = <T = void>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
+
+/** Runs a command and shows its error as a toast. Resolves to undefined when it failed. */
+export async function act<T = void>(cmd: string, args?: Record<string, unknown>): Promise<T | undefined> {
+  try {
+    return await call<T>(cmd, args);
+  } catch (e) {
+    toast(String(e), true);
+    return undefined;
+  }
+}
+
+export const src = (path: string) => convertFileSrc(path);
+export const answerOffer = (chat: string, message: string, model: string | null) => act("answer_offer", { chat, message, model });
+export const settings = computed(() => overview.value?.settings ?? null);
+export const models = computed(() => overview.value?.models ?? []);
+export const installed = computed(() => models.value.filter((m) => m.installed));
+export const byId = (id: string | null | undefined): Model | undefined => models.value.find((m) => m.id === id);
+export const downloadOf = (id: string) => downloads.value.find((d) => d.id === id);
+export const activeDownloads = computed(() => downloads.value.filter((d) => d.status === "downloading" || d.status === "queued" || d.status === "checking"));
+
+export const refresh = async () => {
+  const o = await call<Overview>("overview");
+  batch(() => {
+    overview.value = o;
+    downloads.value = o.downloads;
+  });
+};
+export const loadChats = async () => (chats.value = await call<ChatInfo[]>("chats"));
+export const loadPictures = async () => (pictures.value = await call<ImageInfo[]>("image_list"));
+
+export async function saveSettings(patch: Partial<Settings>) {
+  const s = settings.value;
+  if (!s) return;
+  await act("set_settings", { settings: { ...s, ...patch } });
+  await refresh();
+}
+
+const LAST = "luminaire.chat";
+export async function openChat(id: string) {
+  const c = await act<Chat>("chat", { id });
+  if (!c) return void loadChats();
+  // A running answer is only on disk every few seconds, so keep the copy built from events.
+  const l = live.get(id);
+  if (l && busy.value.has(id)) c.messages = [...c.messages.filter((m) => m.id !== l.id), l];
+  batch(() => {
+    current.value = c;
+    page.value = "chat";
+  });
+  localStorage.setItem(LAST, id);
+}
+
+export function newChat(project: string | null = null) {
+  batch(() => {
+    current.value = null;
+    pendingProject.value = project;
+    page.value = "chat";
+  });
+  localStorage.removeItem(LAST);
+  setTimeout(() => document.getElementById("composer")?.focus(), 0);
+}
+
+export async function send(text: string, files: string[], route: Role | null): Promise<boolean> {
+  const c = await act<Chat>("send", { chat: current.value?.id ?? null, text, files, project: current.value ? null : pendingProject.value, route });
+  if (!c) return false;
+  started(c);
+  return true;
+}
+export async function retry(route: Role | null = null) {
+  const id = current.value?.id;
+  const c = id && (await act<Chat>("retry", { chat: id, route }));
+  if (c) started(c);
+}
+function started(c: Chat) {
+  const l = live.get(c.id);
+  if (l) c.messages = [...c.messages, l];
+  batch(() => {
+    busy.value = new Set([...busy.value, c.id]);
+    current.value = c;
+    pendingProject.value = null;
+  });
+  localStorage.setItem(LAST, c.id);
+  void loadChats();
+  // A very quick answer can be finished before this runs.
+  void call<string[]>("busy").then((b) => {
+    if (b.includes(c.id)) return;
+    busy.value = new Set(b);
+    if (current.value?.id === c.id) void openChat(c.id);
+  });
+}
+
+/** Answers being written, by chat. Kept for every chat so switching back shows all of it. */
+const live = new Map<string, Message>();
+let frame = 0;
+const dirty = new Set<string>();
+function redraw(chat: string) {
+  dirty.add(chat);
+  frame ||= requestAnimationFrame(() => {
+    frame = 0;
+    const c = current.value;
+    if (c && dirty.has(c.id)) {
+      const m = live.get(c.id);
+      if (m) current.value = { ...c, messages: [...c.messages.filter((x) => x.id !== m.id), { ...m, parts: [...m.parts] }] };
+    }
+    dirty.clear();
+  });
+}
+
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+function handle(e: CoreEvent) {
+  switch (e.type) {
+    case "message":
+      live.set(e.chat, e.message);
+      busy.value = new Set([...busy.value, e.chat]);
+      redraw(e.chat);
+      break;
+    case "part": {
+      const m = live.get(e.chat);
+      if (m?.id === e.message) {
+        m.parts[e.index] = e.part;
+        redraw(e.chat);
+      } else if (current.value?.id === e.chat) {
+        // A finished message changed, such as an answered download question.
+        const c = current.value;
+        current.value = { ...c, messages: c.messages.map((x) => (x.id === e.message ? { ...x, parts: x.parts.map((p, i) => (i === e.index ? e.part : p)) } : x)) };
+      }
+      break;
+    }
+    case "delta": {
+      const p = live.get(e.chat)?.parts[e.index];
+      if (p && (p.type === "text" || p.type === "thinking")) live.get(e.chat)!.parts[e.index] = { ...p, text: p.text + e.text };
+      redraw(e.chat);
+      break;
+    }
+    case "turnDone": {
+      live.delete(e.chat);
+      const b = new Set(busy.value);
+      b.delete(e.chat);
+      const { [e.chat]: _gone, ...rest } = status.value;
+      batch(() => {
+        busy.value = b;
+        status.value = rest;
+        const c = current.value;
+        if (c?.id === e.chat) current.value = { ...c, project: e.project, messages: [...c.messages.filter((m) => m.id !== e.message.id), e.message] };
+        filesTick.value++;
+      });
+      void loadChats();
+      break;
+    }
+    case "status":
+      status.value = { ...status.value, [e.chat]: e.text };
+      break;
+    case "project":
+      if (current.value?.id === e.chat) current.value = { ...current.value, project: e.path };
+      break;
+    case "files":
+      if (current.value?.id === e.chat) filesTick.value++;
+      break;
+    case "drawing":
+      if (!e.chat) drawing.value = { step: e.step, steps: e.steps };
+      break;
+    case "drawn":
+      pictures.value = [e.image, ...pictures.value.filter((p) => p.path !== e.image.path)];
+      break;
+    case "downloads": {
+      const was = downloads.value;
+      downloads.value = e.items;
+      for (const d of e.items) {
+        const before = was.find((w) => w.id === d.id)?.status;
+        if (before && before !== d.status && settings.value?.setupDone) {
+          if (d.status === "done") toast(`${d.name} is ready to use.`);
+          if (d.status === "failed") toast(`${d.name}: ${d.error}`, true, { label: "Try again", run: () => void act("download_action", { id: d.id, action: "resume" }) });
+        }
+      }
+      break;
+    }
+    case "changed":
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => void refresh(), 120);
+      break;
+    case "resumed": {
+      const l = live.get(e.chat.id);
+      if (current.value?.id === e.chat.id) current.value = { ...e.chat, messages: l ? [...e.chat.messages, l] : e.chat.messages };
+      else toast(`Working on "${e.chat.title}" again.`, false, { label: "Open", run: () => void openChat(e.chat.id) });
+      break;
+    }
+    case "updating":
+      updating.value = e;
+      break;
+  }
+}
+
+export async function boot() {
+  try {
+    await listen<CoreEvent>("core", (e) => handle(e.payload));
+    await Promise.all([refresh(), loadChats(), loadPictures()]);
+    busy.value = new Set(await call<string[]>("busy"));
+    const last = localStorage.getItem(LAST);
+    if (last && chats.value.some((c) => c.id === last)) await openChat(last);
+    if (settings.value?.checkUpdates) {
+      call<Update | null>("check_update").then((u) => (update.value = u), () => {});
+    }
+  } catch (e) {
+    startError.value = String(e);
+  }
+}

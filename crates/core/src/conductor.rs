@@ -1,0 +1,1328 @@
+//! One message in, the right specialist out. The conductor model reads the
+//! message and answers with a fixed JSON shape, then chat, code or image takes over.
+
+use crate::catalog::{FileKind, Role};
+use crate::images::{self, ImageRequest};
+use crate::llm::{self, Delta, Reply};
+use crate::settings::{new_id, EditMode, Thinking};
+use crate::speech::SpeechRequest;
+use crate::store::{now, save_chat, Chat, Choice, ImageInfo, MediaKind, Message, Part, Plan};
+use crate::tools;
+use crate::{Core, Decision, Event};
+use anyhow::{bail, Result};
+use base64::Engine as _;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::AsyncReadExt;
+use tokio_util::sync::CancellationToken;
+
+const MAX_STEPS: usize = 60;
+
+const CHAT_PROMPT: &str = "You are the assistant in Luminaire, an app that runs AI models on the user's own computer. Answer directly and plainly. Use Markdown when it helps. If you are not sure about something, say so.
+
+The user can also ask in this chat for pictures, short videos, text read aloud, games and apps, changes to files on their computer, and new AI models to download. Other models handle those requests; you only see this conversation. Music and sound effects are not possible in Luminaire yet, so say so if asked.";
+
+const SPEECH_PROMPT: &str = "Write exactly the words that should be spoken aloud for the user, and nothing else: no title, no notes, no stage directions, no Markdown. If the user gave the words, repeat them unchanged. If they point to something earlier in the conversation, use that text. If they ask for something new, such as a story or a greeting, write it. Write in English.";
+
+const CODE_PROMPT: &str = "You are a careful programmer working in a folder on the user's computer. Use the tools to look at files and change them; do not paste whole files into your answer.
+
+How to work:
+- In an existing project, look at the relevant files before changing them and match their style.
+- Write complete, working code. Leave no placeholders or unfinished parts.
+- Prefer edit_file for small changes and write_file for new files.
+- For a game or web page, unless told otherwise, make plain HTML, CSS and JavaScript that runs by opening index.html, with no build step and no downloads from the internet. Games need a start screen, clear controls, a way to lose or win, a restart, and must work at any window size.
+- Give what you build its own look, with colours and type that suit its subject. No emoji as icons, no purple or blue gradient backgrounds, and no stack of rounded white cards unless asked for.
+- When you need artwork, make_image can draw it. Drawing takes a while, so only use it when pictures matter.
+- After the work is done, reply with a short summary of what you made or changed and how to use it.
+- If a tool reports an error, read it and fix the cause.";
+
+const ROUTE_PROMPT: &str = "You direct requests to the right specialist. Read the latest user message and choose a route:
+- \"image\": the user wants a picture, photo, drawing, logo, wallpaper or other still artwork made.
+- \"video\": the user wants a video, clip or animation made, or a picture brought to life.
+- \"speech\": the user wants to hear something: text read aloud, a voice-over, a spoken story or greeting.
+- \"code\": the user wants software built or changed, such as a game, website, app or script, or wants files in their project read, edited or run.
+- \"models\": the user wants to know about, get or change the AI models in this app, for example \"get me a better coding model\" or \"which models do I have\".
+- \"chat\": everything else, including questions about code that need no files, and requests for music.
+For \"image\" and \"video\", write prompt: one detailed English description covering subject, setting, style, light and framing, and for a video what moves, keeping everything the user asked for. For every other route leave prompt empty.
+Leave out the other fields unless they apply: shape for a picture or video, seconds for a video if a length was asked for, voice if a man's or woman's voice was asked for, model_kind and uncensored for models, and hard. Set hard to true only when a careful person would need to work the answer out step by step, such as maths, logic, planning or tricky debugging.";
+
+fn plan(route: &str) -> Plan {
+    Plan {
+        route: route.into(),
+        ..Default::default()
+    }
+}
+
+/// The user picked the specialist, so their words go to it as they are.
+pub fn plan_for(r: Role, ask: &str) -> Plan {
+    match r {
+        Role::Chat => Plan {
+            hard: true,
+            ..plan("chat")
+        },
+        Role::Code => plan("code"),
+        Role::Image => Plan {
+            prompt: ask.into(),
+            shape: "square".into(),
+            ..plan("image")
+        },
+        Role::Video => Plan {
+            prompt: ask.into(),
+            shape: "wide".into(),
+            ..plan("video")
+        },
+        Role::Speech => Plan {
+            prompt: ask.into(),
+            ..plan("speech")
+        },
+    }
+}
+
+fn role_of(route: &str) -> Role {
+    match route {
+        "code" => Role::Code,
+        "image" => Role::Image,
+        "video" => Role::Video,
+        "speech" => Role::Speech,
+        _ => Role::Chat,
+    }
+}
+
+/// Routing by keyword, for when there is no text model to ask yet.
+fn guess(ask: &str) -> Plan {
+    let t = ask.to_lowercase();
+    let has = |w: &[&str]| w.iter().any(|w| t.contains(w));
+    let r = if has(&["video", "animate", "animation", "clip of"]) {
+        Role::Video
+    } else if has(&[
+        "read this",
+        "read aloud",
+        "out loud",
+        "say \"",
+        "voice",
+        "narrate",
+    ]) {
+        Role::Speech
+    } else if has(&[
+        "draw",
+        "picture",
+        "image",
+        "photo",
+        "painting",
+        "logo",
+        "wallpaper",
+    ]) {
+        Role::Image
+    } else if has(&["game", "website", "script", "program", "app "]) {
+        Role::Code
+    } else {
+        Role::Chat
+    };
+    plan_for(r, ask)
+}
+
+/// Reasoning is capped so a small model cannot circle on one question for minutes.
+fn thinking(body: &mut Value, on: bool, budget: u32) {
+    body["chat_template_kwargs"] =
+        json!({"enable_thinking": on, "reasoning_effort": if on { "medium" } else { "low" }});
+    if on {
+        body["thinking_budget_tokens"] = json!(budget);
+        body["reasoning_budget_message"] = json!("\n\nThat is enough thinking. Time to answer.\n");
+    }
+}
+
+/// Keeps the message on disk and on screen in step.
+struct Turn {
+    core: Arc<Core>,
+    chat: Chat,
+    msg: Message,
+    saved: Instant,
+}
+
+impl Turn {
+    fn push(&mut self, p: Part) -> usize {
+        self.msg.parts.push(p);
+        let i = self.msg.parts.len() - 1;
+        self.sync(i);
+        i
+    }
+
+    fn sync(&mut self, i: usize) {
+        self.core.emit(Event::Part {
+            chat: self.chat.id.clone(),
+            message: self.msg.id.clone(),
+            index: i,
+            part: self.msg.parts[i].clone(),
+        });
+        if self.saved.elapsed() > Duration::from_secs(3) {
+            self.save();
+        }
+    }
+
+    fn append(&mut self, thinking: bool, s: &str) {
+        let same = match self.msg.parts.last() {
+            Some(Part::Text { .. }) => !thinking,
+            Some(Part::Thinking { .. }) => thinking,
+            _ => false,
+        };
+        if !same {
+            if s.trim().is_empty() {
+                return;
+            }
+            self.push(if thinking {
+                Part::Thinking {
+                    text: String::new(),
+                }
+            } else {
+                Part::Text {
+                    text: String::new(),
+                }
+            });
+        }
+        let i = self.msg.parts.len() - 1;
+        if let Part::Text { text } | Part::Thinking { text } = &mut self.msg.parts[i] {
+            text.push_str(s);
+        }
+        self.core.emit(Event::Delta {
+            chat: self.chat.id.clone(),
+            message: self.msg.id.clone(),
+            index: i,
+            text: s.to_string(),
+        });
+        if self.saved.elapsed() > Duration::from_secs(5) {
+            self.save();
+        }
+    }
+
+    fn tool(&mut self, i: usize, new_status: &str, out: Option<String>) {
+        if let Part::Tool { status, output, .. } = &mut self.msg.parts[i] {
+            *status = new_status.into();
+            if let Some(o) = out {
+                *output = tools::shorten(&o, 8000);
+            }
+        }
+        self.sync(i);
+    }
+
+    fn save(&mut self) {
+        self.saved = Instant::now();
+        self.chat.updated = now();
+        let mut c = self.chat.clone();
+        c.messages.push(self.msg.clone());
+        if let Err(e) = save_chat(&self.core.paths, &c) {
+            tracing::error!("could not save chat: {e:#}");
+        }
+    }
+}
+
+pub fn title_from(text: &str) -> String {
+    let t: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = t.chars().take(46).collect();
+    if t.chars().count() > 46 {
+        if let Some(i) = out.rfind(' ').filter(|i| *i > 20) {
+            out.truncate(i);
+        }
+        out.push('…');
+    }
+    if out.is_empty() {
+        "New chat".into()
+    } else {
+        out
+    }
+}
+
+fn slug(s: &str) -> String {
+    let mut out = String::new();
+    for w in s
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
+        if [
+            "a", "an", "the", "me", "make", "create", "build", "please", "can", "you", "i", "want",
+            "with", "for", "code", "write",
+        ]
+        .contains(&w)
+        {
+            continue;
+        }
+        if out.len() + w.len() > 32 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(w);
+    }
+    if out.is_empty() {
+        "project".into()
+    } else {
+        out
+    }
+}
+
+fn new_project(base: &Path, title: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(base)?;
+    let s = slug(title);
+    for n in 1..1000 {
+        let p = base.join(if n == 1 {
+            s.clone()
+        } else {
+            format!("{s}-{n}")
+        });
+        match std::fs::create_dir(&p) {
+            Ok(()) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("could not create a project folder")
+}
+
+/// Runs a whole turn. The user's message is already the last one in `chat`.
+pub async fn run(core: Arc<Core>, chat: Chat, given: Option<Plan>, cancel: CancellationToken) {
+    let msg = Message {
+        id: new_id(),
+        role: "assistant".into(),
+        parts: vec![],
+        created: now(),
+        model: None,
+        changed: vec![],
+        undone: false,
+    };
+    let id = chat.id.clone();
+    core.emit(Event::Message {
+        chat: id.clone(),
+        message: msg.clone(),
+    });
+    let mut t = Turn {
+        core: core.clone(),
+        chat,
+        msg,
+        saved: Instant::now(),
+    };
+    if let Err(e) = turn(&mut t, given, &cancel).await {
+        for i in 0..t.msg.parts.len() {
+            if matches!(&t.msg.parts[i], Part::Tool { status, .. } if status == "running" || status == "waiting")
+            {
+                t.tool(i, "failed", None);
+            }
+        }
+        if cancel.is_cancelled() {
+            t.push(Part::Error {
+                text: "Stopped.".into(),
+                hint: None,
+            });
+        } else {
+            tracing::error!("turn failed: {e:#}");
+            t.push(Part::Error {
+                text: format!("{e:#}"),
+                hint: None,
+            });
+        }
+    }
+    t.save();
+    core.emit(Event::TurnDone {
+        chat: id,
+        message: t.msg.clone(),
+        project: t.chat.project.clone(),
+    });
+}
+
+async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> Result<()> {
+    let core = t.core.clone();
+    let ask = t.chat.messages.last().map(|m| m.text()).unwrap_or_default();
+    let plan = match given {
+        Some(p) => p,
+        None if core.pick(Role::Chat).is_err() => guess(&ask),
+        None => {
+            core.status(&t.chat.id, "Choosing a model");
+            decide(t, cancel).await?
+        }
+    };
+    tracing::info!("route: {}", plan.route);
+    if plan.route == "models" {
+        about_models(t, &plan);
+        return Ok(());
+    }
+    let role = role_of(&plan.route);
+    if core.pick(role).is_err() {
+        offer(t, role, plan);
+        return Ok(());
+    }
+    match role {
+        Role::Image | Role::Video => {
+            let m = core.pick(role)?;
+            t.msg.model = Some(m.name.clone());
+            t.push(Part::Handoff {
+                to: plan.route.clone(),
+                model: m.name.clone(),
+            });
+            let (width, height) = images::shape(&m, &plan.shape);
+            let start = t.chat.messages.last().and_then(|m| {
+                m.parts.iter().find_map(|p| match p {
+                    Part::Attachment { kind, path, .. } if kind == "image" => Some(path.clone()),
+                    _ => None,
+                })
+            });
+            let prompt = if plan.prompt.trim().is_empty() {
+                ask
+            } else {
+                plan.prompt
+            };
+            let i = picture(
+                t,
+                ImageRequest {
+                    prompt,
+                    width,
+                    height,
+                    video: role == Role::Video,
+                    seconds: plan.seconds,
+                    start,
+                    ..Default::default()
+                },
+                cancel,
+            )
+            .await?;
+            t.push(Part::Image(i));
+            Ok(())
+        }
+        Role::Speech => speak(t, plan, cancel).await,
+        Role::Code => code(t, cancel).await,
+        Role::Chat => answer(t, plan.hard, cancel).await,
+    }
+}
+
+fn choices(core: &Core, role: Role, uncensored: bool) -> Vec<Choice> {
+    let dir = core.settings().models_dir;
+    let all = core.models();
+    crate::catalog::offer(&all, &core.hw, role, uncensored, |m| m.installed(&dir))
+        .into_iter()
+        .map(|m| Choice {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            summary: m.summary.clone(),
+            size: m.size(),
+            fit: m.fit(&core.hw),
+            uncensored: m.uncensored,
+        })
+        .collect()
+}
+
+/// The request needs a model that is not here, so ask about getting one.
+fn offer(t: &mut Turn, role: Role, plan: Plan) {
+    let core = t.core.clone();
+    let mut options = choices(&core, role, false);
+    let coming = core.progress().into_iter().find(|p| {
+        options.iter().any(|o| o.id == p.id)
+            || core.models().iter().any(|m| m.id == p.id && m.has(role))
+    });
+    if let Some(p) = coming {
+        if let (false, Some(m)) = (
+            options.iter().any(|o| o.id == p.id),
+            core.models().into_iter().find(|m| m.id == p.id),
+        ) {
+            options.push(Choice {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                summary: m.summary.clone(),
+                size: m.size(),
+                fit: m.fit(&core.hw),
+                uncensored: m.uncensored,
+            });
+        }
+        t.push(Part::Text { text: format!("I need {} for this, and it is not completely downloaded yet. I'll carry on by myself once it is here.", p.name) });
+        if let Err(e) = core.resume_download(&p.id) {
+            t.push(Part::Error {
+                text: format!("{e:#}"),
+                hint: None,
+            });
+        }
+        t.push(Part::Offer {
+            role,
+            status: "downloading".into(),
+            options,
+            chosen: Some(p.id),
+            plan: Some(plan),
+        });
+        return;
+    }
+    if options.is_empty() {
+        let text = match role {
+            Role::Video => "Making video needs a graphics card with at least 4 GB of its own memory, and I can't find one in this PC. I can draw a picture instead if you like.".into(),
+            _ => format!("I need a {} model for this, and none of the ones I know run on this PC.", role.word()),
+        };
+        t.push(Part::Text { text });
+        return;
+    }
+    let text = match role {
+        Role::Image => "I can draw that, but there is no picture model on this PC yet. Shall I download one? I'll start drawing as soon as it's here.",
+        Role::Video => "I can make that video, but there is no video model on this PC yet. Shall I download one? I'll start as soon as it's here.",
+        Role::Speech => "I can say that out loud, but I don't have a voice yet. Shall I download one? You'll hear it as soon as it's here.",
+        Role::Code => "I can build that, but there is no coding model on this PC yet. Shall I download one? I'll start as soon as it's here.",
+        Role::Chat => "I need a chat model before I can answer. Shall I download one? You'll get your answer as soon as it's here.",
+    };
+    t.push(Part::Text { text: text.into() });
+    t.push(Part::Offer {
+        role,
+        status: "waiting".into(),
+        options,
+        chosen: None,
+        plan: Some(plan),
+    });
+}
+
+/// "Which models do I have", "get me a better one for coding".
+fn about_models(t: &mut Turn, plan: &Plan) {
+    let core = t.core.clone();
+    let dir = core.settings().models_dir;
+    let role = Role::ALL
+        .into_iter()
+        .find(|r| serde_json::to_value(r).is_ok_and(|v| v == plan.model_kind.as_str()));
+    let mine: Vec<_> = core
+        .models()
+        .into_iter()
+        .filter(|m| m.installed(&dir) && role.is_none_or(|r| m.has(r)))
+        .collect();
+    let mut text = String::new();
+    if mine.is_empty() {
+        text.push_str(&format!(
+            "You have no {}models yet.",
+            role.map(|r| format!("{} ", r.word())).unwrap_or_default()
+        ));
+    } else {
+        text.push_str("On this PC now:\n\n");
+        for m in &mine {
+            let jobs = m
+                .roles
+                .iter()
+                .map(|r| r.word())
+                .collect::<Vec<_>>()
+                .join(" and ");
+            text.push_str(&format!("- **{}** for {jobs}\n", m.name));
+        }
+    }
+    let role = role.or(plan.uncensored.then_some(Role::Chat));
+    let options = role
+        .map(|r| choices(&core, r, plan.uncensored))
+        .unwrap_or_default();
+    if role.is_none() {
+        text.push_str("\n\nTell me what you want one for, such as coding, pictures, video or an uncensored chat, and I'll suggest what runs best here. You can remove and switch models on the Models page.");
+    } else if options.is_empty() {
+        text.push_str("\n\nThere is nothing else in my list that fits. On the Models page you can search Hugging Face for more.");
+    } else {
+        text.push_str("\n\nThese also run on this PC. Want one?");
+    }
+    t.push(Part::Text { text });
+    if let (Some(role), false) = (role, options.is_empty()) {
+        t.push(Part::Offer {
+            role,
+            status: "waiting".into(),
+            options,
+            chosen: None,
+            plan: None,
+        });
+    }
+}
+
+async fn speak(t: &mut Turn, plan: Plan, cancel: &CancellationToken) -> Result<()> {
+    let core = t.core.clone();
+    let voice = core.pick(Role::Speech)?;
+    let mut words = plan.prompt.trim().to_string();
+    if words.is_empty() {
+        let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
+        core.status(&t.chat.id, "Writing the words");
+        let mut body = json!({"messages": history(&t.chat, SPEECH_PROMPT.into(), false, l.context as usize * 6 / 10)});
+        thinking(&mut body, false, 0);
+        words = llm::chat(&core.local, &l, body, cancel, |d| {
+            if let Delta::Text(s) = d {
+                t.append(false, s)
+            }
+        })
+        .await?
+        .text;
+    }
+    t.msg.model = Some(voice.name.clone());
+    t.push(Part::Handoff {
+        to: "speech".into(),
+        model: voice.name,
+    });
+    let id = t.chat.id.clone();
+    let i = core
+        .speak(
+            SpeechRequest {
+                text: words,
+                voice: plan.voice,
+            },
+            Some(&id),
+            cancel,
+        )
+        .await?;
+    t.push(Part::Image(i));
+    Ok(())
+}
+
+async fn picture(t: &mut Turn, r: ImageRequest, cancel: &CancellationToken) -> Result<ImageInfo> {
+    t.core
+        .clone()
+        .draw(r, Some(t.chat.id.clone()), cancel)
+        .await
+}
+
+async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
+    let core = t.core.clone();
+    let recent: Vec<String> = t
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .skip(1)
+        .take(3)
+        .map(|m| format!("{}: {}", m.role, tools::shorten(&for_history(m), 600)))
+        .collect();
+    let last = t.chat.messages.last().map(for_history).unwrap_or_default();
+    let mut u = String::new();
+    if t.chat.project.is_some() {
+        u.push_str("A project folder is open.\n");
+    }
+    if !recent.is_empty() {
+        u.push_str("Earlier messages:\n");
+        u.extend(recent.iter().rev().map(|r| format!("{r}\n")));
+    }
+    u.push_str(&format!(
+        "\nLatest user message:\n{}",
+        tools::shorten(&last, 6000)
+    ));
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "route": {"type": "string", "enum": ["chat", "code", "image", "video", "speech", "models"]},
+            "prompt": {"type": "string"},
+            "shape": {"type": "string", "enum": ["square", "wide", "tall"]},
+            "seconds": {"type": "integer"},
+            "voice": {"type": "string", "enum": ["female", "male"]},
+            "model_kind": {"type": "string", "enum": ["chat", "code", "image", "video", "speech"]},
+            "uncensored": {"type": "boolean"},
+            "hard": {"type": "boolean"}
+        },
+        "required": ["route", "prompt"],
+        "additionalProperties": false
+    });
+    let body = json!({
+        "messages": [{"role": "system", "content": ROUTE_PROMPT}, {"role": "user", "content": u}],
+        "temperature": 0.2, "max_tokens": 500,
+        "chat_template_kwargs": {"enable_thinking": false},
+        "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "strict": true, "schema": schema}},
+    });
+    let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
+    core.status(&t.chat.id, "Reading your message");
+    let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
+    drop(l);
+    // A wrong guess here should never cost the user their answer.
+    Ok(parse_plan(&r.text).unwrap_or_else(|| {
+        tracing::warn!(
+            "routing answer was not usable: {}",
+            tools::shorten(&r.text, 300)
+        );
+        plan("chat")
+    }))
+}
+
+fn parse_plan(s: &str) -> Option<Plan> {
+    let (a, b) = (s.find('{')?, s.rfind('}')?);
+    let mut p: Plan = serde_json::from_str(s.get(a..=b)?).ok()?;
+    if !["image", "video"].contains(&p.route.as_str()) {
+        p.prompt.clear();
+    }
+    ["chat", "code", "image", "video", "speech", "models"]
+        .contains(&p.route.as_str())
+        .then_some(p)
+}
+
+/// Earlier turns as plain text, with tool work reduced to one line each.
+fn for_history(m: &Message) -> String {
+    let mut out: Vec<String> = vec![];
+    for p in &m.parts {
+        match p {
+            Part::Text { text } => out.push(text.clone()),
+            Part::Tool { title, status, .. } => out.push(format!("[{title}: {status}]")),
+            Part::Image(i) if i.kind == MediaKind::Audio => out.push("[read this out loud]".into()),
+            Part::Image(i) => out.push(format!("[made a {}: {}]", i.kind.word(), i.prompt)),
+            Part::Offer { .. } => out.push("[offered to download a model]".into()),
+            Part::Attachment { name, kind, .. } => out.push(format!("[attached {kind}: {name}]")),
+            _ => {}
+        }
+    }
+    if m.undone {
+        out.push("[the user undid these file changes]".into());
+    }
+    out.join("\n")
+}
+
+fn user_content(m: &Message, vision: bool) -> Value {
+    let mut text = m.text();
+    let mut pics = vec![];
+    for p in &m.parts {
+        let Part::Attachment { name, kind, path } = p else {
+            continue;
+        };
+        if kind == "image" {
+            match std::fs::read(path) {
+                Ok(b) if vision => {
+                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase();
+                    let mime = if ext == "jpg" { "jpeg".to_string() } else { ext };
+                    pics.push(json!({"type":"image_url","image_url":{"url": format!("data:image/{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(b))}}));
+                }
+                _ => text.push_str(&format!("\n\n[The user attached a picture, {name}, but this model cannot see pictures. Tell them so.]")),
+            }
+        } else if let Ok(b) = std::fs::read(path) {
+            text.push_str(&format!(
+                "\n\nAttached file {name}:\n```\n{}\n```",
+                tools::shorten(&String::from_utf8_lossy(&b), 60_000)
+            ));
+        }
+    }
+    if pics.is_empty() {
+        return json!(text);
+    }
+    pics.push(json!({"type":"text","text": text}));
+    json!(pics)
+}
+
+fn history(chat: &Chat, system: String, vision: bool, budget: usize) -> Vec<Value> {
+    let mut msgs: Vec<Value> = vec![];
+    let mut used = system.len() / 3;
+    for (n, m) in chat.messages.iter().rev().enumerate() {
+        let v = if m.role == "user" {
+            json!({"role":"user","content": user_content(m, vision)})
+        } else {
+            json!({"role":"assistant","content": for_history(m)})
+        };
+        used += llm::estimate(&v);
+        // The newest message always goes in; the engine reports it if that alone is too long.
+        if n > 0 && used > budget {
+            break;
+        }
+        msgs.push(v);
+    }
+    msgs.reverse();
+    // Chat templates of several models refuse a conversation that opens with an answer.
+    while msgs.first().is_some_and(|m| m["role"] == "assistant") {
+        msgs.remove(0);
+    }
+    msgs.insert(0, json!({"role":"system","content": system}));
+    msgs
+}
+
+fn system(core: &Core, base: &str) -> String {
+    let s = core.settings();
+    let date = time::OffsetDateTime::now_local()
+        .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
+        .date();
+    let mut p = format!("{base}\n\nToday is {date}.");
+    if !s.instructions.trim().is_empty() {
+        p.push_str(&format!(
+            "\n\nThe user's own instructions:\n{}",
+            s.instructions.trim()
+        ));
+    }
+    p
+}
+
+async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken) -> Result<()> {
+    let core = t.core.clone();
+    let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
+    t.msg.model = Some(l.name.clone());
+    let think = match core.settings().thinking {
+        Thinking::Auto => hard,
+        Thinking::Always => true,
+        Thinking::Never => false,
+    };
+    core.status(&t.chat.id, if think { "Thinking" } else { "Writing" });
+    let mut body = json!({
+        "messages": history(&t.chat, system(&core, CHAT_PROMPT), l.vision, l.context as usize * 6 / 10),
+    });
+    thinking(&mut body, think, 2048);
+    let r = llm::chat(&core.local, &l, body, cancel, |d| match d {
+        Delta::Text(s) => t.append(false, s),
+        Delta::Thinking(s) => t.append(true, s),
+        _ => {}
+    })
+    .await?;
+    if r.cut_off {
+        t.push(Part::Error {
+            text: "The answer was cut off because the chat has filled the model's memory.".into(),
+            hint: Some("Start a new chat, or raise the context size in Settings.".into()),
+        });
+    } else if r.text.trim().is_empty() {
+        bail!("The model gave an empty answer. Try again, or pick another model.");
+    }
+    Ok(())
+}
+
+async fn code(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
+    let core = t.core.clone();
+    let model = core.pick(Role::Code)?;
+    t.msg.model = Some(model.name.clone());
+    t.push(Part::Handoff {
+        to: "code".into(),
+        model: model.name.clone(),
+    });
+    if t.chat.project.is_none() {
+        let p = new_project(&core.settings().projects_dir, &t.chat.title)?;
+        t.chat.project = Some(p.clone());
+        core.emit(Event::Project {
+            chat: t.chat.id.clone(),
+            path: p,
+        });
+    }
+    let root = tools::root(t.chat.project.as_deref().expect("set above"))?;
+    let sys = format!(
+        "{}\n\nThe project folder is \"{}\". Its files:\n{}",
+        system(&core, CODE_PROMPT),
+        root.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        tools::shorten(&tools::list(&root, "")?, 4000)
+    );
+
+    let ctx = core.settings().context as usize;
+    let mut msgs: Vec<Value> = vec![];
+    let mut empty = 0;
+    let mut repeat: (String, usize) = Default::default();
+    for step in 0..MAX_STEPS {
+        // Held for one answer at a time, so drawing a picture in between can use the card.
+        let l = core.load(Role::Code, None, Some(&t.chat.id)).await?;
+        if step == 0 {
+            msgs = history(
+                &t.chat,
+                sys.clone(),
+                l.vision,
+                ctx.min(l.context as usize) / 2,
+            );
+        }
+        compact(&mut msgs, l.context as usize * 7 / 10);
+        core.status(
+            &t.chat.id,
+            if step == 0 {
+                "Reading your request"
+            } else {
+                "Working"
+            },
+        );
+        let mut body = json!({"messages": msgs, "tools": tools::specs(), "temperature": 0.6});
+        thinking(&mut body, core.settings().thinking != Thinking::Never, 3072);
+        let mut told = 0;
+        let id = t.chat.id.clone();
+        let r: Reply = llm::chat(&core.local, &l, body, cancel, |d| match d {
+            Delta::Text(s) => t.append(false, s),
+            Delta::Thinking(s) => t.append(true, s),
+            Delta::Tool(name, n) => {
+                if n >= told + 400 || told == 0 {
+                    told = n.max(1);
+                    let what = match name {
+                        "write_file" | "edit_file" => {
+                            format!("Writing code, {:.1} KB so far", n as f64 / 1000.0)
+                        }
+                        _ => "Working".into(),
+                    };
+                    core.status(&id, &what);
+                }
+            }
+        })
+        .await?;
+        drop(l);
+
+        if r.calls.is_empty() {
+            if r.cut_off {
+                bail!("The model ran out of room before it finished. Raise the context size in Settings, or ask for a smaller step.");
+            }
+            if r.text.trim().is_empty() {
+                empty += 1;
+                if empty > 1 {
+                    bail!("The coding model stopped without an answer. Try again, or pick another coding model.");
+                }
+                msgs.push(json!({"role":"user","content":"Please continue, or summarise what you did if you are finished."}));
+                continue;
+            }
+            return Ok(());
+        }
+
+        let calls: Vec<Value> = r
+            .calls
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                // A broken call sent back as it is makes some chat templates fail on every later step.
+                let args = if serde_json::from_str::<Value>(&c.arguments).is_ok_and(|v| v.is_object()) { c.arguments.clone() } else { "{}".into() };
+                json!({"id": call_id(&c.id, step, i), "type":"function","function":{"name": c.name, "arguments": args}})
+            })
+            .collect();
+        msgs.push(json!({"role":"assistant","content": r.text, "tool_calls": calls}));
+
+        let sig = r
+            .calls
+            .iter()
+            .map(|c| format!("{}{}", c.name, c.arguments))
+            .collect::<String>();
+        repeat = if sig == repeat.0 {
+            (sig, repeat.1 + 1)
+        } else {
+            (sig, 0)
+        };
+        if repeat.1 >= 3 {
+            bail!("The coding model got stuck repeating the same step, so it was stopped. Try rewording the request, or pick a stronger coding model.");
+        }
+
+        for (i, c) in r.calls.iter().enumerate() {
+            if cancel.is_cancelled() {
+                bail!("stopped");
+            }
+            let out = match serde_json::from_str::<Value>(&c.arguments) {
+                Ok(a) if a.is_object() => use_tool(t, &root, &c.name, &a, cancel).await,
+                _ if r.cut_off => Err(anyhow::anyhow!("The call was cut off because it was too long. Write the file in smaller pieces.")),
+                _ => Err(anyhow::anyhow!("The arguments were not valid JSON. Try again.")),
+            };
+            if cancel.is_cancelled() {
+                bail!("stopped");
+            }
+            let text = match out {
+                Ok(s) => s,
+                Err(e) => format!("Error: {e:#}"),
+            };
+            msgs.push(json!({"role":"tool","tool_call_id": call_id(&c.id, step, i), "content": tools::shorten(&text, 50_000)}));
+        }
+    }
+    bail!("The coding model used all {MAX_STEPS} steps for one message. Say \"continue\" to let it keep going.")
+}
+
+fn call_id(id: &str, step: usize, i: usize) -> String {
+    if id.is_empty() {
+        format!("call{step:03}{i:02}")
+    } else {
+        id.to_string()
+    }
+}
+
+/// Makes room by dropping the contents of old tool results and old file writes.
+fn compact(msgs: &mut [Value], budget: usize) {
+    let mut total: usize = msgs.iter().map(llm::estimate).sum();
+    let last = msgs.len().saturating_sub(6);
+    for m in msgs[..last].iter_mut() {
+        if total <= budget {
+            return;
+        }
+        let before = llm::estimate(m);
+        if m["role"] == "tool" && before > 80 {
+            m["content"] =
+                json!("[old result removed to save room; run the tool again if you need it]");
+        } else if let Some(calls) = m["tool_calls"].as_array_mut() {
+            for c in calls {
+                let Some(a) = c["function"]["arguments"]
+                    .as_str()
+                    .filter(|a| a.len() > 600)
+                else {
+                    continue;
+                };
+                let Ok(Value::Object(mut o)) = serde_json::from_str::<Value>(a) else {
+                    continue;
+                };
+                for (k, v) in o.iter_mut() {
+                    if k != "path" && v.as_str().is_some_and(|s| s.len() > 200) {
+                        *v = json!("[removed to save room]");
+                    }
+                }
+                c["function"]["arguments"] = json!(Value::Object(o).to_string());
+            }
+        }
+        total = total + llm::estimate(m) - before;
+    }
+}
+
+async fn use_tool(
+    t: &mut Turn,
+    root: &Path,
+    name: &str,
+    a: &Value,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    let s = |k: &str| a[k].as_str().unwrap_or("").to_string();
+    let need = |k: &str| {
+        a[k].as_str()
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("{k} is missing"))
+    };
+    let path = s("path");
+    let title = match name {
+        "list_files" if path.is_empty() || path == "." => "Listed files".into(),
+        "list_files" => format!("Listed {path}"),
+        "read_file" => format!("Read {path}"),
+        "search_files" => format!("Searched for \"{}\"", tools::shorten(&s("text"), 60)),
+        "write_file" => format!("Write {path}"),
+        "edit_file" => format!("Edit {path}"),
+        "delete_file" => format!("Delete {path}"),
+        "run_command" => tools::shorten(&s("command"), 400),
+        "make_image" => format!("Draw {path}"),
+        _ => bail!("There is no tool called {name}"),
+    };
+    let i = t.push(Part::Tool {
+        id: new_id(),
+        name: name.into(),
+        title,
+        status: "running".into(),
+        output: String::new(),
+        diff: None,
+    });
+    let r = match name {
+        "list_files" => tools::list(root, &path),
+        "read_file" => tools::read(root, &path, a["start_line"].as_u64().unwrap_or(1) as usize),
+        "search_files" => tools::search(root, &s("text")),
+        "write_file" => match need("content").and_then(|c| tools::plan_write(root, &path, &c)) {
+            Ok(c) => change(t, root, i, c, cancel).await,
+            Err(e) => Err(e),
+        },
+        "edit_file" => match need("old_text")
+            .and_then(|o| Ok((o, need("new_text")?)))
+            .and_then(|(o, n)| tools::plan_edit(root, &path, &o, &n))
+        {
+            Ok(c) => change(t, root, i, c, cancel).await,
+            Err(e) => Err(e),
+        },
+        "delete_file" => match tools::plan_delete(root, &path) {
+            Ok(c) => change(t, root, i, c, cancel).await,
+            Err(e) => Err(e),
+        },
+        "run_command" => command(t, root, i, &s("command"), cancel).await,
+        "make_image" => sprite(t, root, &path, a, cancel).await,
+        _ => unreachable!(),
+    };
+    match r {
+        Ok(o) => {
+            if !matches!(&t.msg.parts[i], Part::Tool { status, .. } if status == "denied") {
+                t.tool(i, "done", Some(o.clone()));
+            }
+            Ok(o)
+        }
+        Err(e) => {
+            t.tool(i, "failed", Some(format!("{e:#}")));
+            Err(e)
+        }
+    }
+}
+
+async fn approve(t: &mut Turn, i: usize, cancel: &CancellationToken) -> Result<Decision> {
+    let Part::Tool { id, .. } = &t.msg.parts[i] else {
+        bail!("not a tool")
+    };
+    let rx = t.core.wait_for(id);
+    t.tool(i, "waiting", None);
+    t.core.status(&t.chat.id, "Waiting for you");
+    tokio::select! {
+        _ = cancel.cancelled() => bail!("stopped"),
+        d = rx => Ok(d.unwrap_or(Decision::Deny)),
+    }
+}
+
+async fn change(
+    t: &mut Turn,
+    root: &Path,
+    i: usize,
+    c: tools::Change,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    if c.diff.is_empty() && c.path.exists() && c.after.is_some() {
+        return Ok("No change was needed, the file already has this content.".into());
+    }
+    if let Part::Tool { diff, .. } = &mut t.msg.parts[i] {
+        *diff = Some(tools::shorten(&c.diff, 60_000));
+    }
+    let core = t.core.clone();
+    if core.settings().edit_mode == EditMode::Ask && !core.allowed(&t.chat.id, "edits") {
+        match approve(t, i, cancel).await? {
+            Decision::Allow => {}
+            Decision::Always => core.allow(&t.chat.id, "edits"),
+            Decision::Deny => {
+                t.tool(i, "denied", None);
+                return Ok("The user turned down this change. Ask what they would like instead, or try another way.".into());
+            }
+        }
+    }
+    tools::apply(&core.paths, &t.msg.id, root, &c)?;
+    if !t.msg.changed.contains(&c.rel) {
+        t.msg.changed.push(c.rel.clone());
+    }
+    core.emit(Event::Files {
+        chat: t.chat.id.clone(),
+    });
+    Ok(match c.after {
+        Some(_) => format!("Saved {} (+{} -{} lines)", c.rel, c.added, c.removed),
+        None => format!("Deleted {}", c.rel),
+    })
+}
+
+async fn command(
+    t: &mut Turn,
+    root: &Path,
+    i: usize,
+    cmd: &str,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    if cmd.trim().is_empty() {
+        bail!("command is missing");
+    }
+    // The full text is what gets approved, so show all of it when the title is cut.
+    if cmd.len() > 400 {
+        if let Part::Tool { diff, .. } = &mut t.msg.parts[i] {
+            *diff = Some(cmd.to_string());
+        }
+    }
+    let core = t.core.clone();
+    let key = format!("run:{cmd}");
+    if !core.allowed(&t.chat.id, &key) {
+        match approve(t, i, cancel).await? {
+            Decision::Allow => {}
+            Decision::Always => core.allow(&t.chat.id, &key),
+            Decision::Deny => {
+                t.tool(i, "denied", None);
+                return Ok("The user did not allow this command. Carry on without it.".into());
+            }
+        }
+    }
+    t.tool(i, "running", None);
+    core.status(&t.chat.id, "Running a command");
+    let out = shell(root, cmd, Duration::from_secs(180), cancel).await?;
+    core.emit(Event::Files {
+        chat: t.chat.id.clone(),
+    });
+    Ok(out)
+}
+
+pub async fn shell(
+    dir: &Path,
+    cmd: &str,
+    limit: Duration,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    #[cfg(windows)]
+    let mut c = {
+        let mut c = tokio::process::Command::new("cmd");
+        // raw_arg keeps the quotes in the command as they were approved.
+        c.raw_arg("/D /S /C \"").raw_arg(cmd).raw_arg("\"");
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let mut c = tokio::process::Command::new("sh");
+        c.arg("-c").arg(cmd);
+        c
+    };
+    let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"));
+    c.current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1");
+    crate::proc::prepare(&mut c);
+    let mut child = c.spawn()?;
+    let (mut so, mut se) = (
+        child.stdout.take().expect("piped"),
+        child.stderr.take().expect("piped"),
+    );
+    let buf = Arc::new(parking_lot::Mutex::new(Vec::<u8>::new()));
+    let (b1, b2) = (buf.clone(), buf.clone());
+    let reader = async move {
+        let a = async {
+            let mut b = [0u8; 8192];
+            while let Ok(n) = so.read(&mut b).await {
+                if n == 0 {
+                    break;
+                }
+                keep(&b1, &b[..n]);
+            }
+        };
+        let e = async {
+            let mut b = [0u8; 8192];
+            while let Ok(n) = se.read(&mut b).await {
+                if n == 0 {
+                    break;
+                }
+                keep(&b2, &b[..n]);
+            }
+        };
+        tokio::join!(a, e);
+    };
+    let done = tokio::select! {
+        _ = cancel.cancelled() => { crate::proc::kill_tree(&mut child).await; bail!("stopped") }
+        r = tokio::time::timeout(limit, async { reader.await; child.wait().await }) => r,
+    };
+    let status = match done {
+        Ok(s) => match s?.code() {
+            Some(0) => "Finished.".to_string(),
+            Some(c) => format!("Ended with exit code {c}."),
+            None => "Ended early.".into(),
+        },
+        Err(_) => {
+            crate::proc::kill_tree(&mut child).await;
+            format!("Stopped after {} seconds.", limit.as_secs())
+        }
+    };
+    let text = String::from_utf8_lossy(&buf.lock()).into_owned();
+    Ok(
+        format!("{}\n{status}", tools::shorten(text.trim_end(), 16_000))
+            .trim_start()
+            .to_string(),
+    )
+}
+
+fn keep(b: &parking_lot::Mutex<Vec<u8>>, new: &[u8]) {
+    let mut b = b.lock();
+    b.extend_from_slice(new);
+    let n = b.len();
+    if n > 4_000_000 {
+        b.drain(..n - 2_000_000);
+    }
+}
+
+async fn sprite(
+    t: &mut Turn,
+    root: &Path,
+    path: &str,
+    a: &Value,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    if !path.to_lowercase().ends_with(".png") {
+        bail!("path must end in .png");
+    }
+    let dest = tools::resolve_write(root, path)?;
+    let r = ImageRequest {
+        prompt: a["prompt"].as_str().unwrap_or("").into(),
+        width: a["width"].as_u64().unwrap_or(0).min(2048) as u32,
+        height: a["height"].as_u64().unwrap_or(0).min(2048) as u32,
+        ..Default::default()
+    };
+    let img = picture(t, r, cancel).await?;
+    let core = t.core.clone();
+    tools::backup(&core.paths, &t.msg.id, root, &dest)?;
+    if let Some(d) = dest.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::copy(&img.path, &dest)?;
+    let r = tools::rel(root, &dest);
+    if !t.msg.changed.contains(&r) {
+        t.msg.changed.push(r.clone());
+    }
+    let (w, h) = (img.width, img.height);
+    t.push(Part::Image(img));
+    core.emit(Event::Files {
+        chat: t.chat.id.clone(),
+    });
+    Ok(format!(
+        "Saved {r}, {w}x{h} pixels, with a solid background (no transparency)."
+    ))
+}
+
+/// One question to one model, for other programs that connect to the app.
+pub async fn ask(
+    core: &Arc<Core>,
+    role: Role,
+    prompt: &str,
+    cancel: &CancellationToken,
+) -> Result<(String, String)> {
+    let l = core.load(role, None, None).await?;
+    let r = llm::chat(
+        &core.local,
+        &l,
+        json!({"messages":[{"role":"user","content":prompt}]}),
+        cancel,
+        |_| {},
+    )
+    .await?;
+    Ok((r.text, l.name.clone()))
+}
+
+pub fn can_see(core: &Core) -> bool {
+    core.pick(Role::Chat)
+        .is_ok_and(|m| m.files.iter().any(|f| f.kind == FileKind::Vision))
+}
+
+pub fn check_request(
+    r: &ImageRequest,
+    core: &Core,
+) -> Result<(crate::catalog::Model, ImageRequest)> {
+    let m = match &r.model {
+        Some(id) => core.installed_model(id)?,
+        None => core.pick(if r.video { Role::Video } else { Role::Image })?,
+    };
+    let r = images::fill(r.clone(), &m)?;
+    Ok((m, r))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plans() {
+        assert_eq!(
+            parse_plan("{\"route\":\"image\",\"prompt\":\"a cat\",\"shape\":\"wide\"}")
+                .unwrap()
+                .prompt,
+            "a cat"
+        );
+        assert_eq!(
+            parse_plan("Sure! {\"route\":\"code\"} ok").unwrap().route,
+            "code"
+        );
+        assert!(parse_plan("{\"route\":\"dance\"}").is_none());
+        assert!(parse_plan("} {").is_none());
+        assert_eq!(guess("Animate a cat").route, "video");
+        assert_eq!(guess("draw a cat").prompt, "draw a cat");
+        assert_eq!(guess("hello").route, "chat");
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!(slug("Make me a Snake game, please!"), "snake-game");
+        assert_eq!(slug("???"), "project");
+        assert!(title_from(&"word ".repeat(40)).chars().count() <= 47);
+    }
+
+    #[test]
+    fn compact_keeps_recent_messages() {
+        let mut m: Vec<Value> = (0..12)
+            .map(|i| json!({"role":"tool","content": format!("{i} {}", "x".repeat(3000))}))
+            .collect();
+        compact(&mut m, 7000);
+        assert!(m[0]["content"].as_str().unwrap().starts_with("[old result"));
+        assert!(m[11]["content"].as_str().unwrap().starts_with("11 "));
+    }
+
+    #[tokio::test]
+    async fn runs_commands() {
+        let d = tempfile::tempdir().unwrap();
+        let c = CancellationToken::new();
+        let o = shell(
+            d.path(),
+            "echo \"hello there\"",
+            Duration::from_secs(20),
+            &c,
+        )
+        .await
+        .unwrap();
+        assert!(o.contains("hello there") && o.contains("Finished."), "{o}");
+        let o = shell(d.path(), "exit 3", Duration::from_secs(20), &c)
+            .await
+            .unwrap();
+        assert!(o.contains("exit code 3"), "{o}");
+        #[cfg(unix)]
+        {
+            let o = shell(d.path(), "sleep 30", Duration::from_millis(300), &c)
+                .await
+                .unwrap();
+            assert!(o.contains("Stopped after"), "{o}");
+        }
+    }
+}

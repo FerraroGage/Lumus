@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Luminaire: AI that runs on your own PC</title>
+<meta name="description" content="A free Windows app that runs AI on your own PC. Ask in one chat for answers, games, file edits, pictures, short videos or speech.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#faf7f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#231e19" media="(prefers-color-scheme: dark)">
+<meta property="og:title" content="Luminaire">
+<meta property="og:description" content="AI that runs on your own PC, all from one chat.">
+<meta property="og:image" content="https://ferrarogage.github.io/luminaire/chat.png">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="serif.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face { font-family: "Luminaire Serif"; font-weight: 200 900; src: url(serif.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Hanken Grotesk"; font-weight: 100 900; src: url(hanken-grotesk.woff2) format("woff2"); font-display: swap; }
+:root {
+  --bg: #faf7f0; --side: #f2ecdf; --card: #fffdf8; --sunk: #efe8d9; --line: #e2d9c7; --line-2: #b9ab93;
+  --text: #2b241c; --muted: #6b5f50; --link: #8f3f20; --clay: #a94e2c; --clay-2: #913f21; --on-clay: #fffaf2; --glow: #f6bd55;
+  --serif: "Luminaire Serif", Georgia, serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #231e19; --side: #1c1814; --card: #2d2721; --sunk: #372f28; --line: #40372e; --line-2: #6d6052;
+    --text: #f1e9dc; --muted: #b7a995; --link: #eba381; --clay: #e08a63; --clay-2: #eb9d79; --on-clay: #251409; --glow: #f3b550;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; padding: 0; }
+body { font: 400 18px/1.6 "Hanken Grotesk", "Segoe UI", sans-serif; color: var(--text); background: var(--bg); overflow-wrap: break-word; }
+h1, h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -.01em; text-wrap: balance; }
+h1 { font-size: clamp(36px, 5.6vw, 56px); line-height: 1.1; }
+h1 span { display: block; }
+h2 { font-size: clamp(27px, 3.4vw, 34px); line-height: 1.2; margin-bottom: 14px; }
+h3, dt { font-weight: 600; font-size: 18px; }
+a { color: var(--link); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--clay); outline-offset: 3px; }
+.wrap { width: min(1080px, 100% - 40px); margin-inline: auto; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 20px; }
+.brand { display: flex; align-items: center; gap: 10px; font: 600 23px var(--serif); }
+.brand img { display: block; width: 34px; height: 34px; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 40px; align-items: center; padding-block: 44px 8px; }
+.lamp { width: 100%; height: auto; display: block; }
+.lead { font-size: clamp(19px, 2.2vw, 21px); color: var(--muted); max-width: 31em; margin-block: 18px 28px; }
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.button { display: inline-block; font: 600 18px/1.3 "Hanken Grotesk", "Segoe UI", sans-serif; padding: 13px 24px; border: 1px solid var(--clay); border-radius: 8px; background: var(--clay); color: var(--on-clay); text-decoration: none; cursor: pointer; }
+.button:hover { background: var(--clay-2); border-color: var(--clay-2); }
+.button.plain { background: var(--card); border-color: var(--line-2); color: var(--text); }
+.button.plain:hover { border-color: var(--text); }
+.button:focus-visible { outline-color: var(--text); }
+.note { font-size: 16px; color: var(--muted); margin-top: 14px; max-width: 36em; }
+.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line-2); border-radius: 8px; background: var(--side); }
+.hero-shot { margin-top: 44px; }
+section { padding-top: 76px; }
+.intro { max-width: 36em; margin-bottom: 26px; }
+dl { border-top: 1px solid var(--line); }
+dl div { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 30px; padding-block: 18px; border-bottom: 1px solid var(--line); }
+dd { max-width: 36em; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 44px 56px; align-items: start; }
+p + p, ol + p, ul + p { margin-top: 14px; }
+ol, ul { padding-left: 22px; }
+li + li { margin-top: 8px; }
+.missing { background: var(--side); border: 1px solid var(--line); border-radius: 8px; padding: clamp(22px, 4vw, 38px); margin-top: 76px; }
+.missing p { max-width: 40em; }
+footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(--line); font-size: 16px; color: var(--muted); }
+[hidden] { display: none !important; }
+@media (max-width: 800px) {
+  body { font-size: 17px; }
+  .hero { grid-template-columns: minmax(0, 1fr); padding-top: 24px; }
+  .lamp { display: none; }
+  .split, dl div { grid-template-columns: minmax(0, 1fr); }
+  section { padding-top: 56px; }
+  .missing { margin-top: 56px; }
+}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <div class="bar">
+    <div class="brand"><img src="icon.svg" alt="" width="34" height="34">Luminaire</div>
+    <a href="https://github.com/FerraroGage/luminaire">Source code</a>
+  </div>
+  <div class="hero">
+    <div>
+      <h1><span>Ask in one chat.</span> <span>It runs on your own PC.</span></h1>
+      <p class="lead">Luminaire is a free Windows app that runs AI on your computer. Ask it for an answer, a game, a change to your files, a picture, a short video or something read aloud.</p>
+      <div class="get">
+        <a class="button" id="download" href="https://github.com/FerraroGage/luminaire/releases/latest/download/Luminaire-Setup-x64.exe">Download for Windows</a>
+        <button class="button" id="share" type="button" hidden>Send the link to my PC</button>
+      </div>
+      <p class="note" id="note">Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more makes a big difference.</p>
+    </div>
+    <svg class="lamp" viewBox="92 0 328 474" aria-hidden="true">
+      <path d="M256 0v176" style="stroke: var(--text)" stroke-width="10"/>
+      <path d="M124 298a132 132 0 0 1 264 0z" style="fill: var(--text)"/>
+      <path d="M106 304h300" style="stroke: var(--text)" stroke-width="28" stroke-linecap="round"/>
+      <g style="fill: var(--glow)"><path d="M196 334a60 60 0 0 0 120 0z"/></g>
+      <path d="M256 424v38M166 398l-26 30M346 398l26 30" style="stroke: var(--glow)" stroke-width="20" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <img class="shot hero-shot" src="chat.png" width="1240" height="800" alt="A chat in Luminaire asking whether to download a voice, so it can read a bedtime story aloud">
+</header>
+<main class="wrap">
+  <section>
+    <h2>Everything starts with a message</h2>
+    <p class="intro">The chat model reads what you ask and passes it to the model made for that job. You can also pick who answers from the menu under the message box.</p>
+    <dl>
+      <div><dt>Answers</dt><dd>Ask a question, and attach text files or pictures if they help. Uncensored chat models are there if you choose them.</dd></div>
+      <div><dt>Games and apps</dt><dd>It writes the files in a folder on your PC and runs web pages and games next to the chat. If the page reports an error, you can send it back with one click.</dd></div>
+      <div><dt>Your own files</dt><dd>Open a folder and ask for changes. It shows each change and asks before saving, and asks before it runs any command. Undo puts the files back the way they were before a message.</dd></div>
+      <div><dt>Pictures</dt><dd>Describe one in the chat. If you want to set the shape, steps and seed yourself, you can do that too.</dd></div>
+      <div><dt>Short videos</dt><dd>Silent clips up to 5 seconds long. This needs a graphics card with 4 GB or more, and a clip can take several minutes.</dd></div>
+      <div><dt>Speech</dt><dd>Text read aloud in ten voices, in English only. It works without a graphics card.</dd></div>
+    </dl>
+    <p class="note">It cannot make music or sound effects yet.</p>
+  </section>
+  <div class="missing">
+    <h2>Missing a model? It asks first</h2>
+    <p>If you ask for something and the right model is not on your PC, the chat asks whether to download one that fits your hardware. Say yes and it carries on with your request by itself when the download is done.</p>
+  </div>
+  <section class="split">
+    <div>
+      <h2>It checks what your PC can run</h2>
+      <p>Luminaire looks at your graphics card and memory and suggests models that fit. Every model says whether it will run well, run slowly or not fit at all.</p>
+      <p>You can also search Hugging Face, or add a model file you already have.</p>
+    </div>
+    <a href="models.png"><img class="shot" src="models.png" width="1240" height="800" loading="lazy" alt="The models page, listing models with how well each one runs on this PC"></a>
+  </section>
+  <section>
+    <h2>Works with Claude Code, both ways</h2>
+    <p class="intro">Both are set up from the Claude Code page in the app. You need Claude Code installed.</p>
+    <dl>
+      <div><dt>Claude Code on your models</dt><dd>Start Claude Code on your local coding model. This only affects the window it opens. Claude Code sends long instructions, so the first answer can take minutes.</dd></div>
+      <div><dt>Your models as Claude’s helpers</dt><dd>Add them to your normal Claude Code, so Claude can ask them to draw, make video clips, speak and take on side jobs.</dd></div>
+      <div><dt>Other programs</dt><dd>They can use the OpenAI or Anthropic address shown on that page.</dd></div>
+    </dl>
+  </section>
+  <section class="split">
+    <div>
+      <h2>Installing</h2>
+      <ol>
+        <li>Open the file you downloaded. It does not need admin rights.</li>
+        <li>The installer is not code signed, so Windows SmartScreen will warn that it does not know the app. If you got it from here, choose More info, then Run anyway.</li>
+        <li>Pick your models on the first screen. Most are 3 to 35 GB each, so this is the slow part.</li>
+      </ol>
+    </div>
+    <div>
+      <h2>What to expect</h2>
+      <p>Models that fit on a home PC are not as good as the big online ones. Small ones manage simple games and scripts. Larger projects need a 24 GB card, and you should still check what they write.</p>
+      <p>Commands you approve run with your normal user rights, so read them first. Uncensored models refuse very little, and what you do with them is your responsibility.</p>
+    </div>
+  </section>
+  <section>
+    <h2>Your work stays at home</h2>
+    <p class="intro">No account and no tracking. Luminaire goes online to download models and engines, to search Hugging Face when you ask it to, and to look for a new version, which you can turn off.</p>
+  </section>
+</main>
+<footer class="wrap">Free and open source under the MIT licence. Fonts under the <a href="OFL.txt">Open Font License</a>. Not made by or connected to Anthropic. Claude is a trademark of Anthropic. <a href="https://github.com/FerraroGage/luminaire/issues">Report a problem</a></footer>
+<script>
+(function () {
+  var ua = navigator.userAgent, d = document;
+  var ipad = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  var phone = /Android|iPhone|iPad|iPod/.test(ua) || ipad;
+  if (/Windows/.test(ua)) return;
+  var note = d.getElementById("note"), share = d.getElementById("share"), dl = d.getElementById("download");
+  note.textContent = "This is a Windows app. It needs a PC with Windows 10 or 11, 64-bit, and 16 GB of memory.";
+  if (/Linux/.test(ua) && !phone) note.textContent += " On Linux you can build it from the source code.";
+  if (!phone) return;
+  dl.className = "button plain"; dl.textContent = "Download anyway"; share.hidden = false;
+  share.onclick = function () {
+    var url = location.href.split("#")[0];
+    if (navigator.share) navigator.share({ title: "Luminaire", url: url }).catch(function () {});
+    else navigator.clipboard.writeText(url).then(function () { share.textContent = "Link copied"; });
+  };
+})();
+</script>
+</body>
+</html>
