@@ -139,6 +139,10 @@ async fn image_engine_accepts_our_options() {
                 .map(|r| engines::choose(&r.assets, engine, b, os, "x86_64"))
                 .find(|c| !c.is_empty())
                 .expect("no download");
+            assert!(
+                hit.iter().all(|a| a.name.to_lowercase().contains("-win-")),
+                "a file for another system"
+            );
             println!(
                 "{engine:?} {b:?}: {:?}",
                 hit.iter().map(|a| &a.name).collect::<Vec<_>>()
@@ -150,6 +154,7 @@ async fn image_engine_accepts_our_options() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn speaks_with_a_real_voice() {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let t = tempfile::tempdir().unwrap();
     let core = Core::new(t.path().into(), |_| {}).unwrap();
     core.start();

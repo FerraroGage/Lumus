@@ -16,6 +16,7 @@ concurrency:
 jobs:
   test:
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -26,6 +27,18 @@ jobs:
           key: test-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked -p lumus-core --no-fail-fast
       - run: cargo test --locked --manifest-path installer/Cargo.toml
+
+  engines:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ hashFiles('Cargo.lock') }}
       - name: Real engines and a real model
         run: cargo test --locked -p lumus-core --test live -- --ignored --nocapture
         env:
@@ -33,6 +46,7 @@ jobs:
 
   installer:
     runs-on: windows-latest
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -61,7 +75,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, installer]
+    needs: [test, engines, installer]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -77,4 +91,11 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           grep -q "^version = \"$v\"" Cargo.toml || { echo "Tag $v does not match Cargo.toml"; exit 1; }
           awk -v v="$v" '$0 ~ "^## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" $(find . -name Lumus-Setup-x64.exe) --title "Lumus $v" --notes-file notes.md
+          setup=$(find . -name Lumus-Setup-x64.exe)
+          # The release already exists when the tag was made on GitHub's release page.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$setup" --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Lumus $v" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "$setup" --title "Lumus $v" --notes-file notes.md
+          fi
