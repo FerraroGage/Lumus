@@ -164,11 +164,13 @@ impl Service {
             .await
             .unwrap_or_else(|_| Err(anyhow!("{} did not answer within a minute.", c.name)));
         let refused = r.as_ref().err().is_some_and(wants_sign_in);
-        let mut stale = core.stale.lock();
-        if refused {
-            stale.insert(c.id.clone());
-        } else if r.is_ok() {
-            stale.remove(&c.id);
+        let news = if refused {
+            core.stale.lock().insert(c.id.clone())
+        } else {
+            r.is_ok() && core.stale.lock().remove(&c.id)
+        };
+        if news {
+            core.emit(crate::Event::Changed);
         }
         r
     }

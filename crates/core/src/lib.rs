@@ -196,6 +196,8 @@ pub struct Overview {
     pub starter_uncensored: catalog::Starter,
     pub free_space: Option<u64>,
     pub can_see: bool,
+    pub connectors: Vec<connect::ConnectorView>,
+    pub browsers: Vec<connect::browser::Found>,
     /// The built-in system prompts, to show and to go back to.
     pub chat_prompt: &'static str,
     pub code_prompt: &'static str,
@@ -776,6 +778,8 @@ impl Core {
             starter_uncensored: catalog::recommend(&c.models, &hw, true),
             free_space: hardware::free_space(&s.models_dir),
             can_see: conductor::can_see(self),
+            connectors: self.connectors(),
+            browsers: connect::browser::found(),
             chat_prompt: conductor::CHAT_PROMPT,
             code_prompt: conductor::CODE_PROMPT,
             data_dir: self.paths.root.clone(),

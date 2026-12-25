@@ -7,6 +7,7 @@ import { ChatPage } from "./chat";
 import { LibraryPage } from "./library";
 import { ModelsPage } from "./models";
 import { ClaudePage } from "./claude";
+import { ConnectPage } from "./connect";
 import { SettingsPage } from "./settings";
 import { Setup } from "./setup";
 import type { ChatInfo } from "./types";
@@ -14,6 +15,7 @@ import type { ChatInfo } from "./types";
 const NAV: { id: Page; label: string; icon: IconName }[] = [
   { id: "library", label: "Library", icon: "library" },
   { id: "models", label: "Models", icon: "models" },
+  { id: "connect", label: "Connectors", icon: "connect" },
   { id: "claude", label: "Claude Code", icon: "claude" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
@@ -143,6 +145,7 @@ export function App() {
             {p === "library" && <LibraryPage />}
             {p === "models" && <ModelsPage />}
             {p === "claude" && <ClaudePage />}
+            {p === "connect" && <ConnectPage />}
             {p === "settings" && <SettingsPage />}
           </main>
         </div>

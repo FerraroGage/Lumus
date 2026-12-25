@@ -1,5 +1,6 @@
 use lumus_core::catalog::Role;
 use lumus_core::claude::{self, ClaudeStatus};
+use lumus_core::connect::Kind;
 use lumus_core::downloads::{self, HubFile, HubRepo};
 use lumus_core::images::{self, ImageRequest};
 use lumus_core::settings::Settings;
@@ -305,6 +306,31 @@ async fn install_update(app: AppHandle, core: C<'_>) -> R<()> {
     Ok(())
 }
 
+#[tauri::command]
+async fn connect(app: AppHandle, core: C<'_>, id: String, token: Option<String>) -> R<()> {
+    let show = move |url: &str| {
+        if let Err(e) = app.opener().open_url(url, None::<&str>) {
+            tracing::error!("the sign-in page could not be opened: {e}");
+        }
+    };
+    say(core.connect(&id, token, show).await)
+}
+
+#[tauri::command]
+async fn disconnect(core: C<'_>, id: String) -> R<()> {
+    say(core.disconnect(&id).await)
+}
+
+#[tauri::command]
+async fn add_connector(core: C<'_>, name: String, kind: Kind) -> R<String> {
+    say(core.add_connector(&name, kind).await)
+}
+
+#[tauri::command]
+async fn remove_connector(core: C<'_>, id: String) -> R<()> {
+    say(core.remove_connector(&id).await)
+}
+
 /// Web links only, and only ones a person could have clicked.
 #[tauri::command]
 fn open_link(app: AppHandle, url: String) -> R<()> {
@@ -385,6 +411,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         image_list,
         delete_image,
         save_image,
+        connect,
+        disconnect,
+        add_connector,
+        remove_connector,
         claude_status,
         claude_tools,
         claude_install,

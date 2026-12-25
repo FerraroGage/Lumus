@@ -361,7 +361,12 @@ async fn one(
         return browse(t, &info.name, &a, cancel).await;
     }
     let words = info.name.replace(['_', '-'], " ");
-    let shown = tools::shorten(&serde_json::to_string_pretty(&a)?, 6000);
+    // The user has to be able to judge what is sent, so nothing is hidden or cut short here.
+    let shown = match (&c.kind, a["question"].as_str()) {
+        (Kind::Claude, Some(q)) => q.to_string(),
+        _ if a.as_object().is_some_and(|o| o.is_empty()) => String::new(),
+        _ => serde_json::to_string_pretty(&a)?,
+    };
     let i = t.push(Part::Tool {
         id: new_id(),
         name: "connector".into(),

@@ -5,14 +5,14 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { act, activeDownloads, answerOffer, busy, byId, downloadOf, current, installed, overview, page, pendingProject, retry, send, src, status, toast } from "./state";
 import { base, size } from "./format";
 import { render } from "./markdown";
-import { Icon, Mark } from "./icons";
+import { Icon, Mark, type IconName } from "./icons";
 import { Button, confirm, copy, IconButton } from "./ui";
 import { Film, MediaBar, Sound, Viewer } from "./library";
 import { FIT, Progress } from "./models";
 import { ProjectPanel } from "./project";
 import type { Message, Part, Role } from "./types";
 
-type Route = "auto" | "team" | Role;
+type Route = "auto" | "team" | "connect" | Role;
 const route = signal<Route>("auto");
 const drafts = new Map<string, string>();
 export const panelOpen = signal(true);
@@ -58,6 +58,14 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
   const [show, setShow] = useState(false);
   const cmd = p.name === "run_command";
   const self = p.name === "change_prompt";
+  // What the card asks, and what its two ways to agree are called.
+  const [ask, once, always] = cmd ? ["Run this command on your PC?", "Run it", "Always run this one"]
+    : self ? ["Follow these instructions from now on?", "Save", ""]
+    : p.name === "open_site" ? ["Let the chat use this site?", "Allow", ""]
+    : p.name === "browser" ? ["Do this on the page?", "Yes", "Allow on this site in this chat"]
+    : p.name === "connector" ? ["Let the chat do this?", "Allow", "Always allow in this chat"]
+    : ["Save this change?", "Save", "Save all in this chat"];
+  const web = p.name === "browser" || p.name === "open_site" || p.name === "connector";
   const change = p.diff !== null && !cmd;
   const open = show || waiting;
   const lines = change ? p.diff!.split("\n") : [];
@@ -68,7 +76,7 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
   return (
     <div class={`tool ${p.status}`}>
       <button type="button" class="tool-head" disabled={!more} aria-expanded={open} onClick={() => setShow(!show)}>
-        <Icon name={cmd ? "terminal" : p.name === "make_image" ? "images" : p.name.includes("search") ? "search" : "file"} size={15} />
+        <Icon name={web ? "connect" : cmd ? "terminal" : p.name === "make_image" ? "images" : p.name.includes("search") ? "search" : "file"} size={15} />
         <span class={cmd ? "tool-title mono" : "tool-title"}>{p.title}</span>
         {change && <span class="counts">{add > 0 && <b class="add">+{add}</b>} {del > 0 && <b class="del">-{del}</b>}</span>}
         {LABEL[p.status] && <span class="tool-state">{LABEL[p.status]}</span>}
@@ -84,9 +92,9 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
       )}
       {waiting && (
         <div class="ask">
-          <span>{cmd ? "Run this command on your PC?" : self ? "Follow these instructions from now on?" : "Save this change?"}</span>
-          <Button small kind="primary" onClick={() => say("allow")}>{cmd ? "Run it" : "Save"}</Button>
-          {!self && <Button small onClick={() => say("always")}>{cmd ? "Always run this one" : "Save all in this chat"}</Button>}
+          <span>{ask}</span>
+          <Button small kind="primary" onClick={() => say("allow")}>{once}</Button>
+          {always && <Button small onClick={() => say("always")}>{always}</Button>}
           <Button small kind="quiet" onClick={() => say("deny")}>No</Button>
         </div>
       )}
@@ -133,7 +141,7 @@ const Step = ({ p }: { p: Extract<Part, { type: "step" }> }) => (
   </details>
 );
 
-const WHO: Record<Role | "team", [string, "chat" | "file" | "images" | "video" | "speech" | "team"]> = { team: ["Team led", "team"], chat: ["Answering", "chat"], code: ["Coding", "file"], image: ["Drawing", "images"], video: ["Filming", "video"], speech: ["Reading aloud", "speech"] };
+const WHO: Record<Role | "team" | "connect", [string, IconName]> = { connect: ["Using", "connect"], team: ["Team led", "team"], chat: ["Answering", "chat"], code: ["Coding", "file"], image: ["Drawing", "images"], video: ["Filming", "video"], speech: ["Reading aloud", "speech"] };
 const PartView = ({ p, live, chat, message }: { p: Part; live: boolean; chat: string; message: string }) => {
   const [big, setBig] = useState(false);
   switch (p.type) {
@@ -148,7 +156,7 @@ const PartView = ({ p, live, chat, message }: { p: Part; live: boolean; chat: st
       );
     case "handoff":
       return (
-        <div class="handoff"><Icon name={WHO[p.to][1]} size={16} />{WHO[p.to][0]} {p.to === "team" ? "by" : "with"} {p.model}</div>
+        <div class="handoff"><Icon name={WHO[p.to][1]} size={16} />{WHO[p.to][0]} {p.to === "team" ? "by " : p.to === "connect" ? "" : "with "}{p.model}</div>
       );
     case "step":
       return <Step p={p} />;
@@ -196,7 +204,7 @@ const MessageView = memo(({ m, live, last, chat }: { m: Message; live: boolean; 
   );
 }, (a, b) => a.m === b.m && a.live === b.live && a.last === b.last);
 
-const ROUTES: { value: Route; label: string }[] = [{ value: "auto", label: "Auto" }, { value: "chat", label: "Chat" }, { value: "code", label: "Code" }, { value: "image", label: "Picture" }, { value: "video", label: "Video" }, { value: "speech", label: "Read aloud" }, { value: "team", label: "Team" }];
+const ROUTES: { value: Route; label: string }[] = [{ value: "auto", label: "Auto" }, { value: "chat", label: "Chat" }, { value: "code", label: "Code" }, { value: "image", label: "Picture" }, { value: "video", label: "Video" }, { value: "speech", label: "Read aloud" }, { value: "team", label: "Team" }, { value: "connect", label: "Connector" }];
 
 const IDEAS: { icon: "file" | "images" | "video" | "speech" | "chat"; title: string; text: string }[] = [
   { icon: "file", title: "Make a game", text: "Make a game where I land a small rocket on moving platforms. Fuel runs out, the wind picks up each level, and it keeps my best score." },
@@ -244,7 +252,7 @@ function Composer() {
     const p = (await open({ multiple: true, title: "Attach files" })) as string[] | null;
     if (p) setFiles([...files, ...p.filter((x) => !files.includes(x))].slice(0, 8));
   };
-  const pick = route.value === "auto" ? null : byId(route.value === "team" ? o.settings.teamLead ?? o.inUse.conductor : route.value === "chat" ? o.inUse.conductor : route.value === "code" ? o.inUse.coder : o.inUse[route.value]);
+  const pick = route.value === "auto" ? null : byId(route.value === "connect" ? o.inUse.conductor : route.value === "team" ? o.settings.teamLead ?? o.inUse.conductor : route.value === "chat" ? o.inUse.conductor : route.value === "code" ? o.inUse.coder : o.inUse[route.value]);
 
   return (
     <div class="composer-wrap">
@@ -259,7 +267,7 @@ function Composer() {
           onInput={(e) => change(e.currentTarget.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void go(); } }} />
         <div class="composer-bar">
-          <select aria-label="Who answers" title="Auto sends your message to the right model. Team has one model split the job between several." value={route.value} onChange={(e) => (route.value = e.currentTarget.value as Route)}>{ROUTES.map((r) => <option value={r.value}>{r.label}</option>)}</select>
+          <select aria-label="Who answers" title="Auto sends your message to the right model. Team has one model split the job between several. Connector uses the web browser or a service you connected." value={route.value} onChange={(e) => (route.value = e.currentTarget.value as Route)}>{ROUTES.map((r) => <option value={r.value}>{r.label}</option>)}</select>
           <IconButton icon="clip" label="Attach files" onClick={() => void attach()} />
           <button type="button" class={`folder${project ? " on" : ""}`} onClick={() => void attachProject()} title={project ?? "Choose a folder to work in"} disabled={working}>
             <Icon name="folder" size={16} /><span>{project ? base(project) : "Open folder"}</span>

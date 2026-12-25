@@ -4,6 +4,7 @@ const P = {
   models: "M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4",
   claude: "M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h4",
   settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5",
+  connect: "M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4",
   team: "M12 4v5M5 20v-5h14v5M12 9v6M9 4h6M3 20h4M17 20h4M10 20h4M12 15v5",
   plus: "M12 5v14M5 12h14",
   video: "M3 6h12v12H3zM15 10l6-3v10l-6-3",

@@ -3,7 +3,7 @@ import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Chat, ChatInfo, CoreEvent, Download, ImageInfo, Message, Model, Overview, Role, Settings, Update } from "./types";
 
-export type Page = "chat" | "library" | "models" | "claude" | "settings";
+export type Page = "chat" | "library" | "models" | "connect" | "claude" | "settings";
 
 export const page = signal<Page>("chat");
 export const overview = signal<Overview | null>(null);
@@ -93,13 +93,13 @@ export function newChat(project: string | null = null) {
   setTimeout(() => document.getElementById("composer")?.focus(), 0);
 }
 
-export async function send(text: string, files: string[], route: Role | "team" | null): Promise<boolean> {
+export async function send(text: string, files: string[], route: Role | "team" | "connect" | null): Promise<boolean> {
   const c = await act<Chat>("send", { chat: current.value?.id ?? null, text, files, project: current.value ? null : pendingProject.value, route });
   if (!c) return false;
   started(c);
   return true;
 }
-export async function retry(route: Role | "team" | null = null) {
+export async function retry(route: Role | "team" | "connect" | null = null) {
   const id = current.value?.id;
   const c = id && (await act<Chat>("retry", { chat: id, route }));
   if (c) started(c);
