@@ -198,7 +198,11 @@ async fn chat(Json(q): Json<Value>) -> Response {
                 "make_image",
                 json!({"path":"art/ship.png","prompt":"a small rocket","width":512,"height":512}),
             ),
-            2 => tool("run_command", json!({"command":"echo checked"})),
+            2 => tool(
+                "make_sound",
+                json!({"path":"sounds/start.wav","kind":"powerup"}),
+            ),
+            3 => tool("run_command", json!({"command":"echo checked"})),
             _ => text("The game is ready. Press space to start."),
         };
     }

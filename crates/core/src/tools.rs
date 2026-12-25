@@ -34,7 +34,7 @@ pub fn specs(can: &Can) -> Value {
 
 pub fn allowed(can: &Can, tool: &str) -> bool {
     match tool {
-        "write_file" | "edit_file" | "delete_file" => can.edit_files,
+        "write_file" | "edit_file" | "delete_file" | "make_sound" => can.edit_files,
         "make_image" => can.edit_files && can.draw,
         "run_command" => can.run_commands,
         _ => true,
@@ -53,6 +53,7 @@ fn every() -> Value {
         f("delete_file", "Delete one file.", json!({"path": path}), &["path"]),
         f("run_command", "Run a shell command in the project folder, for example to run tests. The user has to approve it. Do not start servers or programs that keep running.", json!({"command": {"type":"string"}}), &["command"]),
         f("make_image", "Draw a picture with the local image model and save it in the project as a PNG, for example game art.", json!({"path": {"type":"string","description":"Where to save it, ending in .png"}, "prompt": {"type":"string","description":"Detailed description of the picture"}, "width": {"type":"integer"}, "height": {"type":"integer"}}), &["path", "prompt"]),
+        f("make_sound", "Make a short retro game sound and save it in the project as a WAV. Instant.", json!({"path": {"type":"string","description":"Where to save it, ending in .wav"}, "kind": {"type":"string","enum": crate::sounds::KINDS}}), &["path", "kind"]),
     ])
 }
 

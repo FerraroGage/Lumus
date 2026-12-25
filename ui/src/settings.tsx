@@ -86,7 +86,7 @@ export function SettingsPage() {
       <section>
         <h2>Performance</h2>
         {cards.length > 1 && <Line name="Your graphics cards" text={{
-          share: "Chat and coding models can spread over all cards, so bigger ones fit. Pictures use the card with the most memory.",
+          share: "A model that fits on one card runs on the faster one. Bigger ones spread over all cards. Pictures use the first card in your PC.",
           apart: "Chat and coding stay on the card with the most memory, and pictures and videos are made on the next one. Nothing has to be unloaded in between.",
           one: "Everything runs on the card with the most memory.",
         }[s.cards]}><Choice label="Your graphics cards" value={s.cards} onChange={(cards) => void saveSettings({ cards })} options={[{ value: "share", label: "Share models" }, { value: "apart", label: "One job each" }, { value: "one", label: "Use one" }]} /></Line>}

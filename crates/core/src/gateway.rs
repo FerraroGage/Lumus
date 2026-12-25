@@ -3,8 +3,6 @@
 //! models as tools. Listens on this machine only and always needs the key.
 
 use crate::catalog::Role;
-use crate::conductor;
-use crate::images::ImageRequest;
 use crate::Core;
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -13,12 +11,10 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use base64::Engine as _;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 /// A web page can point its own domain at 127.0.0.1, but cannot fake this header.
 pub fn is_local_host(h: &HeaderMap) -> bool {
@@ -225,118 +221,10 @@ async fn forward(core: Arc<Core>, path: &str, body: Bytes) -> Response {
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-fn mcp_tools() -> Value {
-    json!([
-        {"name":"generate_image","description":"Draw a picture with an image model running on the user's own computer. Free, private, takes from a few seconds to a few minutes. Returns the picture and the path of the saved PNG, which you can copy into a project.",
-         "inputSchema":{"type":"object","properties":{"prompt":{"type":"string","description":"Detailed description of the picture"},"negative":{"type":"string","description":"What to avoid; not every model uses it"},"width":{"type":"integer"},"height":{"type":"integer"},"seed":{"type":"integer"}},"required":["prompt"]}},
-        {"name":"generate_video","description":"Make a silent video of a few seconds with a video model running on the user's own computer. Takes several minutes. Returns the path of the saved WebM file.",
-         "inputSchema":{"type":"object","properties":{"prompt":{"type":"string","description":"Detailed description of the scene and what moves"},"seconds":{"type":"integer","description":"1 to 5"},"start":{"type":"string","description":"Path of a picture to start from; not every model uses it"}},"required":["prompt"]}},
-        {"name":"speak","description":"Turn English text into speech on the user's own computer. Quick. Returns the path of the saved WAV file.",
-         "inputSchema":{"type":"object","properties":{"text":{"type":"string"},"voice":{"type":"string","enum":["female","male"]}},"required":["text"]}},
-        {"name":"ask_local_model","description":"Send a self-contained prompt to a language model running on the user's own computer and get its answer. Good for bulk or private work. It cannot see this conversation or any files, so include everything it needs.",
-         "inputSchema":{"type":"object","properties":{"prompt":{"type":"string"},"specialist":{"type":"string","enum":["chat","code"]}},"required":["prompt"]}},
-        {"name":"list_local_models","description":"List the AI models installed on the user's computer and which one does which job.","inputSchema":{"type":"object","properties":{}}}
-    ])
-}
-
 async fn mcp(State(core): State<Arc<Core>>, Json(q): Json<Value>) -> Response {
-    let Some(id) = q.get("id").filter(|v| !v.is_null()).cloned() else {
-        return StatusCode::ACCEPTED.into_response();
-    };
-    let ok = |r: Value| Json(json!({"jsonrpc":"2.0","id":id,"result":r})).into_response();
-    match q["method"].as_str().unwrap_or("") {
-        "initialize" => ok(json!({
-            "protocolVersion": q["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": "lumus", "title": "Lumus", "version": env!("CARGO_PKG_VERSION")}
-        })),
-        "ping" => ok(json!({})),
-        "tools/list" => ok(json!({"tools": mcp_tools()})),
-        "tools/call" => {
-            let p = &q["params"];
-            match call(&core, p["name"].as_str().unwrap_or(""), &p["arguments"]).await {
-                Ok(c) => ok(json!({"content": c})),
-                Err(e) => ok(json!({"content":[{"type":"text","text": format!("{e:#}")}], "isError": true})),
-            }
-        }
-        m => Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("unknown method {m}")}})).into_response(),
-    }
-}
-
-async fn call(core: &Arc<Core>, name: &str, a: &Value) -> anyhow::Result<Value> {
-    // Dropped, and so cancelled, when the caller hangs up.
-    let cancel = CancellationToken::new();
-    let _stop = cancel.clone().drop_guard();
-    match name {
-        "generate_image" => {
-            let r: ImageRequest = serde_json::from_value(a.clone())?;
-            let i = core
-                .clone()
-                .draw(ImageRequest { model: None, ..r }, None, &cancel)
-                .await?;
-            let b = tokio::fs::read(&i.path).await?;
-            Ok(json!([
-                {"type":"image","mimeType":"image/png","data": base64::engine::general_purpose::STANDARD.encode(b)},
-                {"type":"text","text": format!("Saved to {} ({}x{}, seed {}, {})", i.path.display(), i.width, i.height, i.seed, i.model)}
-            ]))
-        }
-        "generate_video" => {
-            let r: ImageRequest = serde_json::from_value(a.clone())?;
-            let i = core
-                .clone()
-                .draw(
-                    ImageRequest {
-                        model: None,
-                        video: true,
-                        ..r
-                    },
-                    None,
-                    &cancel,
-                )
-                .await?;
-            Ok(
-                json!([{"type":"text","text": format!("Saved to {} ({}x{}, {:.1} seconds, {})", i.path.display(), i.width, i.height, i.seconds, i.model)}]),
-            )
-        }
-        "speak" => {
-            let i = core
-                .speak(serde_json::from_value(a.clone())?, None, &cancel)
-                .await?;
-            Ok(
-                json!([{"type":"text","text": format!("Saved to {} ({:.1} seconds)", i.path.display(), i.seconds)}]),
-            )
-        }
-        "ask_local_model" => {
-            let role = if a["specialist"] == "code" {
-                Role::Code
-            } else {
-                Role::Chat
-            };
-            let p = a["prompt"]
-                .as_str()
-                .filter(|p| !p.trim().is_empty())
-                .ok_or_else(|| anyhow::anyhow!("prompt is missing"))?;
-            let (t, _) = conductor::ask(core, role, p, &cancel).await?;
-            Ok(json!([{"type":"text","text": t}]))
-        }
-        "list_local_models" => {
-            let s = core.settings();
-            let job = |r: Role| {
-                core.pick(r)
-                    .map(|m| m.name)
-                    .unwrap_or_else(|_| "none installed".into())
-            };
-            let jobs: Vec<String> = Role::ALL
-                .iter()
-                .map(|r| format!("{} = {}", r.word(), job(*r)))
-                .collect();
-            let mut t = format!("In use: {}\nInstalled:\n", jobs.join(", "));
-            for m in core.models().iter().filter(|m| m.installed(&s.models_dir)) {
-                t.push_str(&format!("- {} ({:.1} GB)\n", m.name, m.size() as f64 / 1e9));
-            }
-            Ok(json!([{"type":"text","text": t}]))
-        }
-        _ => anyhow::bail!("There is no tool called {name}"),
+    match crate::mcp::handle(&core, &q).await {
+        Some(r) => Json(r).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
     }
 }
 

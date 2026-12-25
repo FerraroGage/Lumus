@@ -6,7 +6,7 @@ export interface ModelFile { repo: string; path: string; kind: "model" | "vision
 export interface Model {
   id: string; name: string; maker: string; summary: string; roles: Role[]; uncensored: boolean; license: string; params: string;
   moe: boolean; maxContext: number; files: ModelFile[]; custom: boolean; externalPath: string | null;
-  image: { steps: number; cfg: number; width: number; height: number } | null;
+  image: { steps: number; cfg: number; width: number; height: number; fromPicture: boolean } | null;
   size: number; needMb: number; fit: Fit; installed: boolean;
 }
 export type Effort = "auto" | "low" | "medium" | "high";
@@ -50,7 +50,7 @@ export type Part =
 export interface Message { id: string; role: "user" | "assistant"; parts: Part[]; created: number; model: string | null; changed: string[]; undone: boolean }
 export interface Chat { id: string; title: string; project: string | null; created: number; updated: number; messages: Message[] }
 export interface ChatInfo { id: string; title: string; project: string | null; updated: number }
-export interface ClaudeStatus { installed: boolean; version: string | null; path: string | null; toolsAdded: boolean; toolsStale: boolean }
+export interface ClaudeStatus { installed: boolean; canAdd: boolean; version: string | null; path: string | null; toolsAdded: boolean; toolsStale: boolean }
 export interface Update { version: string; notes: string; url: string; automatic: boolean }
 export interface HubRepo { id: string; downloads: number; likes: number; gated: boolean }
 export interface HubFile { path: string; size: number; kind: "model" | "vision"; more: { path: string; size: number }[] }

@@ -13,7 +13,9 @@ pub struct ClaudeStatus {
     pub installed: bool,
     pub version: Option<String>,
     pub path: Option<PathBuf>,
-    /// The tools are added and point at the current port and key.
+    /// Also true with only the Claude desktop app, which has no command to start.
+    pub can_add: bool,
+    /// The tools are added and start this copy of the app.
     pub tools_added: bool,
     pub tools_stale: bool,
 }
@@ -55,23 +57,26 @@ fn url(s: &Settings) -> String {
     format!("http://127.0.0.1:{}", s.gateway_port)
 }
 
-pub fn status(s: &Settings) -> ClaudeStatus {
+pub fn status() -> ClaudeStatus {
     let path = find();
     let version = path
         .as_deref()
         .and_then(|p| run(p, &["--version"]).ok())
         .map(|v| v.split_whitespace().next().unwrap_or("").to_string());
-    let entry = claude_config()
+    let config = claude_config()
         .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let entry = config
+        .as_ref()
         .map(|v| v["mcpServers"]["lumus"].clone())
         .filter(|v| v.is_object());
     let current = entry.as_ref().is_some_and(|e| {
-        e["url"] == format!("{}/mcp", url(s))
-            && e["headers"]["Authorization"] == format!("Bearer {}", s.gateway_token)
+        std::env::current_exe().is_ok_and(|x| e["command"] == serde_json::json!(x))
+            && e["args"] == serde_json::json!(["--mcp"])
     });
     ClaudeStatus {
         installed: path.is_some(),
+        can_add: path.is_some() || config.is_some(),
         version,
         path,
         tools_added: current,
@@ -86,30 +91,59 @@ fn claude_config() -> Option<PathBuf> {
     }
 }
 
-pub fn add_tools(s: &Settings) -> Result<()> {
-    let exe = find().context("Claude Code is not installed")?;
-    let _ = run(&exe, &["mcp", "remove", "--scope", "user", "lumus"]);
+/// Claude Code starts this program itself, so it needs neither the port nor the key.
+pub fn add_tools() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let Some(claude) = find() else {
+        return edit_config(&claude_config().context(NO_CLAUDE)?, Some(&exe));
+    };
+    let _ = run(&claude, &["mcp", "remove", "--scope", "user", "lumus"]);
+    let exe = exe.to_string_lossy();
     run(
-        &exe,
+        &claude,
         &[
-            "mcp",
-            "add",
-            "--scope",
-            "user",
-            "--transport",
-            "http",
-            "lumus",
-            &format!("{}/mcp", url(s)),
-            "--header",
-            &format!("Authorization: Bearer {}", s.gateway_token),
+            "mcp", "add", "--scope", "user", "lumus", "--", &exe, "--mcp",
         ],
     )?;
     Ok(())
 }
 
 pub fn remove_tools() -> Result<()> {
-    let exe = find().context("Claude Code is not installed")?;
-    run(&exe, &["mcp", "remove", "--scope", "user", "lumus"])?;
+    let Some(claude) = find() else {
+        return edit_config(&claude_config().context(NO_CLAUDE)?, None);
+    };
+    run(&claude, &["mcp", "remove", "--scope", "user", "lumus"])?;
+    Ok(())
+}
+
+const NO_CLAUDE: &str = "Claude Code was not found on this PC";
+
+/// The Claude desktop app has no command to add tools with, but reads the same file.
+fn edit_config(file: &Path, exe: Option<&Path>) -> Result<()> {
+    use serde_json::{json, Value};
+    let b = std::fs::read(file).context(NO_CLAUDE)?;
+    let mut v: Value = serde_json::from_slice(&b)
+        .with_context(|| format!("{} could not be read", file.display()))?;
+    let all = v
+        .as_object_mut()
+        .context("Claude Code's settings look different than expected")?
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}));
+    let list = all
+        .as_object_mut()
+        .context("Claude Code's settings look different than expected")?;
+    match exe {
+        Some(e) => {
+            list.insert(
+                "lumus".into(),
+                json!({"type": "stdio", "command": e, "args": ["--mcp"], "env": {}}),
+            );
+        }
+        None => {
+            list.shift_remove("lumus");
+        }
+    }
+    crate::paths::write_atomic(file, &serde_json::to_vec_pretty(&v)?)?;
     Ok(())
 }
 
@@ -236,5 +270,23 @@ mod tests {
         assert!(t.contains("$env:ANTHROPIC_BASE_URL=\"http://127.0.0.1:4517\""));
         assert!(t.contains("$env:ANTHROPIC_AUTH_TOKEN=\"pl-abc\""));
         assert!(t.ends_with("\nclaude"));
+    }
+
+    #[test]
+    fn adding_tools_leaves_other_settings_alone() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join(".claude.json");
+        assert!(edit_config(&f, Some(Path::new("lumus"))).is_err());
+        let old = r#"{"z":1.5,"mcpServers":{"other":{"command":"x"}},"a":{"b":[1]}}"#;
+        std::fs::write(&f, old).unwrap();
+        edit_config(&f, Some(Path::new("lumus"))).unwrap();
+        let read =
+            || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!(read()["mcpServers"]["lumus"]["args"][0], "--mcp");
+        edit_config(&f, None).unwrap();
+        assert_eq!(read().to_string(), old);
+        std::fs::write(&f, "not json").unwrap();
+        assert!(edit_config(&f, None).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), b"not json");
     }
 }

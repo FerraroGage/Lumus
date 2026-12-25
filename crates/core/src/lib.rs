@@ -10,10 +10,12 @@ pub mod gateway;
 pub mod hardware;
 pub mod images;
 pub mod llm;
+pub mod mcp;
 pub mod paths;
 pub mod proc;
 pub mod secrets;
 pub mod settings;
+pub mod sounds;
 pub mod speech;
 pub mod stage;
 pub mod store;
@@ -167,8 +169,10 @@ pub struct Core {
     pub local: reqwest::Client,
     pub stage: Stage,
     /// Cards as the engine counts them, asked once for each kind of engine.
-    cards: tokio::sync::Mutex<Option<(settings::Backend, Vec<cards::Only>)>>,
+    cards: tokio::sync::Mutex<Option<(settings::Backend, Vec<cards::Card>)>>,
     painting: tokio::sync::Mutex<()>,
+    /// True once the cards were timed since the app started.
+    timing: tokio::sync::Mutex<bool>,
     settings: RwLock<Settings>,
     catalog: RwLock<Catalog>,
     sink: Sink,
@@ -179,6 +183,8 @@ pub struct Core {
     grants: Mutex<HashSet<(String, String)>>,
     turns: Mutex<HashMap<String, CancellationToken>>,
     preview: OnceCell<gateway::Preview>,
+    /// Pictures, videos and recordings other programs asked for.
+    pub desk: mcp::Desk,
     installing: tokio::sync::Mutex<()>,
     vault: Arc<secrets::Vault>,
     /// Connectors whose sign-in no longer works.
@@ -260,6 +266,7 @@ impl Core {
             stage: Stage::default(),
             cards: Default::default(),
             painting: Default::default(),
+            timing: Default::default(),
             catalog: RwLock::new(Catalog::load(&paths)),
             settings: RwLock::new(settings),
             sink: Box::new(sink),
@@ -269,6 +276,7 @@ impl Core {
             grants: Default::default(),
             turns: Default::default(),
             preview: OnceCell::new(),
+            desk: Default::default(),
             installing: Default::default(),
             vault: Arc::new(vault),
             stale: Default::default(),
@@ -472,7 +480,10 @@ impl Core {
         };
         let e = self.need_engine(Engine::Text, chat).await?;
         let s = self.settings();
-        let only = self.card_for(&e, false).await;
+        let only = match self.card_for(&e, false).await {
+            None => self.one_is_enough(&e, &m, ctx, chat).await,
+            only => only,
+        };
         let l = self
             .stage
             .acquire(&m, &e, &s.models_dir, ctx, only.as_ref(), |name| {
@@ -500,6 +511,12 @@ impl Core {
         if how == settings::Cards::Share || count < 2 {
             return None;
         }
+        let list = self.known_cards(e).await?;
+        let n = usize::from(picture && how == settings::Cards::Apart);
+        (list.len() > 1).then(|| list[n].only.clone())
+    }
+
+    async fn known_cards(&self, e: &Installed) -> Option<Vec<cards::Card>> {
         // Only the text engine can list the cards; both count them the same way.
         let text = engines::installed(&self.paths, Engine::Text)?;
         if text.backend != e.backend {
@@ -510,9 +527,74 @@ impl Core {
             let found = cards::find(&text, self.hw.gpus.len() + 2).await;
             *known = Some((text.backend, found));
         }
-        let list = &known.as_ref()?.1;
-        let n = usize::from(picture && how == settings::Cards::Apart);
-        (list.len() > 1).then(|| list[n].clone())
+        Some(known.as_ref()?.1.clone())
+    }
+
+    /// Splitting a model over cards costs more than half the speed, so one that has room on a
+    /// single card stays there.
+    async fn one_is_enough(
+        &self,
+        e: &Installed,
+        m: &Model,
+        ctx: u32,
+        chat: Option<&str>,
+    ) -> Option<cards::Only> {
+        if self.settings().cards != settings::Cards::Share || self.hw.cards().count() < 2 {
+            return None;
+        }
+        let list = self.known_cards(e).await?;
+        // The usual allowance covers about 32,000 tokens.
+        let need = m.need_mb() + u64::from(ctx.saturating_sub(32_768)) / 1024 * 40;
+        if list.len() < 2 || cards::roomy(&list, &[], need).is_none() {
+            return None;
+        }
+        let speeds = self.card_speeds(e, &list, m, chat).await;
+        cards::roomy(&list, &speeds, need).map(|c| c.only.clone())
+    }
+
+    /// Measured on the first few starts and remembered until the cards change. A game or another
+    /// program can only make a card look slower, so the best result of each counts.
+    async fn card_speeds(
+        &self,
+        e: &Installed,
+        list: &[cards::Card],
+        m: &Model,
+        chat: Option<&str>,
+    ) -> Vec<f32> {
+        let mut timed = self.timing.lock().await;
+        let file = self.paths.root.join("cards.json");
+        let key = serde_json::json!([
+            e.backend,
+            list.iter().map(|c| (&c.only.1, c.mb)).collect::<Vec<_>>(),
+            self.hw.gpus.iter().map(|g| &g.name).collect::<Vec<_>>()
+        ]);
+        let saved = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        let saved = saved.filter(|v| v["cards"] == key).unwrap_or_default();
+        let mut best: Vec<f32> =
+            serde_json::from_value(saved["speeds"].clone()).unwrap_or_default();
+        let times = saved["times"].as_u64().unwrap_or(0);
+        if times >= 3 || *timed || self.stage.current().is_some() {
+            return best;
+        }
+        let Ok(_free) = self.painting.try_lock() else {
+            return best;
+        };
+        let Some(model) = m.path_of(FileKind::Model, &self.settings().models_dir) else {
+            return best;
+        };
+        if let Some(c) = chat {
+            self.status(c, Doing::Load, "Timing your graphics cards");
+        }
+        *timed = true;
+        let Some(s) = cards::speeds(e, list, &model).await else {
+            return best;
+        };
+        best = cards::better(&best, &s);
+        let v = serde_json::json!({"cards": key, "speeds": best, "times": times + 1});
+        let _ = paths::write_atomic(&file, v.to_string().as_bytes());
+        best
     }
 
     /// Engines are fetched the first time they are needed.
@@ -582,8 +664,13 @@ impl Core {
         let vram = if e.backend == settings::Backend::Cpu {
             0
         } else {
-            let second = self.hw.cards().nth(1).filter(|_| guard.is_none());
-            second.map_or(self.hw.vram_mb(), |g| g.vram_mb).max(1)
+            // Left to itself the engine takes the first card it finds, which may be the smaller one.
+            let card = match (&only, &guard) {
+                (Some(_), Some(_)) => self.hw.cards().next(),
+                (Some(_), None) => self.hw.cards().nth(1),
+                (None, _) => self.hw.cards().min_by_key(|g| g.vram_mb),
+            };
+            card.map_or(self.hw.vram_mb(), |g| g.vram_mb).max(1)
         };
         let i = images::draw(
             &self.paths,
@@ -611,6 +698,7 @@ impl Core {
                         },
                     );
                 }
+                self.desk.step(step, steps);
                 self.emit(Event::Drawing {
                     chat: chat.clone(),
                     step,
@@ -656,6 +744,12 @@ impl Core {
             },
         )
         .await?;
+        self.emit(Event::Drawn { image: i.clone() });
+        Ok(i)
+    }
+
+    pub fn make_sound(&self, kind: &str, seed: Option<i64>) -> Result<ImageInfo> {
+        let i = sounds::make(&self.paths, kind, seed)?;
         self.emit(Event::Drawn { image: i.clone() });
         Ok(i)
     }

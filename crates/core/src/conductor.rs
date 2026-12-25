@@ -23,7 +23,7 @@ const MAX_STEPS: usize = 60;
 
 pub const CHAT_PROMPT: &str = "You are the assistant in Lumus, an app that runs AI models on the user's own computer. Answer directly and plainly. Use Markdown when it helps. If you are not sure about something, say so.
 
-The user can also ask in this chat for pictures, short videos, text read aloud, games and apps, changes to files on their computer, and new AI models to download. Other models handle those requests; you only see this conversation. Music and sound effects are not possible in Lumus yet, so say so if asked.";
+The user can also ask in this chat for pictures, short videos, text read aloud, games and apps, changes to files on their computer, and new AI models to download. Other models handle those requests; you only see this conversation. The Library page has a button for short game sounds. Music is not possible in Lumus yet, so say so if asked.";
 
 const SPEECH_PROMPT: &str = "Write exactly the words that should be spoken aloud for the user, and nothing else: no title, no notes, no stage directions, no Markdown. If the user gave the words, repeat them unchanged. If they point to something earlier in the conversation, use that text. If they ask for something new, such as a story or a greeting, write it. Write in English.";
 
@@ -35,7 +35,7 @@ How to work:
 - Prefer edit_file for small changes and write_file for new files.
 - For a game or web page, unless told otherwise, make plain HTML, CSS and JavaScript that runs by opening index.html, with no build step and no downloads from the internet. Games need a start screen, clear controls, a way to lose or win, a restart, and must work at any window size.
 - Give what you build its own look, with colours and type that suit its subject. No emoji as icons, no purple or blue gradient backgrounds, and no stack of rounded white cards unless asked for.
-- When you need artwork, make_image can draw it. Drawing takes a while, so only use it when pictures matter.
+- When you need artwork, make_image can draw it. Drawing takes a while, so only use it when pictures matter. make_sound is instant and suits games: coins, jumps, hits, winning, losing.
 - After the work is done, reply with a short summary of what you made or changed and how to use it.
 - If a tool reports an error, read it and fix the cause.";
 
@@ -1132,6 +1132,7 @@ async fn use_tool(
         "delete_file" => format!("Delete {path}"),
         "run_command" => tools::shorten(&s("command"), 400),
         "make_image" => format!("Draw {path}"),
+        "make_sound" => format!("Make {path}"),
         _ => bail!("There is no tool called {name}"),
     };
     let i = t.push(Part::Tool {
@@ -1163,6 +1164,7 @@ async fn use_tool(
         },
         "run_command" => command(t, root, i, &s("command"), cancel).await,
         "make_image" => sprite(t, root, &path, a, cancel).await,
+        "make_sound" => effect(t, root, &path, &s("kind")),
         _ => unreachable!(),
     };
     match r {
@@ -1375,24 +1377,41 @@ pub(crate) async fn sprite(
         ..Default::default()
     };
     let img = picture(t, r, cancel).await?;
-    let core = t.core.clone();
-    tools::backup(&core.paths, &t.msg.id, root, &dest)?;
-    if let Some(d) = dest.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::copy(&img.path, &dest)?;
-    let r = tools::rel(root, &dest);
-    if !t.msg.changed.contains(&r) {
-        t.msg.changed.push(r.clone());
-    }
+    let r = place(t, root, &img.path, &dest)?;
     let (w, h) = (img.width, img.height);
     t.push(Part::Image(img));
-    core.emit(Event::Files {
-        chat: t.chat.id.clone(),
-    });
     Ok(format!(
         "Saved {r}, {w}x{h} pixels, with a solid background (no transparency)."
     ))
+}
+
+fn effect(t: &mut Turn, root: &Path, path: &str, kind: &str) -> Result<String> {
+    if !path.to_lowercase().ends_with(".wav") {
+        bail!("path must end in .wav");
+    }
+    let dest = tools::resolve_write(root, path)?;
+    let i = t.core.make_sound(kind, None)?;
+    let r = place(t, root, &i.path, &dest)?;
+    let long = i.seconds;
+    t.push(Part::Image(i));
+    Ok(format!("Saved {r}, {long:.2} seconds."))
+}
+
+/// Copies something that was made into the project, in a way that Undo can take back.
+fn place(t: &mut Turn, root: &Path, from: &Path, dest: &Path) -> Result<String> {
+    tools::backup(&t.core.paths, &t.msg.id, root, dest)?;
+    if let Some(d) = dest.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::copy(from, dest)?;
+    let r = tools::rel(root, dest);
+    if !t.msg.changed.contains(&r) {
+        t.msg.changed.push(r.clone());
+    }
+    t.core.emit(Event::Files {
+        chat: t.chat.id.clone(),
+    });
+    Ok(r)
 }
 
 /// One question to one model, for other programs that connect to the app.
@@ -1403,14 +1422,10 @@ pub async fn ask(
     cancel: &CancellationToken,
 ) -> Result<(String, String)> {
     let l = core.load(role, None, None).await?;
-    let r = llm::chat(
-        &core.local,
-        &l,
-        json!({"messages":[{"role":"user","content":prompt}]}),
-        cancel,
-        |_| {},
-    )
-    .await?;
+    let s = core.settings();
+    let mut body = json!({"messages":[{"role":"user","content":prompt}]});
+    thinking(&mut body, s.thinking.budget(1024, s.context));
+    let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
     Ok((r.text, l.name.clone()))
 }
 

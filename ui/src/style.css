@@ -270,6 +270,8 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14p
 .draw .choice { width: 100%; } .draw .choice button { flex: 1; text-align: center; }
 details summary { cursor: pointer; color: var(--muted); width: fit-content; } details[open] summary { margin-bottom: 11px; } .draw details .f { margin-bottom: 11px; }
 .drawing { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; } .drawing .meter { grid-column: 1 / -1; }
+.gallery .drawing { column-span: all; margin-bottom: 16px; }
+.library .page-head input { width: 170px; } .kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; } .kinds .btn { justify-content: center; }
 .gallery { columns: 230px; column-gap: 10px; } .gallery button { display: inline-block; vertical-align: top; margin-bottom: 10px; width: 100%; break-inside: avoid; } .gallery video { width: 100%; height: auto; max-height: none; object-fit: cover; display: block; border-radius: var(--r); background: var(--sunk); }
 .said { border: 1px solid var(--line); border-radius: var(--r); background: var(--card); padding: 12px 14px; display: grid; gap: 6px; } .said span { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; } .said svg { color: var(--clay); }
 .gallery img { width: 100%; display: block; border-radius: var(--r); background: var(--sunk); }
