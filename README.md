@@ -2,7 +2,7 @@
 
 A Windows app for running AI models on your own PC. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It can use your web browser, GitHub and other services when you let it, and it connects to Claude Code. Your chats and files stay on your computer.
 
-**[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** or see the [website](https://ferrarogage.github.io/lumus/).
+**[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** or see the [website](https://ferrarogage.github.io/Lumus/).
 
 ![The chat asking whether to download a voice, so it can read a bedtime story aloud](docs/chat.png)
 
