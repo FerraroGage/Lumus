@@ -364,6 +364,25 @@ async fn serves_claude_code() {
         .unwrap();
     assert_eq!(r["input_tokens"], 7);
 
+    // A slow start does not leave Claude Code in silence.
+    let q = json!({"model":"claude-anything","stream":true,"messages":[{"role":"user","content":"take your time"}]});
+    let t = post("/v1/messages", &key, q).await.unwrap();
+    assert_eq!(t.headers()["content-type"], "text/event-stream");
+    let t = t.text().await.unwrap();
+    assert!(t.starts_with("event: ping\n"), "{t}");
+    assert!(t.trim_end().ends_with("message_stop\"}"), "{t}");
+    let q = json!({"model":"claude-anything","stream":true,"messages":[{"role":"user","content":"take your time and fail"}]});
+    let t = post("/v1/messages", &key, q)
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        t.contains("event: error\n") && t.contains("too long"),
+        "{t}"
+    );
+
     let rpc = |m: &str, p: Value| {
         post(
             "/mcp",
@@ -646,11 +665,11 @@ async fn finds_the_best_card_first() {
         exe: engine(),
     };
     let cards = lumus_core::cards::find(&e, 5).await;
-    let numbers: Vec<_> = cards.iter().map(|c| (c.0, c.1.as_str())).collect();
-    assert_eq!(
-        numbers,
-        [("CUDA_VISIBLE_DEVICES", "2"), ("CUDA_VISIBLE_DEVICES", "0")]
-    );
+    let numbers: Vec<_> = cards
+        .iter()
+        .map(|c| (c.number, c.name.as_str(), c.mb))
+        .collect();
+    assert_eq!(numbers, [(2, "Big card", 24576), (0, "Small card", 12288)]);
 }
 
 /// Turns on a small service that keeps its notes in a file.

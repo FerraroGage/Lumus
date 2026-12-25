@@ -16,7 +16,7 @@ You type in one box. The chat model reads each message and decides who should ha
 
 If you ask for something and the right model is not on your PC, the chat offers to download one that fits your hardware. Say yes and it finishes the job when the download is done.
 
-Only one text model is loaded at a time, and it makes room when a picture or video is being made, so they can share a normal graphics card. You can also choose who answers from the menu under the message box.
+With one graphics card, one text model is loaded at a time, and it makes room when a picture or video is being made. With two cards, each can run its own model at the same time. You can also choose who answers from the menu under the message box.
 
 For bigger jobs, pick **Team** in that menu. One lead model plans the work, gives each part to the model that suits it, checks the results and sums up. In Settings you choose the lead and its helpers.
 
@@ -61,14 +61,22 @@ Lumus asks before it uses a new site, fills something in, or changes or sends an
 
 **What it may do.** In Settings you can switch off editing files, running commands, pictures, videos and speech. You can also edit the system prompts there. If you let it change its own, tell the chat "from now on, ..." and it writes the new prompt for you to approve.
 
-**Two graphics cards.** Settings lets you share one big model between both cards, give text and pictures a card each, or use only one.
+**Two graphics cards.** In Settings, under Performance, pick your main card and how to use them:
 
-**Claude Code.** There are two ways to connect it, both on the Claude Code page:
+- **Both, multitask**: each card runs its own model, so chat, code and pictures can work at the same time. A model too big for one card uses both.
+- **Both, one model**: every chat and coding model spreads over both cards.
+- **Main only**: the other card stays free.
 
-- Start Claude Code on your local coding model. This only affects the window it opens.
-- Add your local models to your normal Claude Code, so Claude can draw, make clips, speak and pass jobs to them.
+If a model does not load on both cards, Lumus uses the main one.
 
-Other programs can use the OpenAI or Anthropic address shown on that page.
+**Quick switching.** Lumus reads the models you use into spare memory, so switching between them does not wait for the disk. Windows takes that memory back when another program needs it. You can turn this off in Settings.
+
+**Claude Code.** It is at the top of the Connectors page:
+
+- **Connect** adds your local models to your normal Claude Code, so Claude can draw, make clips, speak and pass jobs to them. If Claude Code is missing, it opens the installer first. If the address or key changes later, Lumus updates the connection by itself.
+- **Choose a folder** starts Claude Code on your local coding model. This only affects the window it opens.
+
+Other programs can use the OpenAI or Anthropic address shown in Settings, under Connections.
 
 ## Good to know
 

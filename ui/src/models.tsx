@@ -96,7 +96,7 @@ function HubDialog({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState("");
   const o = overview.value!;
   const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048);
-  const room = (o.settings.cards === "share" ? cards : cards.slice(0, 1)).reduce((n, g) => n + g.vramMb, 0);
+  const room = (o.settings.cards !== "one" ? cards : cards.slice(0, 1)).reduce((n, g) => n + g.vramMb, 0);
   useEffect(() => {
     setErr("");
     let on = true;

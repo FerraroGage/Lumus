@@ -4,6 +4,8 @@ use std::path::Path;
 #[derive(Clone, Debug, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Gpu {
+    /// Stays the same between starts, so a choice of card can be saved.
+    pub id: String,
     pub name: String,
     pub vendor: String,
     pub vram_mb: u64,
@@ -19,6 +21,9 @@ pub struct Hardware {
     /// Set when text models may spread over several cards: the memory of all of them.
     #[serde(skip)]
     pub shared_mb: Option<u64>,
+    /// Set when pictures may go to whichever card has room: the most memory on one card.
+    #[serde(skip)]
+    pub picture_mb: Option<u64>,
 }
 
 impl Hardware {
@@ -46,6 +51,7 @@ impl Hardware {
             }
         }
         gpus.sort_by_key(|g| std::cmp::Reverse(g.vram_mb));
+        name_cards(&mut gpus);
         Self {
             cpu: sys
                 .cpus()
@@ -58,6 +64,7 @@ impl Hardware {
             ram_mb: sys.total_memory() / 1024 / 1024,
             gpus,
             shared_mb: None,
+            picture_mb: None,
         }
     }
 
@@ -75,11 +82,30 @@ impl Hardware {
         self
     }
 
+    /// Puts the card the user chose first. The others keep their order.
+    pub fn with_main(mut self, id: Option<&str>) -> Self {
+        let at = id.and_then(|id| self.gpus.iter().position(|g| g.id == id));
+        if let Some(i) = at.filter(|i| self.gpus[*i].vram_mb >= crate::cards::USABLE_MB) {
+            self.gpus[..=i].rotate_right(1);
+        }
+        self
+    }
+
+    /// Every card has its own work, and only a model too big for one spreads.
+    pub fn apart(mut self) -> Self {
+        self.picture_mb = self.cards().map(|g| g.vram_mb).max();
+        self.shared()
+    }
+
+    pub fn picture_vram_mb(&self) -> u64 {
+        self.picture_mb.unwrap_or_else(|| self.vram_mb())
+    }
+
     pub fn text_vram_mb(&self) -> u64 {
         self.shared_mb.unwrap_or_else(|| self.vram_mb())
     }
 
-    /// Dedicated memory of the best card. Integrated graphics report under 2 GB
+    /// Dedicated memory of the main card. Integrated graphics report under 2 GB
     /// and are treated as no card at all.
     pub fn vram_mb(&self) -> u64 {
         self.gpus
@@ -87,6 +113,16 @@ impl Hardware {
             .map(|g| g.vram_mb)
             .filter(|v| *v >= 2048)
             .unwrap_or(0)
+    }
+}
+
+fn name_cards(gpus: &mut [Gpu]) {
+    for i in 0..gpus.len() {
+        let before = gpus[..i].iter().filter(|g| g.name == gpus[i].name).count();
+        gpus[i].id = match before {
+            0 => gpus[i].name.clone(),
+            n => format!("{}#{}", gpus[i].name, n + 1),
+        };
     }
 }
 
@@ -109,6 +145,7 @@ fn parse_nvidia_smi(s: &str) -> Vec<Gpu> {
                 name: name.trim().into(),
                 vendor: "nvidia".into(),
                 vram_mb: mem.trim().parse().ok()?,
+                ..Default::default()
             })
         })
         .collect()
@@ -141,6 +178,7 @@ fn platform_gpus() -> Vec<Gpu> {
                 name: String::from_utf16_lossy(&d.Description[..len]),
                 vendor: vendor(d.VendorId),
                 vram_mb: (d.DedicatedVideoMemory / 1024 / 1024) as u64,
+                ..Default::default()
             };
             // Two cards of the same kind differ only in this number.
             let id = (d.AdapterLuid.HighPart, d.AdapterLuid.LowPart);
@@ -171,6 +209,7 @@ fn platform_gpus() -> Vec<Gpu> {
             name: "AMD Radeon".into(),
             vendor: "amd".into(),
             vram_mb: v.trim().parse::<u64>().unwrap_or(0) / 1024 / 1024,
+            ..Default::default()
         });
     }
     out
@@ -247,5 +286,24 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(one.shared().text_vram_mb(), 8192);
+    }
+
+    #[test]
+    fn the_main_card_is_the_users_choice() {
+        let gpu = |name: &str, vram_mb| Gpu {
+            name: name.into(),
+            vram_mb,
+            ..Default::default()
+        };
+        let mut gpus = vec![gpu("Big", 24576), gpu("Small", 8192), gpu("Small", 8192)];
+        name_cards(&mut gpus);
+        let hw = Hardware {
+            gpus,
+            ..Default::default()
+        };
+        let small = hw.clone().with_main(Some("Small#2")).apart();
+        assert_eq!(small.gpus[0].id, "Small#2");
+        assert_eq!((small.vram_mb(), small.picture_vram_mb()), (8192, 24576));
+        assert_eq!(hw.with_main(Some("gone")).vram_mb(), 24576);
     }
 }

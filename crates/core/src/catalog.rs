@@ -172,7 +172,7 @@ impl Model {
         let vram = if self.is_text() {
             hw.text_vram_mb()
         } else {
-            hw.vram_mb()
+            hw.picture_vram_mb()
         };
         let ram = hw.ram_mb;
         let need = self.need_mb();

@@ -3,7 +3,7 @@ import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Doing, Chat, ChatInfo, CoreEvent, Download, ImageInfo, Message, Model, Overview, Role, Settings, Update } from "./types";
 
-export type Page = "chat" | "library" | "models" | "connect" | "claude" | "settings";
+export type Page = "chat" | "library" | "models" | "connect" | "settings";
 
 export const page = signal<Page>("chat");
 export const overview = signal<Overview | null>(null);

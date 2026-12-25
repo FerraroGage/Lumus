@@ -43,7 +43,9 @@ export function SettingsPage() {
   };
   const u = update.value;
   const texts = o.models.filter((m) => m.installed && m.roles.some((r) => r === "chat" || r === "code"));
-  const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048);
+  // Lumus lists the main card first. Here they keep one order, or the menu would shuffle.
+  const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048).sort((a, b) => b.vramMb - a.vramMb || a.id.localeCompare(b.id));
+  const main = o.hardware.gpus[0];
   const helpers = o.models.filter((m) => m.installed);
   const helps = (id: string) => !s.teamHelpers.length || s.teamHelpers.includes(id);
   const setHelper = (id: string, on: boolean) => {
@@ -85,11 +87,17 @@ export function SettingsPage() {
       </section>
       <section>
         <h2>Performance</h2>
-        {cards.length > 1 && <Line name="Your graphics cards" text={{
-          share: "Chat and coding models can spread over all cards, so bigger ones fit. Pictures use the card with the most memory.",
-          apart: "Chat and coding stay on the card with the most memory, and pictures and videos are made on the next one. Nothing has to be unloaded in between.",
-          one: "Everything runs on the card with the most memory.",
-        }[s.cards]}><Choice label="Your graphics cards" value={s.cards} onChange={(cards) => void saveSettings({ cards })} options={[{ value: "share", label: "Share models" }, { value: "apart", label: "One job each" }, { value: "one", label: "Use one" }]} /></Line>}
+        {cards.length > 1 && <>
+          <Line name="Main graphics card" text="Used first. Chat runs here."><select class="card" aria-label="Main graphics card" value={main.id} onChange={(e) => void saveSettings({ mainCard: e.currentTarget.value })}>{cards.map((g) => <option value={g.id}>{g.name}{cards.some((x) => x !== g && x.name === g.name) ? ` (${cards.filter((x) => x.name === g.name).indexOf(g) + 1})` : ""}, {Math.round(g.vramMb / 1024)} GB</option>)}</select></Line>
+          <Line name="Use your cards" text={{
+            apart: "Each card runs its own model, so chat, code and pictures can work at the same time without unloading each other. A model too big for one card uses both.",
+            share: "Every chat and coding model spreads over both cards. One model at a time. Pictures use the main card.",
+            one: "Everything runs on the main card. The others stay free for games and other programs.",
+          }[s.cards]}><Choice label="Use your cards" value={s.cards} onChange={(cards) => void saveSettings({ cards })} options={[{ value: "apart", label: "Both, multitask" }, { value: "share", label: "Both, one model" }, { value: "one", label: "Main only" }]} /></Line>
+          {s.cards !== "one" && s.backend === "cuda" && cards.some((g) => g.vendor !== "nvidia") && <div class="err">CUDA only sees NVIDIA cards. Pick Vulkan below to use both.</div>}
+          {s.cards !== "one" && s.backend === "cpu" && <div class="err">Your cards are not used while models run with CPU only. Pick Automatic below.</div>}
+        </>}
+        <Line name="Keep models in memory" text={s.keepReady ? (o.ready.length ? `Switching to these does not wait for the disk: ${o.ready.join(", ")}.` : "Reads the models you use into spare memory, so switching does not wait for the disk. Needs more than about 8 GB free.") : "Models are read from the disk each time you switch."}><Switch label="Keep models in memory" on={s.keepReady} onChange={(keepReady) => void saveSettings({ keepReady })} /></Line>
         <Line name="Run models with" text={o.engines.length ? `Installed: ${o.engines.map((e) => `${e.engine} engine ${e.tag}, ${e.backend}`).join("; ")}` : "Engines download with your first model."}>
           <select aria-label="Run models with" value={s.backend} onChange={(e) => void saveSettings({ backend: e.currentTarget.value as Backend })}>{(Object.keys(ENGINE) as Backend[]).map((b) => <option value={b}>{ENGINE[b]}</option>)}</select>
         </Line>
@@ -105,8 +113,17 @@ export function SettingsPage() {
       </section>
       <section>
         <h2>Connections</h2>
-        <Line name="Local port" text="For Claude Code and other programs. Takes effect after a restart."><Field type="number" label="Local port" min={1024} max={65535} value={String(s.gatewayPort)} onSave={(v) => void saveSettings({ gatewayPort: Math.min(65535, Math.max(1024, Number(v) || 4517)) })} /></Line>
-        <Line name="Private key" text="Make a new one if you shared it by accident. Connected programs need the new key."><Button small onClick={() => confirm("Make a new key?", "Claude Code and other connected programs stop working until you connect them again.", "Make new key", async () => { await act("new_key"); await refresh(); })}>New key</Button></Line>
+        <Line name="Local port" text="For Claude Code and other programs. If another program uses it, Lumus takes the next free one."><Field type="number" label="Local port" min={1024} max={65535} value={String(s.gatewayPort)} onSave={(v) => void saveSettings({ gatewayPort: Math.min(65535, Math.max(1024, Number(v) || 4517)) })} /></Line>
+        <Line name="Private key" text="Make a new one if you shared it by accident. Claude Code gets the new key by itself; other programs need it from you."><Button small onClick={() => confirm("Make a new key?", "Other programs stop working until you give them the new key. Claude Code only needs a restart.", "Make new key", async () => { await act("new_key"); await refresh(); })}>New key</Button></Line>
+        <div class="line tall">
+          <div><b>Other programs</b><p>Anything that works with the OpenAI or Anthropic API can use your models at this address, from this PC only.</p></div>
+          <dl class="addr">
+            <dt>OpenAI address</dt><dd class="selectable">http://127.0.0.1:{s.gatewayPort}/v1</dd>
+            <dt>Anthropic address</dt><dd class="selectable">http://127.0.0.1:{s.gatewayPort}</dd>
+            <dt>Models</dt><dd class="selectable">lumus-code, lumus-chat</dd>
+            <dt>Key</dt><dd><Button small icon="copy" onClick={() => void copy(s.gatewayToken, "Key copied.")}>Copy key</Button></dd>
+          </dl>
+        </div>
       </section>
       <section>
         <h2>About</h2>

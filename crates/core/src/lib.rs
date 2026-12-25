@@ -20,6 +20,7 @@ pub mod store;
 pub mod team;
 pub mod tools;
 pub mod update;
+pub mod warm;
 
 use anyhow::{bail, Context, Result};
 use catalog::{Catalog, FileKind, Fit, ImageDefaults, Model, ModelFile, Role};
@@ -30,11 +31,12 @@ use images::ImageRequest;
 use parking_lot::{Mutex, RwLock};
 use paths::Paths;
 use serde::{Deserialize, Serialize};
-use settings::{new_id, Settings};
+use settings::{new_id, Cards, Settings};
 use speech::SpeechRequest;
-use stage::{Lease, Stage};
+use stage::{Lease, Place, Stage};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use store::{now, Chat, ImageInfo, Message, Part, Plan};
@@ -167,7 +169,12 @@ pub struct Core {
     pub local: reqwest::Client,
     pub stage: Stage,
     /// Cards as the engine counts them, asked once for each kind of engine.
-    cards: tokio::sync::Mutex<Option<(settings::Backend, Vec<cards::Only>)>>,
+    cards: tokio::sync::Mutex<Option<(settings::Backend, Vec<cards::Card>)>>,
+    /// Models that would not load on several cards but do on one.
+    no_split: Mutex<HashSet<String>>,
+    warm: warm::Warm,
+    warm_wake: Notify,
+    gateway_moved: Notify,
     painting: tokio::sync::Mutex<()>,
     settings: RwLock<Settings>,
     catalog: RwLock<Catalog>,
@@ -214,6 +221,8 @@ pub struct Overview {
     pub engines: Vec<Installed>,
     pub downloads: Vec<Progress>,
     pub loaded: Option<String>,
+    /// Models that were read into memory ahead of time.
+    pub ready: Vec<String>,
     pub in_use: catalog::Starter,
     pub starter: catalog::Starter,
     pub starter_uncensored: catalog::Starter,
@@ -259,6 +268,10 @@ impl Core {
             local: stage::local_client(),
             stage: Stage::default(),
             cards: Default::default(),
+            no_split: Default::default(),
+            warm: Default::default(),
+            warm_wake: Notify::new(),
+            gateway_moved: Notify::new(),
             painting: Default::default(),
             catalog: RwLock::new(Catalog::load(&paths)),
             settings: RwLock::new(settings),
@@ -289,13 +302,15 @@ impl Core {
         tokio::spawn(async move { c.work_downloads().await });
         let c = self.clone();
         tokio::spawn(async move {
-            if let Err(e) = gateway::serve(c.clone()).await {
-                tracing::error!("gateway: {e:#}");
-                let port = c.settings().gateway_port;
-                *c.gateway_error.lock() = Some(format!("Port {port} is in use by another program, so Claude Code cannot connect. Pick another port in Settings and restart Lumus."));
-                c.emit(Event::Changed);
+            loop {
+                // Moves to a new port as soon as it is changed in Settings.
+                tokio::select! {
+                    _ = gateway::run(c.clone()) => c.gateway_moved.notified().await,
+                    _ = c.gateway_moved.notified() => {}
+                }
             }
         });
+        tokio::spawn(self.clone().keep_warm());
         let c = self.clone();
         tokio::spawn(async move {
             loop {
@@ -348,8 +363,16 @@ impl Core {
             .with_context(|| format!("Could not use the folder {}", s.models_dir.display()))?;
         s.save(&self.paths)?;
         let backend_changed = old.backend != s.backend;
-        let cards_changed = old.cards != s.cards;
+        let cards_changed = old.cards != s.cards || old.main_card != s.main_card;
+        let port_changed = old.gateway_port != s.gateway_port;
         *self.settings.write() = s;
+        self.warm_wake.notify_one();
+        if port_changed {
+            self.gateway_moved.notify_one();
+        }
+        if cards_changed || backend_changed {
+            self.no_split.lock().clear();
+        }
         if cards_changed {
             // A model that is answering finishes first and moves with the next message.
             self.stage.unload_if_idle(Duration::ZERO).await;
@@ -369,9 +392,20 @@ impl Core {
         let mut s = self.settings.write();
         s.gateway_token = settings::new_token();
         s.save(&self.paths)?;
+        let now = s.clone();
         drop(s);
+        std::thread::spawn(move || claude::repair(&now));
         self.emit(Event::Changed);
         Ok(())
+    }
+
+    /// The gateway had to take another port than the one that was set.
+    fn moved_to_port(&self, port: u16) {
+        let mut s = self.settings.write();
+        s.gateway_port = port;
+        if let Err(e) = s.save(&self.paths) {
+            tracing::warn!("could not save the new port: {e:#}");
+        }
     }
 
     // ---- models ----
@@ -472,47 +506,204 @@ impl Core {
         };
         let e = self.need_engine(Engine::Text, chat).await?;
         let s = self.settings();
-        let only = self.card_for(&e, false).await;
-        let l = self
-            .stage
-            .acquire(&m, &e, &s.models_dir, ctx, only.as_ref(), |name| {
-                if let Some(c) = chat {
-                    self.status(c, Doing::Load, &format!("Loading {name}"));
-                }
-            })
-            .await?;
+        let second = role == Role::Code;
+        let mut place = self.place_for(&e, &m, second).await.0;
+        let new = AtomicBool::new(false);
+        let load = async |place: &Place| {
+            self.stage
+                .acquire(&m, &e, &s.models_dir, ctx, place, |name| {
+                    new.store(true, Ordering::Relaxed);
+                    if let Some(c) = chat {
+                        self.status(c, Doing::Load, &format!("Loading {name}"));
+                    }
+                })
+                .await
+        };
+        let mut r = load(&place).await;
+        if let (Err(first), Some(main)) = (&r, Self::main_alone(&place)) {
+            tracing::warn!("{} did not load on several cards: {first:#}", m.id);
+            place = main;
+            let again = load(&place).await;
+            // Only blame the second card when the model does run without it.
+            if again.is_ok() {
+                self.no_split.lock().insert(m.id.clone());
+                r = again;
+            }
+        }
+        let l = r?;
+        if new.into_inner() {
+            self.warm.mark(&m.id);
+            self.warm_wake.notify_one();
+        }
         self.emit(Event::Changed);
         Ok(l)
     }
 
     /// The PC as models see it with the current settings.
     pub fn hw(&self) -> hardware::Hardware {
-        match self.settings().cards {
-            settings::Cards::Share => self.hw.clone().shared(),
-            _ => self.hw.clone(),
+        let s = self.settings();
+        let hw = self.hw.clone().with_main(s.main_card.as_deref());
+        match s.cards {
+            Cards::Share => hw.shared(),
+            Cards::Apart => hw.apart(),
+            Cards::One => hw,
         }
     }
 
-    /// The one card an engine is held to, or none to leave the choice to the engine.
-    async fn card_for(&self, e: &Installed, picture: bool) -> Option<cards::Only> {
-        let how = self.settings().cards;
-        let count = self.hw.cards().count();
-        if how == settings::Cards::Share || count < 2 {
-            return None;
+    /// The graphics cards as this engine counts them, the main one first. Empty when there is
+    /// nothing to choose.
+    async fn cards_of(&self, e: &Installed) -> Vec<cards::Card> {
+        if self.hw.cards().count() < 2 {
+            return vec![];
         }
         // Only the text engine can list the cards; both count them the same way.
-        let text = engines::installed(&self.paths, Engine::Text)?;
+        let Some(text) = engines::installed(&self.paths, Engine::Text) else {
+            return vec![];
+        };
         if text.backend != e.backend {
-            return None;
+            return vec![];
         }
         let mut known = self.cards.lock().await;
         if known.as_ref().is_none_or(|k| k.0 != text.backend) {
             let found = cards::find(&text, self.hw.gpus.len() + 2).await;
+            if found.is_empty() {
+                return found;
+            }
             *known = Some((text.backend, found));
         }
-        let list = &known.as_ref()?.1;
-        let n = usize::from(picture && how == settings::Cards::Apart);
-        (list.len() > 1).then(|| list[n].clone())
+        let mut list = known.as_ref().map(|k| k.1.clone()).unwrap_or_default();
+        drop(known);
+        let main = self.settings().main_card;
+        cards::main_first(&mut list, &self.hw.gpus, main.as_deref());
+        list
+    }
+
+    /// Where a model should run, and the memory of the card if it is held to one. `second` asks
+    /// for the second card when both are free.
+    async fn place_for(&self, e: &Installed, m: &Model, second: bool) -> (Place, Option<u64>) {
+        let list = self.cards_of(e).await;
+        let how = self.settings().cards;
+        if list.is_empty() {
+            return (Place::whole(None), None);
+        }
+        let main = (Place::whole(cards::only(&list[..1])), Some(list[0].mb));
+        if list.len() < 2 || how == Cards::One {
+            return main;
+        }
+        if how == Cards::Apart {
+            let card = |n: usize| Place::card(n, cards::only(&list[n..=n]));
+            let mut order = [0, 1];
+            if second {
+                order.reverse();
+            }
+            let mut fit: Vec<usize> = order
+                .into_iter()
+                .filter(|n| m.need_mb() <= list[*n].mb)
+                .collect();
+            if fit.is_empty() && !m.is_text() {
+                // Pictures cannot be spread. The rest waits in system memory on the bigger card.
+                fit.extend(order.into_iter().max_by_key(|n| list[*n].mb));
+            }
+            let places: Vec<Place> = fit.iter().map(|n| card(*n)).collect();
+            if let Some(p) = self.stage.choose(Some(&m.id), &places) {
+                let mb = fit.iter().find(|n| card(**n) == p).map(|n| list[*n].mb);
+                return (p, mb);
+            }
+        }
+        if !m.is_text() || self.no_split.lock().contains(&m.id) {
+            return main;
+        }
+        (Place::whole(cards::only(&list)), None)
+    }
+
+    /// The main card on its own, for when a model did not load on several.
+    fn main_alone(tried: &Place) -> Option<Place> {
+        let (var, cards) = tried.only.as_ref()?;
+        let (main, _) = cards.split_once(',')?;
+        Some(Place::whole(Some((var, main.to_string()))))
+    }
+
+    // ---- models kept in memory ----
+
+    /// Reads the models in use into spare memory, again after anything about them changes.
+    async fn keep_warm(self: Arc<Self>) {
+        loop {
+            self.warm_up().await;
+            self.warm_wake.notified().await;
+            // Several changes often come at once.
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    /// One round of reading ahead.
+    pub async fn warm_up(self: &Arc<Self>) {
+        let s = self.settings();
+        let mut models: Vec<Model> = vec![];
+        if s.keep_ready {
+            models.extend(
+                [Role::Chat, Role::Code]
+                    .iter()
+                    .filter_map(|r| self.pick(*r).ok()),
+            );
+            if s.team {
+                let ids = s.team_lead.iter().chain(&s.team_helpers);
+                models.extend(ids.filter_map(|id| self.installed_model(id).ok()));
+            }
+            let rest = [Role::Image, Role::Speech, Role::Video];
+            models.extend(rest.iter().filter_map(|r| self.pick(*r).ok()));
+        }
+        let wanted = models
+            .iter()
+            .map(|m| warm::Wanted {
+                id: m.id.clone(),
+                files: match &m.external_path {
+                    Some(p) => vec![(p.clone(), m.size())],
+                    None => m
+                        .files
+                        .iter()
+                        .map(|f| (f.local(&s.models_dir), f.size))
+                        .collect(),
+                },
+            })
+            .collect();
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        let room = warm::budget(sys.total_memory(), sys.available_memory());
+        let plan = warm::plan(wanted, room);
+        self.warm.retain(&plan);
+        let mut any = false;
+        for w in plan {
+            if self.warm.is_fresh(&w.id) {
+                continue;
+            }
+            let (core, dir, id) = (self.clone(), s.models_dir.clone(), w.id.clone());
+            let r = tokio::task::spawn_blocking(move || {
+                let stop = || {
+                    let now = core.settings.read();
+                    !now.keep_ready || now.models_dir != dir
+                };
+                for (p, _) in &w.files {
+                    if !warm::read(p, || core.stage.is_loading(), stop)? {
+                        return Ok(false);
+                    }
+                }
+                std::io::Result::Ok(true)
+            })
+            .await;
+            match r {
+                Ok(Ok(true)) => {
+                    tracing::info!("read {id} into memory ahead of time");
+                    self.warm.mark(&id);
+                    any = true;
+                }
+                Ok(Ok(false)) => break,
+                Ok(Err(e)) => tracing::warn!("could not read {id} ahead of time: {e}"),
+                Err(e) => tracing::error!("reading ahead crashed: {e}"),
+            }
+        }
+        if any {
+            self.emit(Event::Changed);
+        }
     }
 
     /// Engines are fetched the first time they are needed.
@@ -564,15 +755,11 @@ impl Core {
             _ = cancel.cancelled() => bail!("stopped"),
             g = self.painting.lock() => g,
         };
-        let only = self.card_for(&e, true).await;
-        // With a card to itself the picture does not have to wait for the text model to leave.
-        let guard = if only.is_some() && self.settings().cards == settings::Cards::Apart {
-            None
-        } else {
-            tokio::select! {
-                _ = cancel.cancelled() => bail!("stopped"),
-                g = self.stage.clear() => Some(g),
-            }
+        // With a card to itself the picture leaves the model on the other one alone.
+        let (place, mb) = self.place_for(&e, &m, true).await;
+        let guard = tokio::select! {
+            _ = cancel.cancelled() => bail!("stopped"),
+            g = self.stage.clear(&place) => g,
         };
         self.emit(Event::Changed);
         if let Some(c) = &chat {
@@ -582,8 +769,7 @@ impl Core {
         let vram = if e.backend == settings::Backend::Cpu {
             0
         } else {
-            let second = self.hw.cards().nth(1).filter(|_| guard.is_none());
-            second.map_or(self.hw.vram_mb(), |g| g.vram_mb).max(1)
+            mb.unwrap_or_else(|| self.hw.vram_mb()).max(1)
         };
         let i = images::draw(
             &self.paths,
@@ -592,7 +778,7 @@ impl Core {
             &r,
             &s.models_dir,
             vram,
-            only.as_ref(),
+            place.only.as_ref(),
             cancel,
             |step, steps| {
                 if let (Some(c), true) = (&chat, step > 0) {
@@ -620,6 +806,7 @@ impl Core {
         )
         .await?;
         drop(guard);
+        self.warm.mark(&m.id);
         self.emit(Event::Drawn { image: i.clone() });
         Ok(i)
     }
@@ -801,7 +988,15 @@ impl Core {
                 .filter_map(|e| engines::installed(&self.paths, e))
                 .collect(),
             downloads: self.progress(),
-            loaded: self.stage.current().map(|c| c.1),
+            loaded: Some(self.stage.current())
+                .filter(|l| !l.is_empty())
+                .map(|l| l.into_iter().map(|c| c.1).collect::<Vec<_>>().join(", ")),
+            ready: self
+                .warm
+                .ids()
+                .iter()
+                .filter_map(|id| Some(c.get(id)?.name.clone()))
+                .collect(),
             in_use: catalog::Starter {
                 conductor: id(Role::Chat),
                 coder: id(Role::Code),
@@ -834,7 +1029,7 @@ impl Core {
             .get(id)
             .cloned()
             .context("This model is not in the list")?;
-        if self.stage.current().is_some_and(|c| c.0 == id) {
+        if self.stage.current().iter().any(|c| c.0 == id) {
             self.stage.unload().await;
         }
         if m.external_path.is_none() {
@@ -1199,6 +1394,7 @@ impl Core {
             });
             self.emit(Event::Changed);
             if ready {
+                self.warm_wake.notify_one();
                 let c = self.clone();
                 tokio::spawn(async move { c.carry_on(&id).await });
             }

@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { act, call, overview, refresh, saveSettings, toast } from "./state";
+import { ClaudeCode } from "./claude";
 import { Working } from "./doing";
 import { Button, Choice, confirm, Dialog } from "./ui";
 import type { ConnectorKind, ConnectorView } from "./types";
@@ -121,11 +122,13 @@ export function ConnectPage() {
     <div class="page connect">
       <header class="page-head">
         <h1>Connectors</h1>
-        <p>Let the chat use these for you. Everything is off until you turn it on.</p>
+        <p>Everything is off until you turn it on.</p>
         <span class="grow" />
         <Button icon="plus" onClick={() => setAdding(true)}>Add another</Button>
       </header>
+      <ClaudeCode />
       <section>
+        <h2>For the chat</h2>
         {o.connectors.map((c) => (
           <div class="line" key={c.id}>
             <div>

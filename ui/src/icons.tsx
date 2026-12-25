@@ -2,7 +2,6 @@ const P = {
   chat: "M4 5h16v11H9l-5 4z",
   images: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01",
   models: "M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4",
-  claude: "M4 5h16v14H4zM8 10l3 2.5L8 15M13 15h4",
   settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5",
   connect: "M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4",
   team: "M12 4v5M5 20v-5h14v5M12 9v6M9 4h6M3 20h4M17 20h4M10 20h4M12 15v5",

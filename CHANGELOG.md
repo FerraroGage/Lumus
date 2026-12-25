@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0
+
+- Two graphics cards: pick your main card, and let each card run its own model so chat, code and pictures can work at the same time. A model too big for one card uses both, and one that does not load on both falls back to the main card
+- "Share models" now leaves out built-in graphics, and pictures always use the main card
+- Models you use are read into spare memory ahead of time, so switching does not wait for the disk
+- Claude Code: the separate page is gone. One Connect button on the Connectors page installs it if needed and connects it
+- Claude Code: the connection repairs itself when the port or key changes, another free port is used when the usual one is taken, and a changed port works without a restart
+- Claude Code: no longer mistakes the Claude desktop app for Claude Code, and gets a sign of life while a model loads or reads a long prompt
+
+Not tested yet on a PC with two real graphics cards.
+
 ## 1.1.0
 
 - Connectors: the chat can use a web browser (Chrome, Edge or Firefox), Claude, GitHub, Notion, Linear, Jira and Confluence, Sentry, Canva, and any other MCP server you add. All are off until you connect them, and it asks before it changes or sends anything.

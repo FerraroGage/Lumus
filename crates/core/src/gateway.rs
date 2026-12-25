@@ -16,8 +16,10 @@ use axum::{Json, Router};
 use base64::Engine as _;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 /// A web page can point its own domain at 127.0.0.1, but cannot fake this header.
@@ -47,7 +49,7 @@ async fn guard(State(core): State<Arc<Core>>, req: Request, next: Next) -> Respo
             return error(
                 StatusCode::UNAUTHORIZED,
                 "authentication_error",
-                "Wrong key. Copy it again from the Claude Code page in Lumus.",
+                "Wrong key. Press Connect under Claude Code on the Connectors page in Lumus.",
             );
         }
     }
@@ -80,10 +82,50 @@ pub fn router(core: Arc<Core>) -> Router {
         .with_state(core)
 }
 
-pub async fn serve(core: Arc<Core>) -> anyhow::Result<()> {
-    let port = core.settings().gateway_port;
-    let l = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+/// The wanted port, or one of the next when another program has taken it.
+async fn bind(want: u16) -> std::io::Result<tokio::net::TcpListener> {
+    let mut last = None;
+    for n in 0..4 {
+        match tokio::net::TcpListener::bind(("127.0.0.1", want)).await {
+            Ok(l) => return Ok(l),
+            Err(e) => last = Some(e),
+        }
+        // Right after a restart, the old copy of the app may still be closing.
+        if n < 3 {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+    }
+    for port in (1..=20).filter_map(|n| want.checked_add(n)) {
+        if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            return Ok(l);
+        }
+    }
+    Err(last.expect("tried at least once"))
+}
+
+/// Listens until something goes wrong, which then shows in the app.
+pub async fn run(core: Arc<Core>) {
+    if let Err(e) = serve(core.clone()).await {
+        tracing::error!("gateway: {e:#}");
+        let port = core.settings().gateway_port;
+        *core.gateway_error.lock() = Some(format!("Lumus could not open port {port} on this PC, so Claude Code and other programs cannot connect. Pick another port in Settings."));
+        core.emit(crate::Event::Changed);
+    }
+}
+
+async fn serve(core: Arc<Core>) -> anyhow::Result<()> {
+    let want = core.settings().gateway_port;
+    let l = bind(want).await?;
+    let port = l.local_addr()?.port();
+    if port != want {
+        tracing::warn!("port {want} is taken, using {port}");
+        core.moved_to_port(port);
+    }
     tracing::info!("gateway on port {port}");
+    *core.gateway_error.lock() = None;
+    core.emit(crate::Event::Changed);
+    let s = core.settings();
+    tokio::task::spawn_blocking(move || crate::claude::repair(&s));
     axum::serve(l, router(core)).await?;
     Ok(())
 }
@@ -153,14 +195,102 @@ fn blocks(content: Value) -> Vec<Value> {
     }
 }
 
-async fn forward(core: Arc<Core>, path: &str, body: Bytes) -> Response {
-    let Ok(mut v) = serde_json::from_slice::<Value>(&body) else {
+type Trouble = (StatusCode, &'static str, String);
+
+struct Answer {
+    status: StatusCode,
+    kind: String,
+    from: reqwest::Response,
+    /// Held until the whole answer is passed on, so the model cannot be swapped out before.
+    lease: crate::stage::Lease,
+}
+
+/// Longest silence before a waiting program is told that the answer is still coming.
+const QUIET: Duration = Duration::from_secs(5);
+
+async fn forward(core: Arc<Core>, path: &'static str, body: Bytes) -> Response {
+    let Ok(v) = serde_json::from_slice::<Value>(&body) else {
         return error(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
             "The request is not valid JSON.",
         );
     };
+    let patient = path == "/v1/messages" && v["stream"] == true;
+    let mut work = Box::pin(ask(core, path, v));
+    let r = if patient {
+        match tokio::time::timeout(QUIET, &mut work).await {
+            Ok(r) => r,
+            Err(_) => return with_pings(work),
+        }
+    } else {
+        work.await
+    };
+    let a = match r {
+        Ok(a) => a,
+        Err((status, kind, msg)) => return error(status, kind, &msg),
+    };
+    let (status, kind) = (a.status, a.kind.clone());
+    let out = async_stream::stream! {
+        let Answer { from, lease, .. } = a;
+        let mut s = from.bytes_stream();
+        while let Some(c) = s.next().await {
+            yield c.map_err(std::io::Error::other);
+        }
+        drop(lease);
+    };
+    respond(status, &kind, Body::from_stream(out))
+}
+
+fn respond(status: StatusCode, kind: &str, body: Body) -> Response {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, kind)
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// Loading a model and reading a long prompt can take minutes. Claude Code gives up on a
+/// connection that stays silent, so it gets the pings its own service would send.
+fn with_pings(
+    mut work: std::pin::Pin<Box<impl Future<Output = Result<Answer, Trouble>> + Send + 'static>>,
+) -> Response {
+    let event = |name: &str, v: Value| Bytes::from(format!("event: {name}\ndata: {v}\n\n"));
+    let failed = move |kind: &str, msg: &str| {
+        let e = json!({"type": "error", "error": {"type": kind, "message": msg}});
+        event("error", e)
+    };
+    let out = async_stream::stream! {
+        let r = loop {
+            yield Ok(event("ping", json!({"type": "ping"})));
+            if let Ok(r) = tokio::time::timeout(QUIET, &mut work).await {
+                break r;
+            }
+        };
+        match r {
+            Ok(Answer { status, from, lease, .. }) if status.is_success() => {
+                let mut s = from.bytes_stream();
+                while let Some(c) = s.next().await {
+                    yield c.map_err(std::io::Error::other);
+                }
+                drop(lease);
+            }
+            Ok(a) => {
+                let t = a.from.text().await.unwrap_or_default();
+                let v: Value = serde_json::from_str(&t).unwrap_or_default();
+                let msg = v["error"]["message"].as_str().unwrap_or(&t);
+                let kind = v["error"]["type"].as_str().unwrap_or("api_error");
+                yield Ok(failed(kind, msg));
+            }
+            Err((_, kind, msg)) => yield Ok(failed(kind, &msg)),
+        }
+    };
+    respond(StatusCode::OK, "text/event-stream", Body::from_stream(out))
+}
+
+/// Loads the model that was asked for and passes the request on to it.
+async fn ask(core: Arc<Core>, path: &'static str, mut v: Value) -> Result<Answer, Trouble> {
     let asked = v["model"].as_str().unwrap_or("").to_string();
     let named = core
         .installed_model(&asked)
@@ -173,56 +303,41 @@ async fn forward(core: Arc<Core>, path: &str, body: Bytes) -> Response {
         Role::Code
     };
     let ctx = core.settings().claude_context;
-    let lease = match core.load_with(role, named.as_deref(), None, ctx).await {
-        Ok(l) => l,
-        Err(e) => {
-            return error(
+    let lease = core
+        .load_with(role, named.as_deref(), None, ctx)
+        .await
+        .map_err(|e| {
+            (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "api_error",
-                &format!("{e:#}"),
+                format!("{e:#}"),
             )
-        }
-    };
+        })?;
     v["model"] = json!(lease.model);
     settle_system(&mut v);
-    let r = core
+    let from = core
         .local
         .post(format!("{}{path}", lease.url))
         .bearer_auth(&lease.key)
         .json(&v)
         .send()
-        .await;
-    let r = match r {
-        Ok(r) => r,
-        Err(e) => {
-            return error(
-                StatusCode::BAD_GATEWAY,
-                "api_error",
-                &lease.crash_reason().unwrap_or_else(|| e.to_string()),
-            )
-        }
-    };
-    let status = StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let kind = r
+        .await
+        .map_err(|e| {
+            let why = lease.crash_reason().unwrap_or_else(|| e.to_string());
+            (StatusCode::BAD_GATEWAY, "api_error", why)
+        })?;
+    let kind = from
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/json")
         .to_string();
-    let mut s = r.bytes_stream();
-    // The lease lives inside the stream, so the model cannot be swapped out mid-answer.
-    let out = async_stream::stream! {
-        while let Some(c) = s.next().await {
-            yield c.map_err(std::io::Error::other);
-        }
-        drop(lease);
-    };
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, kind)
-        .header(header::CACHE_CONTROL, "no-cache")
-        .body(Body::from_stream(out))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    Ok(Answer {
+        status: StatusCode::from_u16(from.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
+        kind,
+        from,
+        lease,
+    })
 }
 
 fn mcp_tools() -> Value {

@@ -213,6 +213,16 @@ async fn chat(Json(q): Json<Value>) -> Response {
 }
 
 async fn messages(Json(q): Json<Value>) -> Response {
+    let said = q["messages"][0]["content"].as_str().unwrap_or("");
+    if said.contains("take your time") {
+        tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+        if said.contains("fail") {
+            let e = json!({"error": {"type": "invalid_request_error", "message": "The prompt is too long"}});
+            return (axum::http::StatusCode::BAD_REQUEST, Json(e)).into_response();
+        }
+        let b = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+        return ([("content-type", "text/event-stream")], b).into_response();
+    }
     Json(json!({"id":"m","type":"message","role":"assistant","model":q["model"],"stop_reason":"end_turn","content":[{"type":"text","text":"local"}],"usage":{"input_tokens":1,"output_tokens":1}})).into_response()
 }
 
@@ -267,7 +277,8 @@ async fn main() {
         std::fs::write(out, png).unwrap();
         return;
     }
-    if arg("-m").is_some_and(|m| m.contains("broken")) {
+    let split = std::env::var("CUDA_VISIBLE_DEVICES").is_ok_and(|c| c.contains(','));
+    if arg("-m").is_some_and(|m| m.contains("broken") || split && m.contains("whole")) {
         eprintln!("ggml_vulkan: Device memory allocation failed: ErrorOutOfDeviceMemory");
         std::process::exit(1);
     }

@@ -12,7 +12,9 @@ use tokio_util::sync::CancellationToken;
 
 pub async fn check() -> Result<()> {
     if claude::find().is_none() {
-        bail!("Claude Code is not installed on this PC. The Claude Code page shows how to get it.");
+        bail!(
+            "Claude Code is not installed on this PC. Press Connect under Claude Code to get it."
+        );
     }
     Ok(())
 }

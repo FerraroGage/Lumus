@@ -52,11 +52,13 @@ impl Thinking {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Cards {
-    /// One text model may spread over all cards.
+    /// Every text model spreads over all cards.
     #[default]
     Share,
-    /// Text stays on the best card while pictures and videos are made on the next one.
+    /// Each card holds a model of its own, so two can work at once. Only a model that is too
+    /// big for one card spreads.
     Apart,
+    /// Everything on the main card.
     One,
 }
 
@@ -112,6 +114,10 @@ pub struct Settings {
     /// Let a lead model split big jobs between several models without being told to.
     pub team: bool,
     pub cards: Cards,
+    /// Id of the card to use first. Empty means the one with the most memory.
+    pub main_card: Option<String>,
+    /// Read the chosen models into spare memory ahead of time, so switching is quick.
+    pub keep_ready: bool,
     /// Connectors the user added, and the ids of all that are turned on.
     pub connectors: Vec<Connector>,
     pub connected: Vec<String>,
@@ -154,6 +160,8 @@ impl Default for Settings {
             can: Can::default(),
             team: false,
             cards: Cards::Share,
+            main_card: None,
+            keep_ready: true,
             connectors: vec![],
             connected: vec![],
             browser: None,

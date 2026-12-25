@@ -1,5 +1,6 @@
-//! Holds the one text model that is loaded. Requests share it; asking for a
-//! different model waits for them to finish, then swaps.
+//! Holds the text models that are loaded: one, or one on each of two graphics cards.
+//! Requests share a model; putting a different one in its place waits for them to
+//! finish, then swaps.
 
 use crate::cards::Only;
 use crate::catalog::{FileKind, Model};
@@ -11,6 +12,7 @@ use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -19,8 +21,35 @@ use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 type Tail = Arc<Mutex<VecDeque<String>>>;
 
+/// Where a model goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    slot: usize,
+    /// It needs all of the hardware, so nothing else may be loaded beside it.
+    whole: bool,
+    pub only: Option<Only>,
+}
+
+impl Place {
+    pub fn whole(only: Option<Only>) -> Self {
+        Self {
+            slot: 0,
+            whole: true,
+            only,
+        }
+    }
+    /// The main card is 0, the other is 1.
+    pub fn card(slot: usize, only: Option<Only>) -> Self {
+        Self {
+            slot,
+            whole: false,
+            only,
+        }
+    }
+}
+
 pub struct Loaded {
-    only: Option<Only>,
+    place: Place,
     pub model: String,
     pub name: String,
     pub context: u32,
@@ -35,6 +64,10 @@ impl Loaded {
     fn alive(&self) -> bool {
         matches!(self.child.lock().try_wait(), Ok(None))
     }
+    /// Numbers of the graphics cards it is held to, the main one first.
+    pub fn cards(&self) -> Option<&str> {
+        self.place.only.as_ref().map(|o| o.1.as_str())
+    }
     pub fn crash_reason(&self) -> Option<String> {
         if self.alive() {
             None
@@ -44,33 +77,139 @@ impl Loaded {
     }
 }
 
-pub struct Stage {
-    slot: Arc<RwLock<Option<Loaded>>>,
+type Guard = OwnedRwLockWriteGuard<Option<Loaded>>;
+
+#[derive(Clone)]
+struct Current {
+    id: String,
+    name: String,
+    place: Place,
+}
+
+struct Slot {
+    model: Arc<RwLock<Option<Loaded>>>,
     last_used: Mutex<Instant>,
-    current: Mutex<Option<(String, String)>>,
+    /// Only changes while the model is locked for writing.
+    current: Mutex<Option<Current>>,
 }
 
-pub type Lease = OwnedRwLockReadGuard<Option<Loaded>, Loaded>;
-
-/// Holds the graphics card with no text model on it.
-pub struct Cleared {
-    _guard: OwnedRwLockWriteGuard<Option<Loaded>>,
-}
-
-impl Default for Stage {
+impl Default for Slot {
     fn default() -> Self {
         Self {
-            slot: Arc::new(RwLock::new(None)),
+            model: Arc::new(RwLock::new(None)),
             last_used: Mutex::new(Instant::now()),
             current: Mutex::new(None),
         }
     }
 }
 
+impl Slot {
+    fn whole(&self) -> bool {
+        self.current.lock().as_ref().is_some_and(|c| c.place.whole)
+    }
+    fn touch(&self) {
+        *self.last_used.lock() = Instant::now();
+    }
+    fn busy(&self) -> bool {
+        self.model.clone().try_write_owned().is_err()
+    }
+    async fn write(&self) -> Guard {
+        self.model.clone().write_owned().await
+    }
+    async fn stop(&self, model: &mut Option<Loaded>) {
+        if let Some(l) = model.take() {
+            let mut c = l.child.into_inner();
+            proc::kill_tree(&mut c).await;
+        }
+        *self.current.lock() = None;
+    }
+}
+
+#[derive(Default)]
+pub struct Stage {
+    slots: [Slot; 2],
+    loading: AtomicUsize,
+}
+
+pub type Lease = OwnedRwLockReadGuard<Option<Loaded>, Loaded>;
+
+/// Holds a graphics card, or all of them, with no text model on it.
+pub struct Cleared {
+    _guards: (Guard, Option<Guard>),
+}
+
+struct Loading<'a>(&'a AtomicUsize);
+
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl Stage {
-    /// Id and name of the loaded model.
-    pub fn current(&self) -> Option<(String, String)> {
-        self.current.lock().clone()
+    /// Ids and names of the loaded models.
+    pub fn current(&self) -> Vec<(String, String)> {
+        self.slots
+            .iter()
+            .filter_map(|s| {
+                s.current
+                    .lock()
+                    .as_ref()
+                    .map(|c| (c.id.clone(), c.name.clone()))
+            })
+            .collect()
+    }
+
+    /// A model is being read from the disk right now.
+    pub fn is_loading(&self) -> bool {
+        self.loading.load(Ordering::SeqCst) > 0
+    }
+
+    /// The best of several places for a model, given in order of preference: where it already
+    /// is, an empty card, the card that was idle the longest, or else the first.
+    pub fn choose(&self, model: Option<&str>, places: &[Place]) -> Option<Place> {
+        let slot = |p: &Place| &self.slots[p.slot];
+        let holds = |p: &&Place| {
+            let c = slot(p).current.lock();
+            c.as_ref()
+                .is_some_and(|c| Some(c.id.as_str()) == model && c.place == **p)
+        };
+        if let Some(p) = places.iter().find(holds) {
+            return Some(p.clone());
+        }
+        let free: Vec<&Place> = places.iter().filter(|p| !slot(p).busy()).collect();
+        free.iter()
+            .find(|p| slot(p).current.lock().is_none())
+            .or_else(|| free.iter().min_by_key(|p| *slot(p).last_used.lock()))
+            .copied()
+            .or(places.first())
+            .cloned()
+    }
+
+    /// Locks a place for changing it, together with everything that is in its way. Always locks
+    /// the first slot before the second, so two callers cannot wait for each other.
+    async fn hold(&self, p: &Place) -> (Guard, Option<Guard>) {
+        let [first, second] = &self.slots;
+        if p.whole {
+            let a = first.write().await;
+            return (a, Some(second.write().await));
+        }
+        if p.slot == 0 {
+            return (first.write().await, None);
+        }
+        loop {
+            if first.whole() {
+                let mut a = first.write().await;
+                if first.whole() {
+                    first.stop(&mut a).await;
+                }
+            }
+            let b = second.write().await;
+            // A model that takes everything also needs the second slot, so none can come now.
+            if !first.whole() {
+                return (b, None);
+            }
+        }
     }
 
     pub async fn acquire(
@@ -79,74 +218,79 @@ impl Stage {
         engine: &Installed,
         models_dir: &Path,
         context: u32,
-        only: Option<&Only>,
+        place: &Place,
         on_load: impl Fn(&str),
     ) -> Result<Lease> {
-        *self.last_used.lock() = Instant::now();
+        let slot = &self.slots[place.slot];
+        slot.touch();
         let context = if m.max_context > 0 {
             context.min(m.max_context)
         } else {
             context
         };
-        let fits = |l: &Loaded| {
-            l.model == m.id && l.context >= context && l.only.as_ref() == only && l.alive()
-        };
-        let r = self.slot.clone().read_owned().await;
+        let fits =
+            |l: &Loaded| l.model == m.id && l.context >= context && l.place == *place && l.alive();
+        let r = slot.model.clone().read_owned().await;
         if r.as_ref().is_some_and(fits) {
             return Ok(OwnedRwLockReadGuard::map(r, |s| {
                 s.as_ref().expect("checked above")
             }));
         }
         drop(r);
-        let mut w = self.slot.clone().write_owned().await;
+        let (mut w, mut other) = self.hold(place).await;
         // Someone else may have loaded it while this call waited for the lock.
         if !w.as_ref().is_some_and(fits) {
             on_load(&m.name);
-            self.stop(&mut w).await;
-            let l = start(m, engine, models_dir, context, only).await?;
-            *self.current.lock() = Some((l.model.clone(), l.name.clone()));
+            slot.stop(&mut w).await;
+            if let Some(o) = &mut other {
+                self.slots[1].stop(o).await;
+            }
+            self.loading.fetch_add(1, Ordering::SeqCst);
+            let _loading = Loading(&self.loading);
+            let l = start(m, engine, models_dir, context, place).await?;
+            *slot.current.lock() = Some(Current {
+                id: l.model.clone(),
+                name: l.name.clone(),
+                place: place.clone(),
+            });
             *w = Some(l);
         }
-        *self.last_used.lock() = Instant::now();
+        drop(other);
+        slot.touch();
         Ok(OwnedRwLockReadGuard::map(w.downgrade(), |s| {
             s.as_ref().expect("just loaded")
         }))
     }
 
-    async fn stop(&self, slot: &mut Option<Loaded>) {
-        if let Some(l) = slot.take() {
-            let mut c = l.child.into_inner();
-            proc::kill_tree(&mut c).await;
+    /// Waits for running requests, then frees the place until the guard is dropped.
+    pub async fn clear(&self, p: &Place) -> Cleared {
+        let (mut a, mut b) = self.hold(p).await;
+        self.slots[p.slot].stop(&mut a).await;
+        if let Some(b) = &mut b {
+            self.slots[1].stop(b).await;
         }
-        *self.current.lock() = None;
-    }
-
-    /// Waits for running requests, then frees the card until the guard is dropped.
-    pub async fn clear(&self) -> Cleared {
-        let mut g = self.slot.clone().write_owned().await;
-        self.stop(&mut g).await;
-        Cleared { _guard: g }
+        Cleared { _guards: (a, b) }
     }
 
     pub async fn unload(&self) {
-        drop(self.clear().await);
+        drop(self.clear(&Place::whole(None)).await);
     }
 
     /// Frees the memory after a while without use. Never interrupts a request.
     pub async fn unload_if_idle(&self, after: Duration) -> bool {
-        if self.last_used.lock().elapsed() < after || self.current().is_none() {
-            return false;
+        let mut any = false;
+        for s in &self.slots {
+            if s.last_used.lock().elapsed() < after || s.current.lock().is_none() {
+                continue;
+            }
+            let Ok(mut g) = s.model.clone().try_write_owned() else {
+                s.touch();
+                continue;
+            };
+            s.stop(&mut g).await;
+            any = true;
         }
-        let Ok(mut g) = self.slot.clone().try_write_owned() else {
-            *self.last_used.lock() = Instant::now();
-            return false;
-        };
-        self.stop(&mut g).await;
-        true
-    }
-
-    pub fn touch(&self) {
-        *self.last_used.lock() = Instant::now();
+        any
     }
 }
 
@@ -175,7 +319,7 @@ async fn start(
     engine: &Installed,
     models_dir: &Path,
     context: u32,
-    only: Option<&Only>,
+    place: &Place,
 ) -> Result<Loaded> {
     let weights = m
         .path_of(FileKind::Model, models_dir)
@@ -203,8 +347,8 @@ async fn start(
     ]);
     // The key goes through the environment so it does not show in the process list.
     cmd.env("LLAMA_API_KEY", &key);
-    if let Some((var, card)) = only {
-        cmd.env(var, card);
+    if let Some((var, cards)) = &place.only {
+        cmd.env(var, cards);
     }
     if engine.backend == Backend::Cpu {
         cmd.args(["-ngl", "0"]);
@@ -222,7 +366,11 @@ async fn start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     proc::prepare(&mut cmd);
-    tracing::info!("loading {} with {context} tokens of context", m.id);
+    tracing::info!(
+        "loading {} with {context} tokens of context on {:?}",
+        m.id,
+        place.only
+    );
     let mut child = cmd
         .spawn()
         .context("The text engine could not be started. Reinstall it in Settings.")?;
@@ -264,7 +412,7 @@ async fn start(
     }
     tracing::info!("loaded {} in {:.1}s", m.id, began.elapsed().as_secs_f32());
     Ok(Loaded {
-        only: only.cloned(),
+        place: place.clone(),
         model: m.id.clone(),
         name: m.name.clone(),
         context,

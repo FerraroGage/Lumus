@@ -6,7 +6,6 @@ import { Confirm, confirm, Dialog, Field, IconButton, Meter } from "./ui";
 import { ChatPage } from "./chat";
 import { LibraryPage } from "./library";
 import { ModelsPage } from "./models";
-import { ClaudePage } from "./claude";
 import { ConnectPage } from "./connect";
 import { SettingsPage } from "./settings";
 import { Setup } from "./setup";
@@ -16,7 +15,6 @@ const NAV: { id: Page; label: string; icon: IconName }[] = [
   { id: "library", label: "Library", icon: "library" },
   { id: "models", label: "Models", icon: "models" },
   { id: "connect", label: "Connectors", icon: "connect" },
-  { id: "claude", label: "Claude Code", icon: "claude" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
 
@@ -108,8 +106,8 @@ function Side() {
         )}
         <div class="loaded">
           <span class={`lamp${o.loaded ? "" : " off"}`} />
-          <span class="loaded-name" title={o.loaded ?? ""}>{o.loaded ?? "No model loaded"}</span>
-          {o.loaded && !busy.value.size && <button type="button" class="link" onClick={() => void act("unload")} title="Free the memory this model uses">Unload</button>}
+          <span class="loaded-name" title={[o.loaded, o.ready.length > 0 && `Kept in memory: ${o.ready.join(", ")}`].filter(Boolean).join("\n")}>{o.loaded ?? "No model loaded"}</span>
+          {o.loaded && !busy.value.size && <button type="button" class="link" onClick={() => void act("unload")} title="Free the graphics memory">Unload</button>}
         </div>
       </div>
     </aside>
@@ -144,7 +142,6 @@ export function App() {
             {p === "chat" && <ChatPage />}
             {p === "library" && <LibraryPage />}
             {p === "models" && <ModelsPage />}
-            {p === "claude" && <ClaudePage />}
             {p === "connect" && <ConnectPage />}
             {p === "settings" && <SettingsPage />}
           </main>

@@ -94,3 +94,20 @@ pub fn spawn_detached(cmd: &mut StdCommand) -> std::io::Result<()> {
     });
     Ok(())
 }
+
+/// Opens a terminal. Some launchers do not let their programs start one that outlives them.
+/// It then closes with the app, which is better than not opening.
+pub fn open_terminal(cmd: &mut StdCommand) -> std::io::Result<()> {
+    let r = spawn_detached(cmd);
+    #[cfg(windows)]
+    if r.as_ref()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x10);
+        let mut child = cmd.spawn()?;
+        std::thread::spawn(move || child.wait());
+        return Ok(());
+    }
+    r
+}
