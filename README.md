@@ -1,6 +1,6 @@
 # Lumus
 
-A Windows app for running AI models on your own PC. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It also connects to Claude Code. Your chats and files stay on your computer.
+A Windows app for running AI models on your own PC. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It can use your web browser, GitHub and other services when you let it, and it connects to Claude Code. Your chats and files stay on your computer.
 
 **[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** or see the [website](https://ferrarogage.github.io/lumus/).
 
@@ -17,6 +17,8 @@ You type in one box. The chat model reads each message and decides who should ha
 If you ask for something and the right model is not on your PC, the chat offers to download one that fits your hardware. Say yes and it finishes the job when the download is done.
 
 Only one text model is loaded at a time, and it makes room when a picture or video is being made, so they can share a normal graphics card. You can also choose who answers from the menu under the message box.
+
+For bigger jobs, pick **Team** in that menu. One lead model plans the work, gives each part to the model that suits it, checks the results and sums up. In Settings you choose the lead and its helpers.
 
 ## Install
 
@@ -44,6 +46,21 @@ Everything you make is kept in the Library.
 
 **Models.** The Models page marks each one as running well, running slowly or too big for your PC. There are uncensored versions of several chat models. You can search Hugging Face for any other GGUF model or add a file you already have.
 
+**New models.** The top of the Models page shows popular new models that run on your PC, picked by your chat model with a remark on each. Nothing downloads until you press Get. Nobody has tested them with Lumus.
+
+**Connectors.** Turn these on in the Connectors page, then just ask, for example "find the opening hours on this site" or "list my open issues":
+
+- a web browser: Chrome, Edge or Firefox, in its own window with its own sign-ins
+- Claude, through Claude Code on your PC
+- GitHub, Notion, Linear, Jira and Confluence, Sentry and Canva
+- any other MCP server, by its web address or as a program on your PC
+
+Lumus asks before it uses a new site, fills something in, or changes or sends anything. It never types passwords or card numbers. Gmail and Google Drive have no connector of their own, but you can sign in to them in the browser window.
+
+**What it may do.** In Settings you can switch off editing files, running commands, pictures, videos and speech. You can also edit the system prompts there, or tell the chat "from now on, ..." and it will suggest the change for you to approve.
+
+**Two graphics cards.** Settings lets you share one big model between both cards, give text and pictures a card each, or use only one.
+
 **Claude Code.** There are two ways to connect it, both on the Claude Code page:
 
 - Start Claude Code on your local coding model. This only affects the window it opens.
@@ -57,12 +74,13 @@ Other programs can use the OpenAI or Anthropic address shown on that page.
 - Local models are weaker than the big online ones. A 4B or 9B model makes simple games and scripts. Larger projects need a 24 GB card and a 27B model, and even then you should read what it wrote.
 - Claude Code sends long instructions, so the first answer from a local model can take minutes.
 - Commands you approve run with your normal user rights. Read them first.
+- Web pages and services can contain text that tries to trick an AI. Lumus treats what it reads as information and asks before acting, but read what you approve.
 - Uncensored models do not refuse much. You are responsible for what you do with them.
 - Each model has its own licence, shown in the list.
 
 ## Privacy
 
-There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to search Hugging Face when you ask it to, and to get new versions of itself, which you can turn off. The local server only accepts connections from your own PC and needs a key.
+There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to look for new models there, and to get new versions of itself. You can turn the last two off. Connectors go online too, once you connect them: what you ask Claude goes to Anthropic, and requests to a service go to that service. Sign-ins are stored encrypted for your Windows account. The local server only accepts connections from your own PC and needs a key.
 
 Everything is kept in `%LOCALAPPDATA%\Lumus`.
 

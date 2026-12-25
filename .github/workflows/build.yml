@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
     tags: ["v*"]
   pull_request:
 
@@ -26,6 +26,9 @@ jobs:
             target
           key: test-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked -p lumus-core --no-fail-fast
+        env:
+          # Chrome, Edge and Firefox all have to pass, instead of whichever is there.
+          LUMUS_NEED_BROWSERS: 1
       - run: cargo test --locked --manifest-path installer/Cargo.toml
 
   engines:

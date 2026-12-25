@@ -198,14 +198,20 @@ impl Core {
         self.paths.root.join("finds.json")
     }
 
-    /// What was found last time, without what has been added since.
+    /// What was found last time, without what has been installed since.
     pub fn finds(&self) -> Finds {
         let mut f: Finds = std::fs::read(self.finds_file())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let known = self.known_repos();
-        f.list.retain(|m| !known.contains(&m.repo));
+        let dir = self.settings().models_dir;
+        let c = self.catalog.read();
+        f.list.retain(|f| {
+            !c.models
+                .iter()
+                .any(|m| m.files.iter().any(|x| x.repo == f.repo) && m.installed(&dir))
+        });
+        drop(c);
         f
     }
 

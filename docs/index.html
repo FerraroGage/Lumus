@@ -85,7 +85,7 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
   <div class="hero">
     <div>
       <h1><span>Ask in one chat.</span> <span>It runs on your own PC.</span></h1>
-      <p class="lead">Lumus is a free Windows app that runs AI on your computer. Ask it for an answer, a game, a change to your files, a picture, a short video or something read aloud.</p>
+      <p class="lead">Lumus is a free Windows app that runs AI on your computer. Ask it for an answer, a game, a change to your files, a picture, a short video or something read aloud. It can use your web browser and services like GitHub when you let it.</p>
       <div class="get">
         <a class="button" id="download" href="https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe">Download for Windows</a>
         <button class="button" id="share" type="button" hidden>Send the link to my PC</button>
@@ -128,6 +128,23 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
     </div>
     <a href="models.png"><img class="shot" src="models.png" width="1240" height="800" loading="lazy" alt="The models page, listing models with how well each one runs on this PC"></a>
   </section>
+  <section class="split">
+    <div>
+      <h2>It can use the web for you</h2>
+      <p>Connect a browser (Chrome, Edge or Firefox), Claude, GitHub, Notion, Linear, Jira, Sentry or Canva, or any other MCP server. All of it is off until you turn it on.</p>
+      <p>Lumus asks before it uses a new site, fills something in, or changes or sends anything. It never types passwords or card numbers.</p>
+    </div>
+    <a href="connectors.png"><img class="shot" src="connectors.png" width="1240" height="800" loading="lazy" alt="The connectors page, with a Connect button for each service"></a>
+  </section>
+  <section>
+    <h2>One model can lead the others</h2>
+    <p class="intro">Pick Team for bigger jobs. A lead model plans the work, gives each part to the model that suits it, checks the results and sums up.</p>
+    <dl>
+      <div><dt>You set the limits</dt><dd>Switch off file edits, commands, pictures, videos or speech, and edit the instructions it follows.</dd></div>
+      <div><dt>Two graphics cards</dt><dd>Share one big model between both, or give text and pictures a card each.</dd></div>
+      <div><dt>New models</dt><dd>Lumus looks for new ones that run on your PC, and your chat model picks which are worth a look.</dd></div>
+    </dl>
+  </section>
   <section>
     <h2>Works with Claude Code, both ways</h2>
     <p class="intro">Both are set up from the Claude Code page in the app. You need Claude Code installed.</p>
@@ -154,7 +171,7 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
   </section>
   <section>
     <h2>Your work stays at home</h2>
-    <p class="intro">No account and no tracking. Lumus goes online to download models and engines, to search Hugging Face when you ask it to, and to look for a new version, which you can turn off.</p>
+    <p class="intro">No account and no tracking. Lumus goes online to download models and engines, to look for new models, and to look for a new version. You can turn the last two off. If you connect Claude or an online service, what you ask it goes there.</p>
   </section>
 </main>
 <footer class="wrap">Free and open source under the MIT licence. Fonts under the <a href="OFL.txt">Open Font License</a>. Not made by or connected to Anthropic. Claude is a trademark of Anthropic. <a href="https://github.com/FerraroGage/lumus/issues">Report a problem</a></footer>

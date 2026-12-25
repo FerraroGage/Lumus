@@ -178,17 +178,21 @@ function Finds() {
       {err && <p class="err" role="alert">{err}</p>}
       {list.length > 0 && <p class="hint">{list[0].why ? "Picked by your chat model from what is popular now." : "What is popular now."} Nobody has tested these with Lumus, and the remarks come from what their makers say.</p>}
       <ul class="models">
-        {list.map((f) => (
-          <li class="model" key={f.repo}>
+        {list.map((f) => {
+          const added = models.value.find((m) => m.files.some((x) => x.repo === f.repo));
+          const d = added && downloadOf(added.id);
+          const working = d && d.status !== "done";
+          return <li class="model" key={f.repo}>
             <div class="model-main">
               <h3>{f.name}{f.uncensored && <em>Uncensored</em>}</h3>
               {f.why && <p>{f.why}</p>}
               <p class="facts"><span>{f.maker}</span><span>{ROLE[f.role]}</span><span>From {f.created}</span><span>{count(f.downloads)} downloads</span><span><button type="button" class="link" onClick={() => void act("open_link", { url: `https://huggingface.co/${f.repo}` })}>Model page</button></span></p>
             </div>
             <div class={`fit ${f.fit}`}><span class="lamp" />{FIT[f.fit]}<small>{size(f.size + (f.vision?.size ?? 0))}</small></div>
-            <div class="model-act"><Button small icon="down" onClick={() => void get(f)}>Get</Button></div>
-          </li>
-        ))}
+            <div class="model-act">{!working && <Button small icon="down" onClick={() => void get(f)}>Get</Button>}</div>
+            {working && <Progress d={d} />}
+          </li>;
+        })}
       </ul>
       {!!checked && !list.length && !o.finding && <p class="none">Nothing new that fits this PC.</p>}
     </section>
