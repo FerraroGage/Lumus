@@ -146,13 +146,15 @@ mod tests {
 
     #[test]
     fn install_dir_rules() {
-        let data = Path::new("/home/u/local/Lumus");
-        assert!(check_install_dir(Path::new("/home/u/local/Programs/Lumus"), data).is_ok());
+        let root = Path::new(if cfg!(windows) { r"C:\" } else { "/" });
+        let local = root.join("home/u/local");
+        let data = &local.join("Lumus");
+        assert!(check_install_dir(&local.join("Programs/Lumus"), data).is_ok());
         assert!(check_install_dir(data, data).is_err());
         assert!(check_install_dir(&data.join("app"), data).is_err());
-        assert!(check_install_dir(Path::new("/home/u/local"), data).is_err());
+        assert!(check_install_dir(&local, data).is_err());
         assert!(check_install_dir(Path::new("relative"), data).is_err());
-        assert!(check_install_dir(Path::new("/"), data).is_err());
+        assert!(check_install_dir(root, data).is_err());
     }
 
     #[test]
