@@ -1,15 +1,29 @@
 # Changelog
 
-## 1.2.0
+## 1.3.0
 
 - Two graphics cards: pick your main card, and let each card run its own model so chat, code and pictures can work at the same time. A model too big for one card uses both, and one that does not load on both falls back to the main card
-- "Share models" now leaves out built-in graphics, and pictures always use the main card
+- Built-in graphics are left out when a model spreads over two cards, and pictures always use the main card
 - Models you use are read into spare memory ahead of time, so switching does not wait for the disk
 - Claude Code: the separate page is gone. One Connect button on the Connectors page installs it if needed and connects it
-- Claude Code: the connection repairs itself when the port or key changes, another free port is used when the usual one is taken, and a changed port works without a restart
+- Claude Code: connections made by older versions are brought up to date by themselves, another free port is used when the usual one is taken, and a changed port works without a restart
 - Claude Code: no longer mistakes the Claude desktop app for Claude Code, and gets a sign of life while a model loads or reads a long prompt
 
-Not tested yet on a PC with two real graphics cards.
+The new ways to use two graphics cards are not tested on real ones yet.
+
+## 1.2.0
+
+- Claude Code can make pictures, videos, speech and game sounds on your PC and save them straight into your project. It opens Lumus by itself when it needs it, makes several at once, starts videos from a picture, and does not give up on slow work.
+- Adding the tools now also works when you only have the Claude desktop app. If you added them before, press Reconnect on the Claude Code page.
+- Game sounds: coins, jumps, explosions and nine more, instantly and without a model. They are in the Library, and the coding model can put them in the games it makes.
+- Make it move: turn a picture in the Library into a short video
+- Four more like this: new versions of a picture you like
+- Search in the Library
+- With two graphics cards, a chat model that fits on one card now stays on the faster one instead of being split. On our test PC answers came 2.5 times as fast. Lumus times the cards the first few times it starts.
+- With two graphics cards of different sizes, pictures and videos are now planned for the memory of the smaller one, as that may be the one doing the work
+- Questions from Claude Code to a local model no longer think without a limit
+
+Tried on a PC with an RTX 3080 and a Radeon RX 9060 XT together. Signing in to the real online services is still untested.
 
 ## 1.1.0
 

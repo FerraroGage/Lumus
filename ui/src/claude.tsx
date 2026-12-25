@@ -32,16 +32,16 @@ export function ClaudeCode() {
 
   const connect = async () => {
     let now = await look();
-    if (!now?.installed) {
+    if (!now?.canAdd) {
       setStep("install");
       if ((await act("claude_install")) === undefined && !(await look())?.installed) return setStep("");
       // The installer runs in its own window, so watch for the result.
-      for (let n = 0; n < 200 && here.current && !now?.installed; n++) {
+      for (let n = 0; n < 200 && here.current && !now?.canAdd; n++) {
         await new Promise((r) => setTimeout(r, 3000));
         now = await look();
       }
       if (!here.current) return;
-      if (!now?.installed) {
+      if (!now?.canAdd) {
         setStep("");
         return toast("Claude Code is not installed yet. Press Connect again when its installer is done.", true);
       }
@@ -62,8 +62,8 @@ export function ClaudeCode() {
     if (folder) await act("claude_launch", { folder });
   };
   const about = step === "install" ? "Its installer is open in another window. This connects by itself when that is done."
-    : s?.toolsStale ? "The address or key has changed. Press Connect to fix it."
-    : !s || s.installed ? "Lets Claude Code draw pictures, make clips, speak and hand jobs to the models on this PC while Lumus is open."
+    : s?.toolsStale ? "This belongs to another copy of Lumus. Press Connect to use this one."
+    : !s || s.canAdd ? "Claude makes pictures, clips, speech and game sounds on this PC and saves them in your project. It opens Lumus by itself when it needs it."
     : "Not on this PC yet. Connect opens Anthropic's own installer first, then connects.";
 
   return (
@@ -86,7 +86,7 @@ export function ClaudeCode() {
           <p>Opens it in a folder you pick, with {coder?.name ?? "your coding model"} doing the thinking. Free, no account, and your normal setup stays as it is. The first answer can take a few minutes.</p>
         </div>
         <div class="line-act">
-          {coder ? <Button small disabled={!s?.installed} onClick={() => void launch()}>Choose a folder</Button> : <Button small onClick={() => (page.value = "models")}>Get a coding model</Button>}
+          {coder ? s && !s.installed ? <Button small onClick={() => void act("claude_install")}>Install Claude Code</Button> : <Button small disabled={!s} onClick={() => void launch()}>Choose a folder</Button> : <Button small onClick={() => (page.value = "models")}>Get a coding model</Button>}
         </div>
       </div>
       {s?.installed && coder && (

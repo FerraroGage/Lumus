@@ -77,7 +77,7 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
   return (
     <div class={`tool ${p.status}`}>
       <button type="button" class="tool-head" disabled={!more} aria-expanded={open} onClick={() => setShow(!show)}>
-        <Icon name={web ? "connect" : cmd ? "terminal" : p.name === "make_image" ? "images" : p.name.includes("search") ? "search" : "file"} size={15} />
+        <Icon name={web ? "connect" : cmd ? "terminal" : p.name === "make_image" ? "images" : p.name === "make_sound" ? "speech" : p.name.includes("search") ? "search" : "file"} size={15} />
         <span class={cmd ? "tool-title mono" : "tool-title"}>{p.title}</span>
         {change && <span class="counts">{add > 0 && <b class="add">+{add}</b>} {del > 0 && <b class="del">-{del}</b>}</span>}
         {LABEL[p.status] && <span class="tool-state">{LABEL[p.status]}</span>}

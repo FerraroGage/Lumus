@@ -88,26 +88,19 @@ pub fn spawn_detached(cmd: &mut StdCommand) -> std::io::Result<()> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let mut child = cmd.spawn()?;
+    let child = cmd.spawn();
+    // A program that runs this one may not let anything leave its group.
+    #[cfg(windows)]
+    let child = child.or_else(|e| {
+        use std::os::windows::process::CommandExt;
+        match e.kind() {
+            std::io::ErrorKind::PermissionDenied => cmd.creation_flags(0x10).spawn(),
+            _ => Err(e),
+        }
+    });
+    let mut child = child?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });
     Ok(())
-}
-
-/// Opens a terminal. Some launchers do not let their programs start one that outlives them.
-/// It then closes with the app, which is better than not opening.
-pub fn open_terminal(cmd: &mut StdCommand) -> std::io::Result<()> {
-    let r = spawn_detached(cmd);
-    #[cfg(windows)]
-    if r.as_ref()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x10);
-        let mut child = cmd.spawn()?;
-        std::thread::spawn(move || child.wait());
-        return Ok(());
-    }
-    r
 }

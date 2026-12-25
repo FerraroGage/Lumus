@@ -17,7 +17,9 @@ pub struct ClaudeStatus {
     pub installed: bool,
     pub version: Option<String>,
     pub path: Option<PathBuf>,
-    /// The tools are added and point at the current port and key.
+    /// Also true with only the Claude desktop app, which has no command to start.
+    pub can_add: bool,
+    /// The tools are added and start this copy of the app.
     pub tools_added: bool,
     pub tools_stale: bool,
 }
@@ -108,38 +110,40 @@ fn url(s: &Settings) -> String {
     format!("http://127.0.0.1:{}", s.gateway_port)
 }
 
-/// What Claude Code keeps in its settings to reach the tools here.
-fn entry(s: &Settings) -> Value {
-    json!({
-        "type": "http",
-        "url": format!("{}/mcp", url(s)),
-        "headers": {"Authorization": format!("Bearer {}", s.gateway_token)},
-    })
+/// What Claude Code keeps in its settings: it starts this program itself, so it needs neither
+/// the port nor the key.
+fn entry(exe: &Path) -> Value {
+    json!({"type": "stdio", "command": exe, "args": ["--mcp"], "env": {}})
 }
 
-/// Whether the tools are added, and whether they have the right address and key.
-fn added(config: Option<&Path>, s: &Settings) -> (bool, bool) {
+fn read_config() -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(claude_config()?).ok()?).ok()
+}
+
+/// Our own entry, and whether it starts this copy of the app.
+fn added(config: Option<&Value>, exe: &Path) -> (Option<Value>, bool) {
     let have = config
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .map(|v| v["mcpServers"]["lumus"].clone())
         .filter(|v| v.is_object());
-    let want = entry(s);
-    let current = have.as_ref().is_some_and(|h| {
-        h["url"] == want["url"] && h["headers"]["Authorization"] == want["headers"]["Authorization"]
-    });
-    (have.is_some(), current)
+    let want = entry(exe);
+    let current = have
+        .as_ref()
+        .is_some_and(|h| h["command"] == want["command"] && h["args"] == want["args"]);
+    (have, current)
 }
 
-pub fn status(s: &Settings) -> ClaudeStatus {
+pub fn status() -> ClaudeStatus {
     let path = find();
-    let (have, current) = added(claude_config().as_deref(), s);
+    let config = read_config();
+    let exe = std::env::current_exe().unwrap_or_default();
+    let (have, current) = added(config.as_ref(), &exe);
     ClaudeStatus {
         installed: path.is_some(),
+        can_add: path.is_some() || config.is_some(),
         version: path.as_deref().and_then(version),
         path,
         tools_added: current,
-        tools_stale: have && !current,
+        tools_stale: have.is_some() && !current,
     }
 }
 
@@ -150,34 +154,29 @@ fn claude_config() -> Option<PathBuf> {
     }
 }
 
-pub fn add_tools(s: &Settings) -> Result<()> {
-    let exe = find().context("Claude Code is not installed")?;
-    let config = claude_config().context("Your user folder could not be found")?;
-    let _ = run(&exe, &["mcp", "remove", "--scope", "user", "lumus"]);
+const NO_CLAUDE: &str = "Claude Code was not found on this PC";
+
+pub fn add_tools() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let config = claude_config().context(NO_CLAUDE)?;
+    let Some(claude) = find() else {
+        // The desktop app has no command to add tools with, but reads the same file.
+        anyhow::ensure!(config.is_file(), NO_CLAUDE);
+        return write_entry(&config, Some(entry(&exe)));
+    };
+    let _ = run(&claude, &["mcp", "remove", "--scope", "user", "lumus"]);
+    let me = exe.to_string_lossy();
     let r = run(
-        &exe,
-        &[
-            "mcp",
-            "add",
-            "--scope",
-            "user",
-            "--transport",
-            "http",
-            "lumus",
-            &format!("{}/mcp", url(s)),
-            "--header",
-            &format!("Authorization: Bearer {}", s.gateway_token),
-        ],
+        &claude,
+        &["mcp", "add", "--scope", "user", "lumus", "--", &me, "--mcp"],
     );
-    if added(Some(&config), s).1 {
+    if added(read_config().as_ref(), &exe).1 {
         return Ok(());
     }
     if let Err(e) = r {
-        // The key is part of the command, so the reason must not repeat it.
-        let why = format!("{e:#}").replace(&s.gateway_token, "...");
-        tracing::warn!("claude mcp add did not work, writing its settings instead: {why}");
+        tracing::warn!("claude mcp add did not work, writing its settings instead: {e:#}");
     }
-    write_entry(&config, Some(entry(s)))
+    write_entry(&config, Some(entry(&exe)))
 }
 
 /// Changes only our own entry and leaves a file it cannot understand alone.
@@ -216,18 +215,19 @@ pub fn remove_tools() -> Result<()> {
             tracing::warn!("claude mcp remove: {e:#}");
         }
     }
-    let config = claude_config().context("Your user folder could not be found")?;
+    let config = claude_config().context(NO_CLAUDE)?;
     if std::fs::read_to_string(&config).is_ok_and(|t| t.contains("\"lumus\"")) {
         write_entry(&config, None)?;
     }
     Ok(())
 }
 
-/// Brings an existing connection up to date after the port or key changed. Never adds one.
-pub fn repair(s: &Settings) {
-    let (have, current) = added(claude_config().as_deref(), s);
-    if have && !current {
-        match add_tools(s) {
+/// Older versions were added by address and key, which stop working when those change. A
+/// connection to another copy of the app is left alone.
+pub fn repair() {
+    let have = added(read_config().as_ref(), Path::new("")).0;
+    if have.is_some_and(|h| h["url"].is_string()) {
+        match add_tools() {
             Ok(()) => tracing::info!("updated the connection in Claude Code"),
             Err(e) => tracing::warn!("could not update the connection in Claude Code: {e:#}"),
         }
@@ -295,7 +295,7 @@ pub fn launch(s: &Settings, folder: &Path) -> Result<()> {
             exe.display()
         ));
         c.current_dir(folder).envs(env(s));
-        crate::proc::open_terminal(&mut c)?;
+        crate::proc::spawn_detached(&mut c)?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -313,7 +313,7 @@ pub fn launch(s: &Settings, folder: &Path) -> Result<()> {
             if which::which(t).is_ok() {
                 let mut c = Command::new(t);
                 c.args(args).arg(&exe).current_dir(folder).envs(env(s));
-                crate::proc::open_terminal(&mut c)?;
+                crate::proc::spawn_detached(&mut c)?;
                 return Ok(());
             }
         }
@@ -336,7 +336,7 @@ pub fn install() -> Result<()> {
             "-Command",
             "irm https://claude.ai/install.ps1 | iex",
         ]);
-        crate::proc::open_terminal(&mut c)?;
+        crate::proc::spawn_detached(&mut c)?;
         Ok(())
     }
     #[cfg(not(windows))]
@@ -363,31 +363,19 @@ mod tests {
     fn keeps_everything_else_in_its_settings() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join(".claude.json");
-        let mut s = Settings {
-            gateway_token: "pl-abc".into(),
-            ..Default::default()
-        };
-        write_entry(&f, Some(entry(&s))).unwrap();
-        assert_eq!(added(Some(&f), &s), (true, true));
-
-        std::fs::write(
-            &f,
-            r#"{"theme":"dark","mcpServers":{"other":{"url":"x"}},"n":1}"#,
-        )
-        .unwrap();
-        assert_eq!(added(Some(&f), &s), (false, false));
-        write_entry(&f, Some(entry(&s))).unwrap();
-        s.gateway_port += 1;
-        assert_eq!(added(Some(&f), &s), (true, false), "the port has moved");
+        let old = r#"{"z":1.5,"mcpServers":{"other":{"command":"x"}},"a":{"b":[1]}}"#;
+        std::fs::write(&f, old).unwrap();
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap();
+        let me = Path::new("lumus");
+        assert!(added(Some(&read()), me).0.is_none());
+        write_entry(&f, Some(entry(me))).unwrap();
+        assert!(added(Some(&read()), me).1);
+        assert!(!added(Some(&read()), Path::new("moved")).1);
         write_entry(&f, None).unwrap();
-        let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
-        assert_eq!(
-            v,
-            json!({"theme":"dark","mcpServers":{"other":{"url":"x"}},"n":1})
-        );
+        assert_eq!(read().to_string(), old);
 
         std::fs::write(&f, "{ broken").unwrap();
-        assert!(write_entry(&f, Some(entry(&s))).is_err());
+        assert!(write_entry(&f, Some(entry(me))).is_err());
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "{ broken");
     }
 

@@ -91,7 +91,7 @@ export function SettingsPage() {
           <Line name="Main graphics card" text="Used first. Chat runs here."><select class="card" aria-label="Main graphics card" value={main.id} onChange={(e) => void saveSettings({ mainCard: e.currentTarget.value })}>{cards.map((g) => <option value={g.id}>{g.name}{cards.some((x) => x !== g && x.name === g.name) ? ` (${cards.filter((x) => x.name === g.name).indexOf(g) + 1})` : ""}, {Math.round(g.vramMb / 1024)} GB</option>)}</select></Line>
           <Line name="Use your cards" text={{
             apart: "Each card runs its own model, so chat, code and pictures can work at the same time without unloading each other. A model too big for one card uses both.",
-            share: "Every chat and coding model spreads over both cards. One model at a time. Pictures use the main card.",
+            share: "One model at a time. One that fits on a single card runs there, as that is faster. Bigger ones spread over both. Pictures use the main card.",
             one: "Everything runs on the main card. The others stay free for games and other programs.",
           }[s.cards]}><Choice label="Use your cards" value={s.cards} onChange={(cards) => void saveSettings({ cards })} options={[{ value: "apart", label: "Both, multitask" }, { value: "share", label: "Both, one model" }, { value: "one", label: "Main only" }]} /></Line>
           {s.cards !== "one" && s.backend === "cuda" && cards.some((g) => g.vendor !== "nvidia") && <div class="err">CUDA only sees NVIDIA cards. Pick Vulkan below to use both.</div>}

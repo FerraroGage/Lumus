@@ -214,13 +214,18 @@ async fn draw(core: C<'_>, request: ImageRequest) -> R<ImageInfo> {
     {
         let mut d = DRAWING.lock().unwrap();
         if d.is_some() {
-            return Err("A picture is already being made.".into());
+            return Err("Something is already being made. Wait for it or stop it first.".into());
         }
         *d = Some(t.clone());
     }
     let r = core.inner().clone().draw(request, None, &t).await;
     *DRAWING.lock().unwrap() = None;
     say(r)
+}
+
+#[tauri::command]
+fn make_sound(core: C<'_>, kind: String) -> R<ImageInfo> {
+    say(core.make_sound(&kind, None))
 }
 
 #[tauri::command]
@@ -250,17 +255,15 @@ fn save_image(core: C<'_>, path: PathBuf, to: PathBuf) -> R<()> {
 }
 
 #[tauri::command]
-async fn claude_status(core: C<'_>) -> R<ClaudeStatus> {
-    let s = core.settings();
-    blocking(move || Ok(claude::status(&s))).await
+async fn claude_status() -> R<ClaudeStatus> {
+    blocking(|| Ok(claude::status())).await
 }
 
 #[tauri::command]
-async fn claude_tools(core: C<'_>, add: bool) -> R<()> {
-    let s = core.settings();
+async fn claude_tools(add: bool) -> R<()> {
     blocking(move || {
         if add {
-            claude::add_tools(&s)
+            claude::add_tools()
         } else {
             claude::remove_tools()
         }
@@ -414,6 +417,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         preview,
         draw,
         stop_drawing,
+        make_sound,
         image_list,
         delete_image,
         save_image,

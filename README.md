@@ -40,6 +40,10 @@ Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more
 
 **Videos.** Ask in the chat. Clips are silent and up to 5 seconds long. This needs a graphics card with at least 4 GB, and a clip can take several minutes.
 
+**From a picture.** Open a picture in the Library to turn it into a video or to get four more like it.
+
+**Game sounds.** The Library has twelve kinds of short retro sounds, such as a coin or an explosion. The coding model can add them to games it makes.
+
 **Speech.** Ask to hear something, or paste text and ask for it to be read. There are ten voices, in English only, and they work without a graphics card.
 
 Everything you make is kept in the Library.
@@ -64,7 +68,7 @@ Lumus asks before it uses a new site, fills something in, or changes or sends an
 **Two graphics cards.** In Settings, under Performance, pick your main card and how to use them:
 
 - **Both, multitask**: each card runs its own model, so chat, code and pictures can work at the same time. A model too big for one card uses both.
-- **Both, one model**: every chat and coding model spreads over both cards.
+- **Both, one model**: one model at a time. If it fits on one card it stays there, as that is faster. Bigger ones spread over both.
 - **Main only**: the other card stays free.
 
 If a model does not load on both cards, Lumus uses the main one.
@@ -73,14 +77,14 @@ If a model does not load on both cards, Lumus uses the main one.
 
 **Claude Code.** It is at the top of the Connectors page:
 
-- **Connect** adds your local models to your normal Claude Code, so Claude can draw, make clips, speak and pass jobs to them. If Claude Code is missing, it opens the installer first. If the address or key changes later, Lumus updates the connection by itself.
+- **Connect** adds your local models to your normal Claude Code, in the terminal or the Claude desktop app. Then ask Claude for what you need, for example "draw a title screen and save it in assets", and it makes pictures, clips, speech and game sounds on your PC and puts them in your project. It opens Lumus when it needs it and never replaces a file that is already there. If you have neither, it opens the installer of Claude Code first.
 - **Choose a folder** starts Claude Code on your local coding model. This only affects the window it opens.
 
 Other programs can use the OpenAI or Anthropic address shown in Settings, under Connections.
 
 ## Good to know
 
-- It cannot make music or sound effects.
+- It cannot make music, and the only sound effects are the short game sounds.
 - Local models are weaker than the big online ones. A 4B or 9B model makes simple games and scripts. Larger projects need a 24 GB card and a 27B model, and even then you should read what it wrote.
 - Claude Code sends long instructions, so the first answer from a local model can take minutes.
 - Commands you approve run with your normal user rights. Read them first.

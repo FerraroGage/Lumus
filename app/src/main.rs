@@ -8,6 +8,14 @@ use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
     let root = Paths::default_root();
+    // Claude Code starts the app this way to use the models as tools.
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        if let Err(e) = tauri::async_runtime::block_on(lumus_core::mcp::bridge(root)) {
+            eprintln!("{e:#}");
+        }
+        // Reading from the other end can hang on, so do not wait for it.
+        std::process::exit(0);
+    }
     let _log = start_log(&root);
     std::panic::set_hook(Box::new(|p| tracing::error!("crash: {p}")));
     tracing::info!("Lumus {} starting", env!("CARGO_PKG_VERSION"));

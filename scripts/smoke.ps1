@@ -31,6 +31,14 @@ if ($env:SHOT) {
 $p = Start-Process $setup "--silent" -Wait -PassThru
 Check ($p.ExitCode -eq 0) "install over a running copy"
 
+# Lumus is closed here, so Claude Code's go-between has to open it.
+Check (-not (Get-Process lumus -ErrorAction SilentlyContinue)) "nothing is running"
+python "$PSScriptRoot\ask.py" "$dir\lumus.exe"
+Check ($LASTEXITCODE -eq 0) "Claude Code can open Lumus and use its tools"
+$app = Get-Process lumus
+[void]$app.CloseMainWindow()
+Check ($app.WaitForExit(20000)) "and it closes again"
+
 # A pretend release with the same installer in it, to see an update arrive and install by itself.
 $fake = Join-Path $env:TEMP "lumus-fake-github"
 New-Item "$fake\repos\FerraroGage\lumus" -ItemType Directory -Force | Out-Null

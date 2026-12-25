@@ -154,9 +154,14 @@ async fn the_user_picks_the_main_card() {
     let mut s = core.settings();
     s.cards = Cards::Share;
     core.set_settings(s).await.unwrap();
-    assert_eq!(on(&core, Role::Chat, "talker").await, "0,2");
-    assert_eq!(on(&core, Role::Code, "maker").await, "0,2");
-    assert_eq!(loaded(&core), ["maker"]);
+    assert_eq!(on(&core, Role::Chat, "talker").await, "0");
+    assert_eq!(
+        on(&core, Role::Code, "medium").await,
+        "2",
+        "no room on the main one"
+    );
+    assert_eq!(on(&core, Role::Chat, "huge").await, "0,2");
+    assert_eq!(loaded(&core), ["huge"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
