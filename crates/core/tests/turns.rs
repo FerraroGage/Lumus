@@ -1,9 +1,9 @@
 //! Whole turns against the stand-in engine, through the same calls the app makes.
 
 use lumus_core::catalog::{Model, Role};
-use lumus_core::settings::EditMode;
+use lumus_core::settings::{EditMode, Thinking};
 use lumus_core::store::{Chat, Message, Part};
-use lumus_core::{Core, Decision, Event, Route};
+use lumus_core::{Core, Decision, Doing, Event, Route};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -106,6 +106,39 @@ fn kinds(m: &Message) -> Vec<String> {
                 .to_string()
         })
         .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn effort_and_stages() {
+    let mut w = world().await;
+    for (effort, want) in [
+        (
+            Thinking::Low,
+            vec![Doing::Read, Doing::Load, Doing::Read, Doing::Write],
+        ),
+        (
+            Thinking::High,
+            vec![Doing::Read, Doing::Think, Doing::Write],
+        ),
+    ] {
+        let mut s = w.core.settings();
+        s.thinking = effort;
+        w.core.set_settings(s).await.unwrap();
+        w.send("How do heat pumps work?");
+        let mut seen = vec![];
+        loop {
+            match w.rx.recv().await.unwrap() {
+                Event::Status { doing, text, .. }
+                    if !text.is_empty() && seen.last() != Some(&doing) =>
+                {
+                    seen.push(doing)
+                }
+                Event::TurnDone { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(seen, want);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

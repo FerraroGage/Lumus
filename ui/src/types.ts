@@ -9,6 +9,8 @@ export interface Model {
   image: { steps: number; cfg: number; width: number; height: number } | null;
   size: number; needMb: number; fit: Fit; installed: boolean;
 }
+export type Effort = "auto" | "low" | "medium" | "high";
+export type Doing = "load" | "read" | "think" | "write" | "plan" | "draw" | "film" | "speak" | "browse" | "connect" | "run" | "download" | "wait";
 export type ConnectorKind = { type: "browser" } | { type: "claude" } | { type: "http"; url: string; token: boolean } | { type: "local"; command: string; args: string[] };
 export interface ConnectorView { id: string; name: string; about: string; kind: ConnectorKind; own: boolean; state: "off" | "on" | "again" }
 export interface Find { repo: string; name: string; maker: string; role: Role; uncensored: boolean; why: string; created: string; downloads: number; file: HubFile; vision: { path: string; size: number } | null; fit: "great" | "slow" | "no"; size: number }
@@ -16,7 +18,7 @@ export interface Can { editFiles: boolean; runCommands: boolean; draw: boolean; 
 export interface Settings {
   theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
-  context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: "auto" | "always" | "never"; instructions: string; chatPrompt: string; codePrompt: string;
+  context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: Effort; instructions: string; chatPrompt: string; codePrompt: string;
   can: Can; team: boolean; cards: "share" | "apart" | "one"; browser: string | null; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
   gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; findModels: boolean; setupDone: boolean;
 }
@@ -58,7 +60,7 @@ export type CoreEvent =
   | { type: "part"; chat: string; message: string; index: number; part: Part }
   | { type: "delta"; chat: string; message: string; index: number; text: string }
   | { type: "turnDone"; chat: string; message: Message; project: string | null }
-  | { type: "status"; chat: string; text: string }
+  | { type: "status"; chat: string; doing: Doing; text: string }
   | { type: "project"; chat: string; path: string }
   | { type: "files"; chat: string }
   | { type: "drawing"; chat: string | null; step: number; steps: number }

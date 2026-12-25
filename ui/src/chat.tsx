@@ -2,15 +2,16 @@ import { memo } from "./memo";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { open } from "@tauri-apps/plugin-dialog";
-import { act, activeDownloads, answerOffer, busy, byId, downloadOf, current, installed, overview, page, pendingProject, retry, send, src, status, toast } from "./state";
+import { act, activeDownloads, answerOffer, busy, byId, downloadOf, current, installed, overview, page, pendingProject, retry, saveSettings, send, src, status, toast } from "./state";
 import { base, size } from "./format";
 import { render } from "./markdown";
+import { Seconds, Working } from "./doing";
 import { Icon, Mark, type IconName } from "./icons";
 import { Button, confirm, copy, IconButton } from "./ui";
 import { Film, MediaBar, Sound, Viewer } from "./library";
 import { FIT, Progress } from "./models";
 import { ProjectPanel } from "./project";
-import type { Message, Part, Role } from "./types";
+import type { Effort, Message, Part, Role } from "./types";
 
 type Route = "auto" | "team" | "connect" | Role;
 const route = signal<Route>("auto");
@@ -204,6 +205,7 @@ const MessageView = memo(({ m, live, last, chat }: { m: Message; live: boolean; 
   );
 }, (a, b) => a.m === b.m && a.live === b.live && a.last === b.last);
 
+const EFFORT: { value: Effort; label: string }[] = [{ value: "auto", label: "Auto effort" }, { value: "low", label: "Low effort" }, { value: "medium", label: "Medium effort" }, { value: "high", label: "High effort" }];
 const ROUTES: { value: Route; label: string }[] = [{ value: "auto", label: "Auto" }, { value: "chat", label: "Chat" }, { value: "code", label: "Code" }, { value: "image", label: "Picture" }, { value: "video", label: "Video" }, { value: "speech", label: "Read aloud" }, { value: "team", label: "Team" }, { value: "connect", label: "Connector" }];
 
 const IDEAS: { icon: "file" | "images" | "video" | "speech" | "chat"; title: string; text: string }[] = [
@@ -221,6 +223,7 @@ function Composer() {
   const [files, setFiles] = useState<string[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
   const working = busy.value.has(id);
+  const now = status.value[id];
   const project = current.value ? current.value.project : pendingProject.value;
   const o = overview.value!;
 
@@ -256,7 +259,7 @@ function Composer() {
 
   return (
     <div class="composer-wrap">
-      {working && <div class="status" role="status"><Mark size={20} lit />{status.value[id] || "Starting"}</div>}
+      {working && <div class="status" role="status"><Working doing={now?.doing ?? "read"} /><span>{now?.text || "Starting"}</span>{now && now.doing !== "wait" && <Seconds key={now.since} since={now.since} />}</div>}
       <form class="composer" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         {files.length > 0 && (
           <div class="files">
@@ -268,6 +271,7 @@ function Composer() {
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void go(); } }} />
         <div class="composer-bar">
           <select aria-label="Who answers" title="Auto sends your message to the right model. Team has one model split the job between several. Connector uses the web browser or a service you connected." value={route.value} onChange={(e) => (route.value = e.currentTarget.value as Route)}>{ROUTES.map((r) => <option value={r.value}>{r.label}</option>)}</select>
+          <select aria-label="Effort" title="How long it may think before it answers. More effort is slower and helps with hard questions. Models that cannot think ignore it." value={o.settings.thinking} onChange={(e) => void saveSettings({ thinking: e.currentTarget.value as Effort })}>{EFFORT.map((r) => <option value={r.value}>{r.label}</option>)}</select>
           <IconButton icon="clip" label="Attach files" onClick={() => void attach()} />
           <button type="button" class={`folder${project ? " on" : ""}`} onClick={() => void attachProject()} title={project ?? "Choose a folder to work in"} disabled={working}>
             <Icon name="folder" size={16} /><span>{project ? base(project) : "Open folder"}</span>

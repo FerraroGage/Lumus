@@ -5,9 +5,9 @@ use super::{browser, claude, service::Service, Connector, Kind, ToolInfo};
 use crate::catalog::Role;
 use crate::conductor::{self, call_id, compact, Turn};
 use crate::llm::{self, Delta};
-use crate::settings::{new_id, Thinking};
+use crate::settings::new_id;
 use crate::store::{Part, Plan};
-use crate::{tools, Core, Decision};
+use crate::{tools, Core, Decision, Doing};
 use anyhow::{bail, Result};
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
@@ -60,7 +60,11 @@ pub(crate) async fn run(t: &mut Turn, plan: &Plan, cancel: &CancellationToken) -
         to: "connect".into(),
         model: c.name.clone(),
     });
-    core.status(&t.chat.id, &format!("Connecting to {}", c.name));
+    core.status(
+        &t.chat.id,
+        Doing::Connect,
+        &format!("Connecting to {}", c.name),
+    );
     let service = match &c.kind {
         Kind::Http { .. } | Kind::Local { .. } => Some(tokio::select! {
             _ = cancel.cancelled() => bail!("stopped"),
@@ -103,7 +107,7 @@ async fn pick(
         "temperature": 0.1, "max_tokens": 600,
         "response_format": {"type": "json_schema", "json_schema": {"name": "names", "strict": true, "schema": schema}},
     });
-    conductor::thinking(&mut body, false, 0);
+    conductor::thinking(&mut body, 0);
     let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
     let v: Value = serde_json::from_str(&r.text).unwrap_or_default();
     let mut out: Vec<String> = vec![];
@@ -144,6 +148,7 @@ async fn narrow(
     }
     t.core.status(
         &t.chat.id,
+        Doing::Read,
         &format!("Looking through the tools of {}", c.name),
     );
     let list: String = all
@@ -271,13 +276,9 @@ async fn work(
             msgs = conductor::history(&t.chat, sys.clone(), l.vision, l.context as usize / 3);
         }
         compact(&mut msgs, l.context as usize * 6 / 10);
-        core.status(&t.chat.id, &format!("Working with {}", c.name));
+        core.status(&t.chat.id, Doing::Read, &format!("Working with {}", c.name));
         let mut body = json!({"messages": msgs, "tools": specs, "temperature": 0.4});
-        conductor::thinking(
-            &mut body,
-            core.settings().thinking == Thinking::Always,
-            1024,
-        );
+        conductor::thinking(&mut body, core.settings().thinking.budget(0, l.context));
         let r = llm::chat(&core.local, &l, body, cancel, |d| match d {
             Delta::Text(s) => t.append(false, s),
             Delta::Thinking(s) => t.append(true, s),
@@ -379,8 +380,11 @@ async fn one(
     if !info.free && !ask(t, i, &key, cancel).await? {
         return Ok(NO.into());
     }
-    t.core
-        .status(&t.chat.id, &format!("Waiting for {}", c.name));
+    t.core.status(
+        &t.chat.id,
+        Doing::Connect,
+        &format!("Waiting for {}", c.name),
+    );
     let r = match (&c.kind, service) {
         (Kind::Claude, _) => claude::ask(a["question"].as_str().unwrap_or(""), cancel).await,
         (_, Some(s)) => s.call(&info.name, a, cancel).await,
@@ -466,7 +470,7 @@ async fn browse(t: &mut Turn, tool: &str, a: &Value, cancel: &CancellationToken)
             if !enter(t, i, &site, cancel).await? {
                 return Ok(NO.into());
             }
-            core.status(&t.chat.id, &format!("Opening {site}"));
+            core.status(&t.chat.id, Doing::Browse, &format!("Opening {site}"));
             if let Err(e) = async {
                 page!(|b| b.go(&url).await);
                 anyhow::Ok(())
@@ -552,7 +556,7 @@ async fn browse(t: &mut Turn, tool: &str, a: &Value, cancel: &CancellationToken)
                 return anyhow::Ok(None);
             }
         }
-        core.status(&t.chat.id, "Reading the page");
+        core.status(&t.chat.id, Doing::Browse, "Reading the page");
         let v = page!(|b| b.look().await);
         if v.site() != site {
             bail!("The page moved on while it was being read. Read it again.");

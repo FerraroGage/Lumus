@@ -22,14 +22,30 @@ pub enum EditMode {
     Auto,
 }
 
-/// When a model may reason before it answers.
+/// How long a model may think before it answers.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Thinking {
     #[default]
     Auto,
-    Always,
-    Never,
+    #[serde(alias = "never")]
+    Low,
+    #[serde(alias = "always")]
+    Medium,
+    High,
+}
+
+impl Thinking {
+    /// The most tokens to think with, where `auto` is what the job itself would ask for.
+    pub fn budget(self, auto: u32, context: u32) -> u32 {
+        let n = match self {
+            Self::Auto => auto,
+            Self::Low => 0,
+            Self::Medium => auto.max(2048),
+            Self::High => 8192,
+        };
+        n.min(context / 4)
+    }
 }
 
 /// How to use a second graphics card. Without one this changes nothing.
@@ -187,4 +203,25 @@ pub fn new_token() -> String {
 pub fn new_id() -> String {
     let b: [u8; 8] = rand::rng().random();
     hex::encode(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effort_sets_the_time_to_think() {
+        let of = |s: &str| serde_json::from_str::<Thinking>(s).unwrap();
+        assert_eq!(of("\"high\"").budget(0, 65_536), 8192);
+        assert_eq!(
+            of("\"high\"").budget(0, 8192),
+            2048,
+            "leaves room to answer"
+        );
+        assert_eq!(of("\"low\"").budget(3072, 65_536), 0);
+        assert_eq!(of("\"auto\"").budget(3072, 65_536), 3072);
+        // What version 1.0 saved still works.
+        assert_eq!(of("\"never\""), Thinking::Low);
+        assert_eq!(of("\"always\"").budget(0, 65_536), 2048);
+    }
 }

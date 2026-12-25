@@ -411,7 +411,7 @@ impl Core {
             "temperature": 0.2, "max_tokens": 1200,
             "response_format": {"type": "json_schema", "json_schema": {"name": "picks", "strict": true, "schema": schema}},
         });
-        conductor::thinking(&mut body, false, 0);
+        conductor::thinking(&mut body, 0);
         let r = llm::chat(&self.local, &l, body, cancel, |_| {}).await?;
         drop(l);
         let v: Value = serde_json::from_str(&r.text).context("not a list")?;

@@ -1,7 +1,7 @@
 import { signal, computed, batch } from "@preact/signals";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Chat, ChatInfo, CoreEvent, Download, ImageInfo, Message, Model, Overview, Role, Settings, Update } from "./types";
+import type { Doing, Chat, ChatInfo, CoreEvent, Download, ImageInfo, Message, Model, Overview, Role, Settings, Update } from "./types";
 
 export type Page = "chat" | "library" | "models" | "connect" | "claude" | "settings";
 
@@ -10,7 +10,7 @@ export const overview = signal<Overview | null>(null);
 export const downloads = signal<Download[]>([]);
 export const chats = signal<ChatInfo[]>([]);
 export const current = signal<Chat | null>(null);
-export const status = signal<Record<string, string>>({});
+export const status = signal<Record<string, { doing: Doing; text: string; since: number }>>({});
 export const busy = signal<Set<string>>(new Set());
 export const pictures = signal<ImageInfo[]>([]);
 export const drawing = signal<{ step: number; steps: number } | null>(null);
@@ -180,9 +180,12 @@ function handle(e: CoreEvent) {
       void loadChats();
       break;
     }
-    case "status":
-      status.value = { ...status.value, [e.chat]: e.text };
+    case "status": {
+      // The clock runs on while the same kind of work goes on, such as from one drawing step to the next.
+      const was = status.value[e.chat];
+      status.value = { ...status.value, [e.chat]: { doing: e.doing, text: e.text, since: was?.doing === e.doing ? was.since : Date.now() } };
       break;
+    }
     case "project":
       if (current.value?.id === e.chat) current.value = { ...current.value, project: e.path };
       break;

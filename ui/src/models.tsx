@@ -3,6 +3,7 @@ import { signal } from "@preact/signals";
 import { open } from "@tauri-apps/plugin-dialog";
 import { act, byId, call, downloadOf, downloads, models, overview, refresh, saveSettings } from "./state";
 import { count, gb, left, size } from "./format";
+import { Working } from "./doing";
 import { Icon } from "./icons";
 import { Button, Choice, confirm, Dialog, IconButton, Meter, Switch } from "./ui";
 import type { Download, Find, HubFile, HubRepo, Model, Picks, Role } from "./types";
@@ -124,7 +125,7 @@ function HubDialog({ onClose }: { onClose: () => void }) {
           <ul class="hub">
             {repos?.map((r) => <li><button type="button" onClick={() => setRepo(r)}><span>{r.id}</span>{r.gated && <em>Needs an account</em>}<small>{count(r.downloads)} downloads</small></button></li>)}
             {repos?.length === 0 && <p class="none">Nothing found. Try a shorter name.</p>}
-            {!repos && !err && <p class="none">Searching</p>}
+            {!repos && !err && <p class="none busy"><Working doing="browse" />Searching</p>}
           </ul>
         </>
       ) : (
@@ -138,7 +139,7 @@ function HubDialog({ onClose }: { onClose: () => void }) {
               return <li><button type="button" onClick={() => void get(f)}><span>{f.path.replace(/-00001-of-\d+/, "")}</span>{room > 0 && mb + 1500 < room && <em class="ok">Fits your graphics card</em>}<small>{size(all)}</small></button></li>;
             })}
             {files && !files.some((f) => f.kind === "model") && <p class="none">There is no GGUF model here.</p>}
-            {!files && !err && <p class="none">Loading files</p>}
+            {!files && !err && <p class="none busy"><Working doing="browse" />Loading files</p>}
           </ul>
         </>
       )}
@@ -171,7 +172,7 @@ function Finds() {
     <section class="finds" aria-label="New models">
       <header>
         <h2>New models</h2>
-        <p>{o.finding ? "Looking on Hugging Face and choosing. This can take a minute." : checked ? `Looked ${looked(checked)}` : "Finds new models that run on this PC."}</p>
+        <p class={o.finding ? "busy" : ""}>{o.finding && <Working doing="browse" />}{o.finding ? "Looking on Hugging Face and choosing. This can take a minute." : checked ? `Looked ${looked(checked)}` : "Finds new models that run on this PC."}</p>
         <span class="grow" />
         <Button small icon="search" disabled={o.finding} onClick={() => void look(true)}>{o.finding ? "Looking" : "Look now"}</Button>
       </header>

@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { act, call, overview, refresh, saveSettings, toast } from "./state";
+import { Working } from "./doing";
 import { Button, Choice, confirm, Dialog } from "./ui";
 import type { ConnectorKind, ConnectorView } from "./types";
 
@@ -37,7 +38,7 @@ function TokenDialog({ c, onDone }: { c: ConnectorView; onDone: () => void }) {
         <label>Token<input type="password" autocomplete="off" value={token} onInput={(e) => setToken(e.currentTarget.value)} /></label>
         <p class="hint">It is stored encrypted for your Windows account and only sent to {c.name}.</p>
         {err && <div class="err" role="alert">{err}</div>}
-        <div class="acts"><Button kind="primary" type="submit" disabled={wait || !token.trim()}>{wait ? "Connecting" : "Connect"}</Button></div>
+        <div class="acts"><Button kind="primary" type="submit" disabled={wait || !token.trim()}>{wait && <Working doing="connect" size={16} />}{wait ? "Connecting" : "Connect"}</Button></div>
       </form>
     </Dialog>
   );
@@ -137,7 +138,7 @@ export function ConnectPage() {
                   {o.browsers.map((b) => <option value={b.id}>{b.name}</option>)}
                 </select>
               )}
-              {c.state !== "on" && <Button small kind={c.state === "again" ? "primary" : undefined} disabled={!!wait} onClick={() => void connect(c)}>{wait === c.id ? "Connecting" : c.state === "again" ? "Sign in again" : "Connect"}</Button>}
+              {c.state !== "on" && <Button small kind={c.state === "again" ? "primary" : undefined} disabled={!!wait} onClick={() => void connect(c)}>{wait === c.id && <Working doing="connect" size={16} />}{wait === c.id ? "Connecting" : c.state === "again" ? "Sign in again" : "Connect"}</Button>}
               {(c.state !== "off" || c.own) && <Button small kind="quiet" onClick={() => void stop(c)}>{c.own ? "Remove" : "Disconnect"}</Button>}
             </div>
           </div>

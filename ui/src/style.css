@@ -321,3 +321,24 @@ dialog::backdrop { background: rgb(35 26 17 / .5); }
 .form { display: grid; gap: 14px; } .form label { display: grid; gap: 5px; font-weight: 500; font-size: 14px; } .form input, .form textarea { width: 100%; } .form .choice { justify-self: start; }
 .points { list-style: disc; } .steps-text { list-style: decimal; } .points, .steps-text { margin: 10px 0 14px; padding-left: 20px; display: grid; gap: 7px; max-width: 68ch; } .points li::marker { color: var(--muted); }
 .finds { margin: 0 0 30px; } .finds header { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; } .finds header p { color: var(--muted); font-size: 14px; } .finds .btn { align-self: center; } .finds .hint { margin: 4px 0 6px; }
+
+/* what it is busy with */
+.doing { color: var(--clay); flex: none; overflow: visible; } .doing .dim { opacity: .35; } .secs { font-variant-numeric: tabular-nums; opacity: .8; }
+.doing * { transform-box: fill-box; transform-origin: center; }
+.do-load path { animation: land 1.8s ease-out infinite; } .do-load .a2 { animation-delay: .25s; } .do-load .a3 { animation-delay: .5s; }
+@keyframes land { 0% { opacity: 0; transform: translateY(-7px); } 25%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+.do-read .a1 { animation: down 2s steps(4, end) infinite; } @keyframes down { to { transform: translateY(20px); } }
+.do-write path, .do-draw .a1 { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ink 2.1s linear infinite; } .do-write .a2 { animation-delay: .45s; } .do-write .a3 { animation-delay: .9s; }
+@keyframes ink { 0% { stroke-dashoffset: 1; } 25%, 85% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+.do-draw .a1 { animation-duration: 2.8s; } .do-draw .a2 { animation: glow 1.4s ease-in-out infinite alternate; }
+.do-plan circle { animation: turn-by-turn 1.8s infinite; } .do-plan .a2 { animation-delay: .5s; } .do-plan .a3 { animation-delay: .9s; }
+@keyframes turn-by-turn { 0%, 60%, 100% { fill: transparent; } 15%, 35% { fill: currentColor; } }
+.do-film .a1 { animation: spin 2.4s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+.do-speak path { animation: voice .7s ease-in-out infinite alternate; } .do-speak .a2 { animation-delay: -.35s; } .do-speak .a3 { animation-delay: -.55s; } @keyframes voice { from { transform: scaleY(.3); } }
+.do-browse .a1 { animation: globe 1.6s ease-in-out infinite alternate; } @keyframes globe { from { transform: scaleX(1); } to { transform: scaleX(.05); } }
+.do-connect .a1 { animation: near 1s ease-in-out infinite alternate; } .do-connect .a2 { animation: near2 1s ease-in-out infinite alternate; }
+@keyframes near { from { transform: translateX(-1.5px); } to { transform: translateX(1.5px); } } @keyframes near2 { from { transform: translateX(1.5px); } to { transform: translateX(-1px); } }
+.do-run .a1 { animation: blink 1s steps(2, jump-none) infinite; } @keyframes blink { from { opacity: 1; } to { opacity: 0; } }
+.do-download .a1 { animation: fall 1.3s ease-in infinite; } @keyframes fall { 0% { transform: translateY(-6px); opacity: 0; } 40%, 75% { opacity: 1; } 100% { transform: translateY(2px); opacity: 0; } }
+.do-wait path { stroke-width: 3.4; animation: glow 1s ease-in-out infinite alternate; } .do-wait .a2 { animation-delay: .3s; } .do-wait .a3 { animation-delay: .6s; }
+.busy { display: inline-flex; align-items: center; gap: 8px; }

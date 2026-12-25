@@ -41,6 +41,25 @@ use store::{now, Chat, ImageInfo, Message, Part, Plan};
 use tokio::sync::{oneshot, Notify, OnceCell};
 pub use tokio_util::sync::CancellationToken;
 
+/// What a chat is busy with, for the picture beside the words.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Doing {
+    Load,
+    Read,
+    Think,
+    Write,
+    Plan,
+    Draw,
+    Film,
+    Speak,
+    Browse,
+    Connect,
+    Run,
+    Download,
+    Wait,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(
     tag = "type",
@@ -71,6 +90,7 @@ pub enum Event {
     },
     Status {
         chat: String,
+        doing: Doing,
         text: String,
     },
     Project {
@@ -296,9 +316,10 @@ impl Core {
         (self.sink)(e)
     }
 
-    pub fn status(&self, chat: &str, text: &str) {
+    pub fn status(&self, chat: &str, doing: Doing, text: &str) {
         self.emit(Event::Status {
             chat: chat.into(),
+            doing,
             text: text.into(),
         });
     }
@@ -456,7 +477,7 @@ impl Core {
             .stage
             .acquire(&m, &e, &s.models_dir, ctx, only.as_ref(), |name| {
                 if let Some(c) = chat {
-                    self.status(c, &format!("Loading {name}"));
+                    self.status(c, Doing::Load, &format!("Loading {name}"));
                 }
             })
             .await?;
@@ -515,6 +536,7 @@ impl Core {
                 if let (true, Some(c)) = (meter.tick(n), chat) {
                     self.status(
                         c,
+                        Doing::Download,
                         &format!(
                             "Downloading the {} ({}%)",
                             e.label().to_lowercase(),
@@ -536,7 +558,7 @@ impl Core {
         let (m, r) = conductor::check_request(&r, &self)?;
         let e = self.need_engine(Engine::Image, chat.as_deref()).await?;
         if let Some(c) = &chat {
-            self.status(c, "Waiting for the graphics card");
+            self.status(c, Doing::Wait, "Waiting for the graphics card");
         }
         let _one = tokio::select! {
             _ = cancel.cancelled() => bail!("stopped"),
@@ -554,7 +576,7 @@ impl Core {
         };
         self.emit(Event::Changed);
         if let Some(c) = &chat {
-            self.status(c, &format!("Loading {}", m.name));
+            self.status(c, Doing::Load, &format!("Loading {}", m.name));
         }
         let s = self.settings();
         let vram = if e.backend == settings::Backend::Cpu {
@@ -574,9 +596,14 @@ impl Core {
             cancel,
             |step, steps| {
                 if let (Some(c), true) = (&chat, step > 0) {
-                    let what = if r.video { "Filming" } else { "Drawing" };
+                    let (doing, what) = if r.video {
+                        (Doing::Film, "Filming")
+                    } else {
+                        (Doing::Draw, "Drawing")
+                    };
                     self.status(
                         c,
+                        doing,
                         &if step == steps {
                             "Finishing touches".to_string()
                         } else {
@@ -618,6 +645,7 @@ impl Core {
                 if let Some(c) = chat {
                     self.status(
                         c,
+                        Doing::Speak,
                         &if of > 1 {
                             format!("Recording, part {n} of {of}")
                         } else {
@@ -1351,7 +1379,7 @@ impl Core {
             core.turns.lock().remove(&id);
             if let Err(e) = r {
                 tracing::error!("turn crashed: {e}");
-                core.status(&id, "");
+                core.status(&id, Doing::Wait, "");
             }
             core.emit(Event::Changed);
         });

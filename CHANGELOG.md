@@ -5,6 +5,8 @@
 - Connectors: the chat can use a web browser (Chrome, Edge or Firefox), Claude, GitHub, Notion, Linear, Jira and Confluence, Sentry, Canva, and any other MCP server you add. All are off until you connect them, and it asks before it changes or sends anything.
 - New models: Lumus looks for popular new models on Hugging Face that run on your PC, and your chat model picks the ones worth a look
 - Team: one lead model splits a job between several others, checks their work and sums it up
+- Effort: choose how long the AI thinks before it answers, from low to high
+- A different animation for each kind of work, such as loading, thinking, writing and drawing, with a running clock
 - Choose what the AI may do: edit files, run commands, draw, make videos, speak
 - Edit the system prompts, or let the chat change its own when you ask it to
 - Two graphics cards: share a big model between them, or give text and pictures a card each

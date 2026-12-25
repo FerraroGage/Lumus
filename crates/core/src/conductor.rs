@@ -4,11 +4,11 @@
 use crate::catalog::{FileKind, Role};
 use crate::images::{self, ImageRequest};
 use crate::llm::{self, Delta, Reply};
-use crate::settings::{new_id, EditMode, Thinking};
+use crate::settings::{new_id, EditMode};
 use crate::speech::SpeechRequest;
 use crate::store::{now, save_chat, Chat, Choice, ImageInfo, MediaKind, Message, Part, Plan};
 use crate::tools;
-use crate::{connect, team, Core, Decision, Event, Route};
+use crate::{connect, team, Core, Decision, Doing, Event, Route};
 use anyhow::{bail, Result};
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -136,10 +136,15 @@ fn guess(ask: &str) -> Plan {
 }
 
 /// Reasoning is capped so a small model cannot circle on one question for minutes.
-pub(crate) fn thinking(body: &mut Value, on: bool, budget: u32) {
+pub(crate) fn thinking(body: &mut Value, budget: u32) {
+    let effort = match budget {
+        0 => "low",
+        1..=4096 => "medium",
+        _ => "high",
+    };
     body["chat_template_kwargs"] =
-        json!({"enable_thinking": on, "reasoning_effort": if on { "medium" } else { "low" }});
-    if on {
+        json!({"enable_thinking": budget > 0, "reasoning_effort": effort});
+    if budget > 0 {
         body["thinking_budget_tokens"] = json!(budget);
         body["reasoning_budget_message"] = json!("\n\nThat is enough thinking. Time to answer.\n");
     }
@@ -183,6 +188,12 @@ impl Turn {
             if s.trim().is_empty() {
                 return;
             }
+            let (doing, words) = if thinking {
+                (Doing::Think, "Thinking")
+            } else {
+                (Doing::Write, "Writing")
+            };
+            self.core.status(&self.chat.id, doing, words);
             self.push(if thinking {
                 Part::Thinking {
                     text: String::new(),
@@ -356,7 +367,7 @@ async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> 
         Some(p) => p,
         None if core.pick(Role::Chat).is_err() => guess(&ask),
         None => {
-            core.status(&t.chat.id, "Choosing a model");
+            core.status(&t.chat.id, Doing::Read, "Choosing a model");
             decide(t, cancel).await?
         }
     };
@@ -572,9 +583,9 @@ async fn speak(t: &mut Turn, plan: Plan, cancel: &CancellationToken) -> Result<(
     let mut words = plan.prompt.trim().to_string();
     if words.is_empty() {
         let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
-        core.status(&t.chat.id, "Writing the words");
+        core.status(&t.chat.id, Doing::Write, "Writing the words");
         let mut body = json!({"messages": history(&t.chat, SPEECH_PROMPT.into(), false, l.context as usize * 6 / 10)});
-        thinking(&mut body, false, 0);
+        thinking(&mut body, 0);
         words = llm::chat(&core.local, &l, body, cancel, |d| {
             if let Delta::Text(s) = d {
                 t.append(false, s)
@@ -610,13 +621,13 @@ async fn change_prompt(t: &mut Turn, cancel: &CancellationToken) -> Result<()> {
     let now = own_or(&s.chat_prompt, CHAT_PROMPT);
     let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
     t.msg.model = Some(l.name.clone());
-    core.status(&t.chat.id, "Rewriting its instructions");
+    core.status(&t.chat.id, Doing::Write, "Rewriting its instructions");
     let ask = t.chat.messages.last().map(for_history).unwrap_or_default();
     let mut body = json!({"messages": [
         {"role": "system", "content": SELF_PROMPT},
         {"role": "user", "content": format!("Current instructions:\n{now}\n\nRequest from the user:\n{}", tools::shorten(&ask, 6000))},
     ], "temperature": 0.3});
-    thinking(&mut body, false, 0);
+    thinking(&mut body, 0);
     let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
     drop(l);
     let new = r.text.trim().trim_matches('`').trim().to_string();
@@ -740,7 +751,7 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
         "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "strict": true, "schema": schema}},
     });
     let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
-    core.status(&t.chat.id, "Reading your message");
+    core.status(&t.chat.id, Doing::Read, "Reading your message");
     let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
     drop(l);
     // A wrong guess here should never cost the user their answer.
@@ -866,16 +877,15 @@ pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken)
     let core = t.core.clone();
     let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
     t.msg.model = Some(l.name.clone());
-    let think = match core.settings().thinking {
-        Thinking::Auto => hard,
-        Thinking::Always => true,
-        Thinking::Never => false,
-    };
-    core.status(&t.chat.id, if think { "Thinking" } else { "Writing" });
+    let budget = core
+        .settings()
+        .thinking
+        .budget(if hard { 2048 } else { 0 }, l.context);
+    core.status(&t.chat.id, Doing::Read, "Reading the chat");
     let mut body = json!({
         "messages": history(&t.chat, system(&core, own_or(&core.settings().chat_prompt, CHAT_PROMPT)), l.vision, l.context as usize * 6 / 10),
     });
-    thinking(&mut body, think, 2048);
+    thinking(&mut body, budget);
     let r = llm::chat(&core.local, &l, body, cancel, |d| match d {
         Delta::Text(s) => t.append(false, s),
         Delta::Thinking(s) => t.append(true, s),
@@ -959,6 +969,7 @@ pub(crate) async fn code(
         compact(&mut msgs, l.context as usize * 7 / 10);
         core.status(
             &t.chat.id,
+            Doing::Read,
             if step == 0 {
                 "Reading your request"
             } else {
@@ -966,7 +977,7 @@ pub(crate) async fn code(
             },
         );
         let mut body = json!({"messages": msgs, "tools": tools::specs(&can), "temperature": 0.6});
-        thinking(&mut body, core.settings().thinking != Thinking::Never, 3072);
+        thinking(&mut body, core.settings().thinking.budget(3072, l.context));
         let mut told = 0;
         let id = t.chat.id.clone();
         let r: Reply = llm::chat(&core.local, &l, body, cancel, |d| match d {
@@ -981,7 +992,7 @@ pub(crate) async fn code(
                         }
                         _ => "Working".into(),
                     };
-                    core.status(&id, &what);
+                    core.status(&id, Doing::Write, &what);
                 }
             }
         })
@@ -1178,7 +1189,7 @@ pub(crate) async fn approve(
     };
     let rx = t.core.wait_for(id);
     t.tool(i, "waiting", None);
-    t.core.status(&t.chat.id, "Waiting for you");
+    t.core.status(&t.chat.id, Doing::Wait, "Waiting for you");
     tokio::select! {
         _ = cancel.cancelled() => bail!("stopped"),
         d = rx => Ok(d.unwrap_or(Decision::Deny)),
@@ -1251,7 +1262,7 @@ async fn command(
         }
     }
     t.tool(i, "running", None);
-    core.status(&t.chat.id, "Running a command");
+    core.status(&t.chat.id, Doing::Run, "Running a command");
     let out = shell(root, cmd, Duration::from_secs(180), cancel).await?;
     core.emit(Event::Files {
         chat: t.chat.id.clone(),

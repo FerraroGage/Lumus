@@ -6,10 +6,10 @@ use crate::conductor::{self, Turn};
 use crate::images;
 use crate::images::ImageRequest;
 use crate::llm::{self, Delta};
-use crate::settings::Thinking;
 use crate::speech::SpeechRequest;
 use crate::store::Part;
 use crate::tools;
+use crate::Doing;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -167,13 +167,13 @@ pub(crate) async fn run(t: &mut Turn, cancel: &CancellationToken) -> Result<()> 
     let l = core
         .load(Role::Chat, Some(&lead.id), Some(&t.chat.id))
         .await?;
-    core.status(&t.chat.id, "Planning the work");
+    core.status(&t.chat.id, Doing::Plan, "Planning the work");
     let mut body = json!({
         "messages": conductor::history(&t.chat, conductor::system(&core, &rules), l.vision, l.context as usize / 2),
         "temperature": 0.3,
         "response_format": {"type": "json_schema", "json_schema": {"name": "steps", "strict": true, "schema": shape}},
     });
-    conductor::thinking(&mut body, false, 0);
+    conductor::thinking(&mut body, 0);
     let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
     drop(l);
     let steps = sort_out(t, &r.text, &models, &jobs, MAX_STEPS);
@@ -278,16 +278,16 @@ async fn work(
             let l = core
                 .load(Role::Chat, Some(&model.id), Some(&t.chat.id))
                 .await?;
-            core.status(&t.chat.id, &format!("{} is working", model.name));
+            core.status(
+                &t.chat.id,
+                Doing::Write,
+                &format!("{} is working", model.name),
+            );
             let mut body = json!({"messages": [
                 {"role": "system", "content": conductor::system(&core, HELPER_PROMPT)},
                 {"role": "user", "content": task},
             ]});
-            conductor::thinking(
-                &mut body,
-                core.settings().thinking == Thinking::Always,
-                2048,
-            );
+            conductor::thinking(&mut body, core.settings().thinking.budget(0, l.context));
             let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
             if r.text.trim().is_empty() {
                 bail!("{} gave an empty answer", model.name);
@@ -356,7 +356,7 @@ async fn review(
     let l = core
         .load(Role::Chat, Some(&lead.id), Some(&t.chat.id))
         .await?;
-    core.status(&t.chat.id, "Checking the work");
+    core.status(&t.chat.id, Doing::Plan, "Checking the work");
     let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
     let mut body = json!({
         "messages": [
@@ -366,7 +366,7 @@ async fn review(
         "temperature": 0.2,
         "response_format": {"type": "json_schema", "json_schema": {"name": "steps", "strict": true, "schema": schema(models, jobs, MAX_REPAIRS)}},
     });
-    conductor::thinking(&mut body, false, 0);
+    conductor::thinking(&mut body, 0);
     let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
     drop(l);
     Ok(sort_out(t, &r.text, models, jobs, MAX_REPAIRS))
@@ -383,12 +383,12 @@ async fn sum_up(
     let l = core
         .load(Role::Chat, Some(&lead.id), Some(&t.chat.id))
         .await?;
-    core.status(&t.chat.id, "Writing");
+    core.status(&t.chat.id, Doing::Write, "Writing");
     let mut body = json!({"messages": [
         {"role": "system", "content": conductor::system(&core, SUM_UP_PROMPT)},
         {"role": "user", "content": format!("I asked:\n{}\n\nWhat your helpers did:\n{}", tools::shorten(ask, 6000), reports(done, 6000))},
     ]});
-    conductor::thinking(&mut body, false, 0);
+    conductor::thinking(&mut body, 0);
     let r = llm::chat(&core.local, &l, body, cancel, |d| {
         if let Delta::Text(s) = d {
             t.append(false, s)
