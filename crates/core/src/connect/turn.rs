@@ -494,7 +494,15 @@ async fn browse(t: &mut Turn, tool: &str, a: &Value, cancel: &CancellationToken)
             let i = if tool == "click" {
                 card(t, "browser", format!("Click {short}"), site.clone())
             } else {
-                card(t, "browser", format!("Fill in {short}"), text.to_string())
+                // What is in the box now would look like what is about to go in.
+                let label = short.split("\" = \"").next().unwrap_or(&short);
+                let end = if label.len() < short.len() { "\"" } else { "" };
+                card(
+                    t,
+                    "browser",
+                    format!("Fill in {label}{end}"),
+                    text.to_string(),
+                )
             };
             // A plain link only leads somewhere, and a new site asks on its own.
             let free = tool == "click" && what.starts_with("link ");
