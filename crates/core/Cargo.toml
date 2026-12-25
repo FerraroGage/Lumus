@@ -16,6 +16,10 @@ futures-util = "0.3"
 hex = "0.4"
 parking_lot = "0.12"
 rand = "0.9"
+# The connector library speaks through this newer version.
+web = { package = "reqwest", version = "0.13", default-features = false }
+rmcp = { version = "3.17", default-features = false, features = ["client", "auth", "transport-streamable-http-client-reqwest", "transport-child-process", "reqwest-tls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "stream", "json", "http2", "charset", "system-proxy"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
@@ -26,6 +30,8 @@ sysinfo = "0.37"
 tar = "0.4"
 time = { version = "0.3", features = ["formatting", "local-offset"] }
 tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+tokio-tungstenite = "0.28"
 tokio-util = { version = "0.7", features = ["io"] }
 tracing = "0.1"
 walkdir = "2"
@@ -35,7 +41,7 @@ zip = { version = "4", default-features = false, features = ["deflate"] }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
   "Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
-  "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading",
+  "Win32_Security", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Threading",
 ] }
 
 [target.'cfg(unix)'.dependencies]

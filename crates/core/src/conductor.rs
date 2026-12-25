@@ -8,7 +8,7 @@ use crate::settings::{new_id, EditMode, Thinking};
 use crate::speech::SpeechRequest;
 use crate::store::{now, save_chat, Chat, Choice, ImageInfo, MediaKind, Message, Part, Plan};
 use crate::tools;
-use crate::{team, Core, Decision, Event, Route};
+use crate::{connect, team, Core, Decision, Event, Route};
 use anyhow::{bail, Result};
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -62,6 +62,7 @@ fn plan(route: &str) -> Plan {
 pub fn plan_for(r: impl Into<Route>, ask: &str) -> Plan {
     let r = match r.into() {
         Route::Team => return plan("team"),
+        Route::Connect => return plan("connect"),
         Route::One(r) => r,
     };
     match r {
@@ -87,8 +88,8 @@ pub fn plan_for(r: impl Into<Route>, ask: &str) -> Plan {
     }
 }
 
-const ROUTES: [&str; 8] = [
-    "chat", "code", "image", "video", "speech", "models", "team", "self",
+const ROUTES: [&str; 9] = [
+    "chat", "code", "image", "video", "speech", "models", "team", "self", "connect",
 ];
 
 fn role_of(route: &str) -> Role {
@@ -207,7 +208,7 @@ impl Turn {
         }
     }
 
-    fn tool(&mut self, i: usize, new_status: &str, out: Option<String>) {
+    pub fn tool(&mut self, i: usize, new_status: &str, out: Option<String>) {
         if let Part::Tool { status, output, .. } = &mut self.msg.parts[i] {
             *status = new_status.into();
             if let Some(o) = out {
@@ -386,6 +387,7 @@ async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> 
     }
     match plan.route.as_str() {
         "team" => return team::run(t, cancel).await,
+        "connect" => return connect::turn::run(t, &plan, cancel).await,
         "self" => return change_prompt(t, cancel).await,
         _ => {}
     }
@@ -695,7 +697,12 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
     ));
     let s = core.settings();
     let mut routes = ROUTES.to_vec();
-    routes.retain(|r| (*r != "team" || s.team) && (*r != "self" || s.can.change_prompt));
+    let links = connect::turn::rules(&core);
+    routes.retain(|r| {
+        (*r != "connect" || links.is_some())
+            && (*r != "team" || s.team)
+            && (*r != "self" || s.can.change_prompt)
+    });
     let mut rules = ROUTE_PROMPT.to_string();
     if s.team {
         rules.push_str("\nThere is one more route, \"team\": a big job with several different parts that need different specialists, for example a game with its own drawn artwork and a written story. Use it only for those; one specialist is quicker for everything else.");
@@ -703,7 +710,12 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
     if s.can.change_prompt {
         rules.push_str("\nThere is one more route, \"self\": the user wants to change how you behave from now on, such as your tone, your name, your rules or your system prompt. Not for a wish about a single answer.");
     }
-    let schema = json!({
+    let mut ids = vec![];
+    if let Some((text, on)) = links {
+        rules.push_str(&text);
+        ids = on;
+    }
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "route": {"type": "string", "enum": routes},
@@ -718,6 +730,9 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
         "required": ["route", "prompt"],
         "additionalProperties": false
     });
+    if !ids.is_empty() {
+        schema["properties"]["connector"] = json!({"type": "string", "enum": ids});
+    }
     let body = json!({
         "messages": [{"role": "system", "content": rules}, {"role": "user", "content": u}],
         "temperature": 0.2, "max_tokens": 500,
@@ -1036,7 +1051,7 @@ pub(crate) async fn code(
     bail!("The coding model used all {MAX_STEPS} steps for one message. Say \"continue\" to let it keep going.")
 }
 
-fn call_id(id: &str, step: usize, i: usize) -> String {
+pub(crate) fn call_id(id: &str, step: usize, i: usize) -> String {
     if id.is_empty() {
         format!("call{step:03}{i:02}")
     } else {
@@ -1045,7 +1060,7 @@ fn call_id(id: &str, step: usize, i: usize) -> String {
 }
 
 /// Makes room by dropping the contents of old tool results and old file writes.
-fn compact(msgs: &mut [Value], budget: usize) {
+pub(crate) fn compact(msgs: &mut [Value], budget: usize) {
     let mut total: usize = msgs.iter().map(llm::estimate).sum();
     let last = msgs.len().saturating_sub(6);
     for m in msgs[..last].iter_mut() {
@@ -1153,7 +1168,11 @@ async fn use_tool(
     }
 }
 
-async fn approve(t: &mut Turn, i: usize, cancel: &CancellationToken) -> Result<Decision> {
+pub(crate) async fn approve(
+    t: &mut Turn,
+    i: usize,
+    cancel: &CancellationToken,
+) -> Result<Decision> {
     let Part::Tool { id, .. } = &t.msg.parts[i] else {
         bail!("not a tool")
     };

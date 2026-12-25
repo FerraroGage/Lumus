@@ -2,6 +2,7 @@ pub mod cards;
 pub mod catalog;
 pub mod claude;
 pub mod conductor;
+pub mod connect;
 pub mod downloads;
 pub mod engines;
 pub mod gateway;
@@ -10,6 +11,7 @@ pub mod images;
 pub mod llm;
 pub mod paths;
 pub mod proc;
+pub mod secrets;
 pub mod settings;
 pub mod speech;
 pub mod stage;
@@ -109,6 +111,7 @@ pub enum Event {
 #[serde(rename_all = "lowercase")]
 pub enum Route {
     Team,
+    Connect,
     #[serde(untagged)]
     One(Role),
 }
@@ -156,6 +159,13 @@ pub struct Core {
     turns: Mutex<HashMap<String, CancellationToken>>,
     preview: OnceCell<gateway::Preview>,
     installing: tokio::sync::Mutex<()>,
+    vault: Arc<secrets::Vault>,
+    /// Connectors whose sign-in no longer works.
+    stale: Mutex<HashSet<String>>,
+    renewing: Arc<tokio::sync::Mutex<()>>,
+    browser: tokio::sync::Mutex<Option<connect::browser::Browser>>,
+    /// How long a sign-in page may stay open.
+    pub sign_in_wait: Mutex<Duration>,
     pub staged_update: Mutex<Option<std::path::PathBuf>>,
     pub gateway_error: Mutex<Option<String>>,
 }
@@ -211,6 +221,10 @@ impl Core {
             .with_context(|| format!("Could not create the data folder {}", root.display()))?;
         let settings = Settings::load(&paths);
         settings.save(&paths)?;
+        // Two libraries bring their own encryption unless one is chosen here.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let vault = secrets::Vault::open(paths.secrets());
         std::fs::create_dir_all(&settings.models_dir).ok();
         Ok(Arc::new(Self {
             hw: Hardware::detect(),
@@ -229,6 +243,11 @@ impl Core {
             turns: Default::default(),
             preview: OnceCell::new(),
             installing: Default::default(),
+            vault: Arc::new(vault),
+            stale: Default::default(),
+            renewing: Default::default(),
+            browser: Default::default(),
+            sign_in_wait: Mutex::new(Duration::from_secs(300)),
             staged_update: Default::default(),
             gateway_error: Default::default(),
             paths,
@@ -1422,7 +1441,9 @@ impl Core {
     pub async fn shutdown(&self) {
         self.turns.lock().values().for_each(|c| c.cancel());
         self.jobs.lock().iter().for_each(|j| j.cancel.cancel());
-        let _ = tokio::time::timeout(Duration::from_secs(5), self.stage.unload()).await;
+        let engines = tokio::time::timeout(Duration::from_secs(5), self.stage.unload());
+        let window = tokio::time::timeout(Duration::from_secs(9), self.close_browser());
+        let _ = tokio::join!(engines, window);
     }
 }
 

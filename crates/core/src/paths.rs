@@ -64,6 +64,9 @@ impl Paths {
     pub fn settings(&self) -> PathBuf {
         self.root.join("settings.json")
     }
+    pub fn secrets(&self) -> PathBuf {
+        self.root.join("secrets.bin")
+    }
     pub fn library(&self) -> PathBuf {
         self.root.join("library.json")
     }

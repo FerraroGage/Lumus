@@ -18,7 +18,11 @@ struct World {
 
 /// Cargo has changed where it puts test programs, so this looks upwards for the examples folder.
 fn engine() -> PathBuf {
-    let name = format!("stand_in_engine{}", std::env::consts::EXE_SUFFIX);
+    example("stand_in_engine")
+}
+
+fn example(name: &str) -> PathBuf {
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
         .unwrap()
         .ancestors()
@@ -31,6 +35,7 @@ async fn world() -> World {
     std::env::set_var("LUMUS_TEXT_ENGINE", engine());
     std::env::set_var("LUMUS_IMAGE_ENGINE", engine());
     std::env::set_var("LUMUS_SPEECH_ENGINE", engine());
+    std::env::set_var("LUMUS_CLAUDE", engine());
     let dir = tempfile::tempdir().unwrap();
     let (tx, rx) = unbounded_channel();
     let core = Core::new(dir.path().join("data"), move |e| {
@@ -601,4 +606,125 @@ async fn finds_the_best_card_first() {
         numbers,
         [("CUDA_VISIBLE_DEVICES", "2"), ("CUDA_VISIBLE_DEVICES", "0")]
     );
+}
+
+/// Turns on a small service that keeps its notes in a file.
+async fn notes(w: &World) -> PathBuf {
+    let file = w.dir.path().join("all.notes");
+    let kind = lumus_core::connect::Kind::Local {
+        command: example("stand_in_service").to_string_lossy().into(),
+        args: vec![file.to_string_lossy().into()],
+    };
+    let id = w.core.add_connector("Notes", kind).await.unwrap();
+    w.core.connect(&id, None, |_| {}).await.unwrap();
+    file
+}
+
+fn cards(m: &Message) -> Vec<(String, String)> {
+    m.parts
+        .iter()
+        .filter_map(|p| match p {
+            Part::Tool { title, status, .. } => Some((title.clone(), status.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uses_a_service_and_asks_before_changing() {
+    let mut w = world().await;
+    let c = w.send("Please use my notes");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert!(cards(&m).is_empty(), "nothing is connected yet");
+
+    let file = notes(&w).await;
+    let c = w.send("Please use my notes");
+    let (m, asked) = w.finish(&c, Decision::Deny).await;
+    assert_eq!(asked, 1);
+    assert!(!file.exists(), "no means no");
+    assert_eq!(m.text(), "What would you like instead?");
+
+    let c = w.send("Please use my notes");
+    let (m, asked) = w.finish(&c, Decision::Allow).await;
+    // Reading asks too, because nobody vouches for a service the user added.
+    assert_eq!(asked, 3);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "milk 1\nmilk 2");
+    assert!(cards(&m).iter().all(|c| c.1 == "done"), "{:?}", cards(&m));
+    // The service offers 62 tools.
+    assert!(m.text().contains("Done with 2 tools"), "{}", m.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn allow_in_this_chat_holds_for_that_tool_only() {
+    let mut w = world().await;
+    notes(&w).await;
+    let c = w.send("Please use my notes");
+    let (_, asked) = w.finish(&c, Decision::Always).await;
+    assert_eq!(asked, 2, "once for listing, once for adding");
+    let c = w.send("Please use my notes");
+    let (_, asked) = w.finish(&c, Decision::Always).await;
+    assert_eq!(asked, 2, "another chat asks again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn asks_claude() {
+    let mut w = world().await;
+    w.core.connect("claude", None, |_| {}).await.unwrap();
+    let c = w
+        .core
+        .send(
+            None,
+            "Ask Claude".into(),
+            vec![],
+            None,
+            Some(Route::Connect),
+        )
+        .unwrap();
+    let (m, asked) = w.finish(&c, Decision::Allow).await;
+    assert_eq!(asked, 1, "the question leaves this PC");
+    assert!(
+        m.text().contains("You asked: What is six times seven?"),
+        "{}",
+        m.text()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_site_asks_first() {
+    if lumus_core::connect::browser::found().is_empty() {
+        eprintln!("no browser here, nothing to try");
+        return;
+    }
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port());
+    let page = "<title>Tea</title><label>Tea <input name=t></label><button onclick=\"document.body.append(' Ordered '+document.querySelector('input').value)\">Order</button>";
+    let app = axum::Router::new().route(
+        "/",
+        axum::routing::get(move || async move { axum::response::Html(page) }),
+    );
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let mut w = world().await;
+    w.core.connect("browser", None, |_| {}).await.unwrap();
+    let ask = format!("Please use {url}");
+    let c = w.send(&ask);
+    let (m, asked) = w.finish(&c, Decision::Deny).await;
+    assert_eq!(
+        (asked, m.text().as_str()),
+        (1, "What would you like instead?")
+    );
+    let c = w.send(&ask);
+    let (m, asked) = w.finish(&c, Decision::Allow).await;
+    assert_eq!(
+        asked,
+        3,
+        "the site, the text and the button: {:?}",
+        cards(&m)
+    );
+    assert!(m.text().contains("Ordered Oolong"), "{}", m.text());
+    // The user closes the window; the next request opens it again.
+    w.core.close_browser().await;
+    let c = w.send(&ask);
+    let (m, _) = w.finish(&c, Decision::Always).await;
+    assert!(m.text().contains("Ordered Oolong"), "{}", m.text());
+    w.core.close_browser().await;
 }

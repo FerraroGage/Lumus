@@ -1,3 +1,4 @@
+use crate::connect::Connector;
 use crate::paths::{write_atomic, Paths};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,11 @@ pub struct Settings {
     /// Let a lead model split big jobs between several models without being told to.
     pub team: bool,
     pub cards: Cards,
+    /// Connectors the user added, and the ids of all that are turned on.
+    pub connectors: Vec<Connector>,
+    pub connected: Vec<String>,
+    /// chrome | edge | firefox. Empty means the first one found.
+    pub browser: Option<String>,
     /// Empty means the chat model.
     pub team_lead: Option<String>,
     /// Models the lead may use. Empty means all that are installed.
@@ -130,6 +136,9 @@ impl Default for Settings {
             can: Can::default(),
             team: false,
             cards: Cards::Share,
+            connectors: vec![],
+            connected: vec![],
+            browser: None,
             team_lead: None,
             team_helpers: vec![],
             idle_minutes: 15,

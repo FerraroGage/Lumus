@@ -19,6 +19,9 @@ pub struct ClaudeStatus {
 }
 
 pub fn find() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("LUMUS_CLAUDE") {
+        return Some(p.into());
+    }
     if let Ok(p) = which::which("claude") {
         return Some(p);
     }

@@ -73,9 +73,25 @@ async fn chat(Json(q): Json<Value>) -> Response {
         };
         return text(&json!({"steps": steps}).to_string());
     }
+    if q["response_format"]["json_schema"]["name"] == "names" {
+        let all =
+            &q["response_format"]["json_schema"]["schema"]["properties"]["names"]["items"]["enum"];
+        let names: Vec<&Value> = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n.as_str().unwrap().contains("note"))
+            .collect();
+        return text(&json!({"names": names}).to_string());
+    }
     if q.get("response_format").is_some() {
         let ask = said.rsplit("latest user message:").next().unwrap_or("");
-        let route = if ask.contains("from now on") && rules.contains("\"self\"") {
+        let link = q["response_format"]["json_schema"]["schema"]["properties"]["connector"]["enum"]
+            [0]
+        .clone();
+        let route = if link.is_string() && ask.contains("please use") {
+            "connect"
+        } else if ask.contains("from now on") && rules.contains("\"self\"") {
             "self"
         } else if ask.contains("aloud") {
             "speech"
@@ -96,7 +112,7 @@ async fn chat(Json(q): Json<Value>) -> Response {
             ""
         };
         return text(
-            &json!({"route": route, "prompt": p, "shape": "wide", "model_kind": "speech"})
+            &json!({"route": route, "prompt": p, "shape": "wide", "model_kind": "speech", "connector": link.as_str().unwrap_or("")})
                 .to_string(),
         );
     }
@@ -109,6 +125,41 @@ async fn chat(Json(q): Json<Value>) -> Response {
             .and_then(|m| m["content"].as_str())
             .unwrap_or("")
             .to_lowercase();
+        if rules.contains("outside service") {
+            let n = q["tools"].as_array().unwrap().len();
+            let has = |t: &str| q["tools"].to_string().contains(&format!("\"{t}\""));
+            if said.contains("turned down") {
+                return text("What would you like instead?");
+            }
+            if has("ask_claude") && done == 0 {
+                return tool(
+                    "ask_claude",
+                    json!({"question": "What is six times seven?"}),
+                );
+            }
+            if has("open") {
+                let url = ask.split_whitespace().find(|w| w.starts_with("http"));
+                return match done {
+                    0 => tool("open", json!({"url": url})),
+                    1 => tool("type", json!({"number": 1, "text": "Oolong"})),
+                    2 => tool("click", json!({"number": 2})),
+                    _ => text(&format!(
+                        "Page says: {}",
+                        last["content"].as_str().unwrap_or("")
+                    )),
+                };
+            }
+            if has("add_note") && done < 3 {
+                return match done {
+                    0 => tool("list_notes", json!({})),
+                    n => tool("add_note", json!({"text": format!("milk {n}")})),
+                };
+            }
+            return text(&format!(
+                "Done with {n} tools. {}",
+                last["content"].as_str().unwrap_or("")
+            ));
+        }
         if ask.contains("escape") && done == 0 {
             return tool(
                 "write_file",
@@ -147,6 +198,15 @@ async fn messages(Json(q): Json<Value>) -> Response {
 
 #[tokio::main]
 async fn main() {
+    if std::env::args().any(|a| a == "--strict-mcp-config") {
+        // Plays Claude Code answering a single question.
+        let q = std::io::read_to_string(std::io::stdin()).unwrap();
+        println!(
+            "{}",
+            json!({"type": "result", "is_error": false, "result": format!("You asked: {q}")})
+        );
+        return;
+    }
     if std::env::args().any(|a| a == "--list-devices") {
         println!("Available devices:");
         match std::env::var("CUDA_VISIBLE_DEVICES").as_deref() {

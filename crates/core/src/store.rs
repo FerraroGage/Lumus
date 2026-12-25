@@ -135,6 +135,9 @@ pub struct Plan {
     /// For questions about models: which kind, and whether an uncensored one was asked for.
     #[serde(default)]
     pub model_kind: String,
+    /// Which connector, for the route of that name.
+    #[serde(default)]
+    pub connector: String,
     #[serde(default)]
     pub uncensored: bool,
 }
