@@ -93,6 +93,29 @@ fn object(s: &str) -> Option<Value> {
     all.next()?.ok()
 }
 
+/// A schema the way a person would write it down. Small models only repeat a real one.
+fn shape(s: &Value) -> String {
+    if let Some(e) = s["enum"].as_array() {
+        let all: Vec<String> = e.iter().map(Value::to_string).collect();
+        return all.join(" or ");
+    }
+    match s["type"].as_str() {
+        Some("object") => {
+            let all: Vec<String> = s["properties"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| format!("\"{k}\": {}", shape(v)))
+                .collect();
+            format!("{{{}}}", all.join(", "))
+        }
+        Some("array") => format!("[{}, ...]", shape(&s["items"])),
+        Some("integer") => "number".into(),
+        Some("boolean") => "true or false".into(),
+        _ => "\"text\"".into(),
+    }
+}
+
 /// For models that cannot be held to a format: asks for it in words.
 fn ask_in_words(body: &mut Value) -> bool {
     let Some(f) = body
@@ -102,8 +125,8 @@ fn ask_in_words(body: &mut Value) -> bool {
         return false;
     };
     let rule = format!(
-        "\n\nAnswer with one JSON object and no other words. It must match this schema: {}",
-        f["json_schema"]["schema"]
+        "\n\nAnswer with one JSON object and no other words, in this shape: {}",
+        shape(&f["json_schema"]["schema"])
     );
     match &mut body["messages"][0]["content"] {
         Value::String(s) => s.push_str(&rule),
@@ -278,6 +301,16 @@ fn absorb(out: &mut Reply, v: &Value, on: &mut impl FnMut(Delta)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_a_schema_in_words() {
+        let s = json!({"type": "object", "properties": {"picks": {"type": "array", "items": {"type": "object", "properties": {
+            "job": {"type": "string", "enum": ["chat", "code"]}, "n": {"type": "integer"}, "why": {"type": "string"}}}}}});
+        assert_eq!(
+            shape(&s),
+            r#"{"picks": [{"job": "chat" or "code", "n": number, "why": "text"}, ...]}"#
+        );
+    }
 
     #[test]
     fn takes_thinking_out_of_the_answer() {

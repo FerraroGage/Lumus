@@ -63,7 +63,7 @@ async fn chat(Json(q): Json<Value>) -> Response {
         let e = json!({"error": {"message": "Failed to initialize samplers: std::exception"}});
         return (axum::http::StatusCode::BAD_REQUEST, Json(e)).into_response();
     }
-    if rules.contains("It must match this schema") {
+    if rules.contains("in this shape: {") {
         return text(
             "<think>Drawing {it} fits.</think>\nSure! {\"route\": \"image\", \"prompt\": \"A cat\", \"shape\": \"wide\", \"model_kind\": \"\"}",
         );
