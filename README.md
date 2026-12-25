@@ -40,6 +40,10 @@ Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more
 
 **Videos.** Ask in the chat. Clips are silent and up to 5 seconds long. This needs a graphics card with at least 4 GB, and a clip can take several minutes.
 
+**From a picture.** Open a picture in the Library to turn it into a video or to get four more like it.
+
+**Game sounds.** The Library has twelve kinds of short retro sounds, such as a coin or an explosion. The coding model can add them to games it makes.
+
 **Speech.** Ask to hear something, or paste text and ask for it to be read. There are ten voices, in English only, and they work without a graphics card.
 
 Everything you make is kept in the Library.
@@ -66,13 +70,13 @@ Lumus asks before it uses a new site, fills something in, or changes or sends an
 **Claude Code.** There are two ways to connect it, both on the Claude Code page:
 
 - Start Claude Code on your local coding model. This only affects the window it opens.
-- Add your local models to your normal Claude Code, so Claude can draw, make clips, speak and pass jobs to them.
+- Add your local models to your normal Claude Code, in the terminal or the Claude desktop app. Then ask Claude for what you need, for example "draw a title screen and save it in assets", and it makes pictures, clips, speech and game sounds on your PC and puts them in your project. It opens Lumus when it needs it and never replaces a file that is already there.
 
 Other programs can use the OpenAI or Anthropic address shown on that page.
 
 ## Good to know
 
-- It cannot make music or sound effects.
+- It cannot make music, and the only sound effects are the short game sounds.
 - Local models are weaker than the big online ones. A 4B or 9B model makes simple games and scripts. Larger projects need a 24 GB card and a 27B model, and even then you should read what it wrote.
 - Claude Code sends long instructions, so the first answer from a local model can take minutes.
 - Commands you approve run with your normal user rights. Read them first.

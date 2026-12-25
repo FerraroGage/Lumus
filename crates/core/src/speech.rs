@@ -275,12 +275,23 @@ fn add_libraries(cmd: &mut Command, engine: &Installed) {
 
 /// Joins recordings of the same format, with a short pause between them.
 #[derive(Default)]
-struct Wav {
+pub(crate) struct Wav {
     format: Vec<u8>,
     data: Vec<u8>,
 }
 
 impl Wav {
+    pub(crate) fn mono(rate: u32, samples: &[i16]) -> Self {
+        let mut format = vec![1, 0, 1, 0];
+        format.extend(rate.to_le_bytes());
+        format.extend((rate * 2).to_le_bytes());
+        format.extend([2, 0, 16, 0]);
+        Self {
+            format,
+            data: samples.iter().flat_map(|s| s.to_le_bytes()).collect(),
+        }
+    }
+
     fn rate(&self) -> (u32, u16) {
         let g = |a: usize| u16::from_le_bytes([self.format[a], self.format[a + 1]]);
         (
@@ -336,12 +347,12 @@ impl Wav {
         Ok(())
     }
 
-    fn seconds(&self) -> f32 {
+    pub(crate) fn seconds(&self) -> f32 {
         let (rate, block) = self.rate();
         self.data.len() as f32 / (rate.max(1) as f32 * block.max(1) as f32)
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub(crate) fn bytes(&self) -> Vec<u8> {
         let mut o = Vec::with_capacity(self.data.len() + 64);
         o.extend(b"RIFF");
         o.extend(((20 + self.format.len() + self.data.len()) as u32).to_le_bytes());

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0
+
+- Claude Code can make pictures, videos, speech and game sounds on your PC and save them straight into your project. It opens Lumus by itself when it needs it, makes several at once, starts videos from a picture, and does not give up on slow work.
+- Adding the tools now also works when you only have the Claude desktop app. If you added them before, press Reconnect on the Claude Code page.
+- Game sounds: coins, jumps, explosions and nine more, instantly and without a model. They are in the Library, and the coding model can put them in the games it makes.
+- Make it move: turn a picture in the Library into a short video
+- Four more like this: new versions of a picture you like
+- Search in the Library
+- With two graphics cards, a chat model that fits on one card now stays on the faster one instead of being split. On our test PC answers came 2.5 times as fast. Lumus times the cards the first few times it starts.
+- With two graphics cards of different sizes, pictures and videos are now planned for the memory of the smaller one, as that may be the one doing the work
+- Questions from Claude Code to a local model no longer think without a limit
+
+Tried on a PC with an RTX 3080 and a Radeon RX 9060 XT together. Signing in to the real online services is still untested.
+
 ## 1.1.0
 
 - Connectors: the chat can use a web browser (Chrome, Edge or Firefox), Claude, GitHub, Notion, Linear, Jira and Confluence, Sentry, Canva, and any other MCP server you add. All are off until you connect them, and it asks before it changes or sends anything.

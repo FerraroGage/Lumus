@@ -2,7 +2,7 @@
 
 use lumus_core::catalog::{Model, Role};
 use lumus_core::settings::{EditMode, Thinking};
-use lumus_core::store::{Chat, Message, Part};
+use lumus_core::store::{Chat, MediaKind, Message, Part};
 use lumus_core::{Core, Decision, Doing, Event, Route};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -202,7 +202,11 @@ async fn builds_a_game_with_approval_and_undo() {
     assert!(!kinds(&m).contains(&"error".into()), "{:?}", m.parts);
     let p = w.dir.path().join("projects/lander-game");
     assert!(p.join("index.html").is_file() && p.join("art/ship.png").is_file());
-    assert_eq!(m.changed, ["index.html", "art/ship.png"]);
+    assert_eq!(
+        m.changed,
+        ["index.html", "art/ship.png", "sounds/start.wav"]
+    );
+    assert!(p.join("sounds/start.wav").is_file());
     let out = m
         .parts
         .iter()
@@ -252,7 +256,7 @@ async fn a_no_changes_nothing() {
         .path()
         .join("projects/lander-game/index.html")
         .exists());
-    assert_eq!(m.changed, ["art/ship.png"]);
+    assert_eq!(m.changed, ["art/ship.png", "sounds/start.wav"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -377,7 +381,7 @@ async fn serves_claude_code() {
         .json()
         .await
         .unwrap();
-    assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 5);
+    assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 9);
     let r: Value = rpc(
         "tools/call",
         json!({"name":"generate_image","arguments":{"prompt":"a fox"}}),
@@ -395,6 +399,71 @@ async fn serves_claude_code() {
         .await
         .unwrap();
     assert_eq!(r["result"]["isError"], true);
+}
+
+/// The way Claude Code makes things: straight into a project, and as jobs when it takes long.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_code_makes_media() {
+    let w = world().await;
+    let use_tool = |name: &'static str, args: Value| {
+        let core = w.core.clone();
+        async move {
+            let q = json!({"id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
+            let r = lumus_core::mcp::handle(&core, &q).await.unwrap()["result"].take();
+            let c = r["content"].as_array().unwrap();
+            let t = c.last().unwrap()["text"].as_str().unwrap().to_string();
+            (r["isError"] == true, t)
+        }
+    };
+    let id = |t: &str| t.split("job ").nth(1).unwrap()[..8].to_string();
+    let art = w.dir.path().join("game").join("art");
+
+    let to = art.join("ship.png");
+    let ask = json!({"prompt":"a ship","count":3,"shape":"wide","seed":5,"save_to":to});
+    let (bad, t) = use_tool("generate_image", ask.clone()).await;
+    assert!(!bad && t.contains("seed 5") && t.contains("seed 7") && t.contains("1216x832"));
+    assert_eq!(std::fs::read_dir(&art).unwrap().count(), 3);
+    let (bad, t) = use_tool("generate_image", ask).await;
+    assert!(bad && t.contains("already exists"), "{t}");
+
+    let slow = json!({"prompt":"a long one","steps":100,"wait":0});
+    let (_, first) = use_tool("generate_image", slow.clone()).await;
+    let (_, second) = use_tool("generate_image", slow).await;
+    let (_, t) = use_tool("cancel_job", json!({"job": id(&first)})).await;
+    assert_eq!(t, "Stopped.");
+    let (bad, t) = use_tool("wait_for_job", json!({"job": id(&first)})).await;
+    assert!(bad && t == "stopped", "{t}");
+    let (bad, t) = use_tool("wait_for_job", json!({"job": id(&second)})).await;
+    assert!(!bad && t.starts_with("Saved to"), "{t}");
+    assert!(use_tool("wait_for_job", json!({"job":"nope"})).await.0);
+
+    let to = art.join("coin.wav");
+    let (bad, _) = use_tool("make_game_sound", json!({"kind":"coin","save_to":to})).await;
+    assert!(!bad && to.is_file());
+    let (_, t) = use_tool("list_media", json!({"kind":"audio"})).await;
+    assert_eq!(t.lines().count(), 1, "{t}");
+    let (_, t) = use_tool("list_media", json!({"search":"ship"})).await;
+    assert_eq!(t.lines().count(), 3, "{t}");
+    let (bad, t) = use_tool("generate_video", json!({"prompt":"waves"})).await;
+    assert!(bad && t.contains("No video model"), "{t}");
+}
+
+/// Hanging up on a picture that nobody waits for any more frees the graphics card.
+#[tokio::test(flavor = "multi_thread")]
+async fn hanging_up_stops_the_drawing() {
+    let mut w = world().await;
+    let core = w.core.clone();
+    let q = json!({"id":1,"method":"tools/call","params":{"name":"generate_image","arguments":{"prompt":"x","steps":100}}});
+    let t = tokio::spawn(async move { lumus_core::mcp::handle(&core, &q).await });
+    while !matches!(w.rx.recv().await, Some(Event::Drawing { step: 2.., .. })) {}
+    t.abort();
+    let r = lumus_core::images::ImageRequest {
+        prompt: "next".into(),
+        ..Default::default()
+    };
+    let go = Default::default();
+    w.core.clone().draw(r, None, &go).await.unwrap();
+    assert_eq!(lumus_core::images::list(&w.core.paths).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -605,7 +674,8 @@ async fn switched_off_means_off() {
     // The stand-in asks for the drawing and command tools anyway.
     let c = w.send("Make a game");
     let (m, _) = w.finish(&c, Decision::Allow).await;
-    assert!(!m.parts.iter().any(|p| matches!(p, Part::Image(_))));
+    let drawn = |p: &Part| matches!(p, Part::Image(i) if i.kind == MediaKind::Image);
+    assert!(!m.parts.iter().any(drawn));
     assert!(!m
         .parts
         .iter()
@@ -646,7 +716,10 @@ async fn finds_the_best_card_first() {
         exe: engine(),
     };
     let cards = lumus_core::cards::find(&e, 5).await;
-    let numbers: Vec<_> = cards.iter().map(|c| (c.0, c.1.as_str())).collect();
+    let numbers: Vec<_> = cards
+        .iter()
+        .map(|c| (c.only.0, c.only.1.as_str()))
+        .collect();
     assert_eq!(
         numbers,
         [("CUDA_VISIBLE_DEVICES", "2"), ("CUDA_VISIBLE_DEVICES", "0")]

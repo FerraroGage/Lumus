@@ -35,13 +35,22 @@ export function ClaudePage() {
     <div class="page claude">
       <header class="page-head">
         <h1>Claude Code</h1>
-        <p>{!s ? "Looking for Claude Code" : s.installed ? `Version ${s.version ?? "unknown"} is installed` : "Not installed on this PC"}</p>
+        <p>{!s ? "Looking for Claude Code" : s.installed ? `Version ${s.version ?? "unknown"} is installed` : s.canAdd ? "Found the Claude desktop app, but not the terminal version" : "Not installed on this PC"}</p>
       </header>
       {o.gatewayError && <div class="err">{o.gatewayError}</div>}
+      <section class="way">
+        <h2>Give Claude Code your local models</h2>
+        <p>Keep using Claude as normal, and let it make pictures, clips, speech and game sounds on this PC and save them in your project. Try asking it to "make a title screen with lumus". It opens Lumus by itself when it needs it.</p>
+        <div class="acts">
+          {s?.toolsAdded ? <><span class="have-it">Added</span><Button disabled={wait} onClick={() => void tools(false)}>Remove</Button></>
+            : <Button kind="primary" disabled={!s?.canAdd || wait} onClick={() => void tools(true)}>{wait ? "Adding" : s?.toolsStale ? "Reconnect" : "Add to Claude Code"}</Button>}
+        </div>
+        {s?.toolsStale && <p class="hint">This was added by an older version or another copy of Lumus. Reconnect so Claude Code can open Lumus by itself.</p>}
+      </section>
       {s && !s.installed && (
         <section class="way">
-          <h2>Get Claude Code first</h2>
-          <p>Claude Code is Anthropic's coding assistant for the terminal. This opens a window that runs Anthropic's own installer from claude.ai.</p>
+          <h2>{s.canAdd ? "Get the terminal version" : "Get Claude Code first"}</h2>
+          <p>{s.canAdd ? "You only need this to run Claude Code on your own models. " : "Claude Code is Anthropic's coding assistant. "}This opens a window that runs Anthropic's own installer from claude.ai.</p>
           <div class="acts"><Button kind="primary" onClick={() => void act("claude_install")}>Install Claude Code</Button><Button kind="quiet" onClick={look}>Check again</Button></div>
         </section>
       )}
@@ -58,15 +67,6 @@ export function ClaudePage() {
           <p class="hint">Paste this into PowerShell in your project folder. It contains your private key, so do not share it.</p>
           <div class="cmd"><pre class="selectable">{cmd}</pre><Button small icon="copy" onClick={() => void copy(cmd)}>Copy</Button></div>
         </details>
-      </section>
-      <section class="way">
-        <h2>Give Claude Code your local models</h2>
-        <p>Keep using Claude as normal, and let it draw pictures, make clips, speak and hand off jobs to the models on this PC. Try asking it to "make a title screen with lumus". Lumus has to be open.</p>
-        <div class="acts">
-          {s?.toolsAdded ? <><span class="have-it">Added</span><Button disabled={wait} onClick={() => void tools(false)}>Remove</Button></>
-            : <Button kind="primary" disabled={!s?.installed || wait} onClick={() => void tools(true)}>{wait ? "Adding" : s?.toolsStale ? "Reconnect" : "Add to Claude Code"}</Button>}
-        </div>
-        {s?.toolsStale && <p class="hint">The address or key has changed since you added it.</p>}
       </section>
       <section class="way">
         <h2>Other programs</h2>
