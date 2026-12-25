@@ -93,6 +93,11 @@ async fn hub_files(core: C<'_>, repo: String) -> R<Vec<HubFile>> {
 }
 
 #[tauri::command]
+async fn find_models(core: C<'_>) -> R<()> {
+    say(core.inner().clone().find_models().await)
+}
+
+#[tauri::command]
 fn add_from_hub(core: C<'_>, pick: HubPick) -> R<String> {
     say(core.add_from_hub(pick))
 }
@@ -389,6 +394,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         unload,
         hub_search,
         hub_files,
+        find_models,
         add_from_hub,
         add_file,
         chats,

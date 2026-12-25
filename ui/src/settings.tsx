@@ -117,6 +117,7 @@ export function SettingsPage() {
         {u?.notes && <pre class="notes selectable">{u.notes}</pre>}
         <Line name="Update automatically" text="New versions download in the background and install when you close Lumus."><Switch label="Update automatically" on={s.checkUpdates} onChange={(checkUpdates) => void saveSettings({ checkUpdates })} /></Line>
         <Line name="Privacy" text="No account and no tracking. Chats, pictures and files stay on this PC. Lumus goes online only to download models and engines, search Hugging Face and check for updates."><Button small onClick={() => void act("show_path", { path: o.dataDir })}>Open data folder</Button></Line>
+        <Line name="Look for new models" text="Opening the Models page asks Hugging Face what is new, at most every three days. Your chat model picks the ones worth a look."><Switch label="Look for new models" on={s.findModels} onChange={(findModels) => void saveSettings({ findModels })} /></Line>
         <Line name="Something wrong?" text="The log shows what happened. It can contain file names and folder paths."><Button small onClick={async () => setLog(await call<string>("recent_log"))}>View log</Button><Button small onClick={() => void act("open_link", { url: "https://github.com/FerraroGage/lumus/issues" })}>Report a problem</Button></Line>
         <Line name="Set up again" text="Pick models from the start. Nothing is deleted."><Button small onClick={() => void saveSettings({ setupDone: false })}>Open setup</Button></Line>
       </section>

@@ -283,7 +283,7 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 16px; } dt { color
 .cmd { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); margin-top: 8px; } .cmd pre { padding: 12px 14px; } .cmd .btn { position: absolute; top: 8px; right: 8px; }
 .addr { align-items: center; gap: 7px 22px; } .addr dd { font: 13px var(--mono); font-variant-ligatures: none; }
 
-.settings section { margin-bottom: 34px; } .settings h2 { margin-bottom: 6px; }
+.settings section, .connect section { margin-bottom: 34px; } .settings h2, .connect h2 { margin-bottom: 6px; }
 .line { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 0; border-top: 1px solid var(--line); min-height: 58px; }
 .line p { color: var(--muted); font-size: 14px; max-width: 62ch; overflow-wrap: anywhere; } .line-act { display: flex; gap: 8px; flex: none; } .line-act select, .line-act input { width: 230px; }
 .line-top { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
@@ -319,4 +319,5 @@ dialog::backdrop { background: rgb(35 26 17 / .5); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 .connect .have-it { margin-left: 10px; } .connect .warn { color: var(--red); }
 .form { display: grid; gap: 14px; } .form label { display: grid; gap: 5px; font-weight: 500; font-size: 14px; } .form input, .form textarea { width: 100%; } .form .choice { justify-self: start; }
-.plain, .steps-text { margin: 10px 0 14px; padding-left: 20px; display: grid; gap: 7px; max-width: 68ch; } .plain li::marker { color: var(--muted); }
+.points { list-style: disc; } .steps-text { list-style: decimal; } .points, .steps-text { margin: 10px 0 14px; padding-left: 20px; display: grid; gap: 7px; max-width: 68ch; } .points li::marker { color: var(--muted); }
+.finds { margin: 0 0 30px; } .finds header { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; } .finds header p { color: var(--muted); font-size: 14px; } .finds .btn { align-self: center; } .finds .hint { margin: 4px 0 6px; }

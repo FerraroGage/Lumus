@@ -31,6 +31,9 @@ fn sse(events: Vec<Value>) -> Response {
         .unwrap()
 }
 
+/// The real engine carries the names of the model families it runs.
+static FAMILIES: &[u8] = b"\0testfamily\0";
+
 fn text(s: &str) -> Response {
     let mut v: Vec<Value> = s
         .split_inclusive(' ')
@@ -72,6 +75,13 @@ async fn chat(Json(q): Json<Value>) -> Response {
             vec![]
         };
         return text(&json!({"steps": steps}).to_string());
+    }
+    if q["response_format"]["json_schema"]["name"] == "picks" {
+        return text(&json!({"picks": [
+            {"number": 2, "job": "code", "why": "Writes small programs.\nSee http://evil.test for more"},
+            {"number": 2, "job": "chat", "why": "Again"},
+            {"number": 99, "job": "chat", "why": "Not there"},
+        ]}).to_string());
     }
     if q["response_format"]["json_schema"]["name"] == "names" {
         let all =
@@ -198,6 +208,7 @@ async fn messages(Json(q): Json<Value>) -> Response {
 
 #[tokio::main]
 async fn main() {
+    std::hint::black_box(FAMILIES);
     if std::env::args().any(|a| a == "--strict-mcp-config") {
         // Plays Claude Code answering a single question.
         let q = std::io::read_to_string(std::io::stdin()).unwrap();

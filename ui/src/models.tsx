@@ -5,7 +5,7 @@ import { act, byId, call, downloadOf, downloads, models, overview, refresh, save
 import { count, gb, left, size } from "./format";
 import { Icon } from "./icons";
 import { Button, Choice, confirm, Dialog, IconButton, Meter, Switch } from "./ui";
-import type { Download, HubFile, HubRepo, Model, Picks, Role } from "./types";
+import type { Download, Find, HubFile, HubRepo, Model, Picks, Role } from "./types";
 
 export const ROLE: Record<Role, string> = { chat: "Chat", code: "Coding", image: "Pictures", video: "Video", speech: "Voice" };
 export const FIT = { great: "Runs well", slow: "Runs slowly", no: "Too big for this PC" };
@@ -146,6 +146,55 @@ function HubDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+const DAY = 86400000;
+const looked = (t: number) => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
+
+/** New models from Hugging Face that run on this PC, picked by the chat model. */
+function Finds() {
+  const o = overview.value!;
+  const [err, setErr] = useState("");
+  const { checked, list } = o.finds;
+  const look = async (asked: boolean) => {
+    setErr("");
+    try { await call("find_models"); } catch (e) { if (asked) setErr(String(e)); }
+    await refresh();
+  };
+  useEffect(() => {
+    if (o.settings.findModels && !o.finding && Date.now() - checked > 3 * DAY) void look(false);
+  }, []);
+  const get = async (f: Find) => {
+    const { path, size, more } = f.file;
+    await act("add_from_hub", { pick: { repo: f.repo, path, size, more, vision: f.vision, role: f.role } });
+    await refresh();
+  };
+  return (
+    <section class="finds" aria-label="New models">
+      <header>
+        <h2>New models</h2>
+        <p>{o.finding ? "Looking on Hugging Face and choosing. This can take a minute." : checked ? `Looked ${looked(checked)}` : "Finds new models that run on this PC."}</p>
+        <span class="grow" />
+        <Button small icon="search" disabled={o.finding} onClick={() => void look(true)}>{o.finding ? "Looking" : "Look now"}</Button>
+      </header>
+      {err && <p class="err" role="alert">{err}</p>}
+      {list.length > 0 && <p class="hint">{list[0].why ? "Picked by your chat model from what is popular now." : "What is popular now."} Nobody has tested these with Lumus, and the remarks come from what their makers say.</p>}
+      <ul class="models">
+        {list.map((f) => (
+          <li class="model" key={f.repo}>
+            <div class="model-main">
+              <h3>{f.name}{f.uncensored && <em>Uncensored</em>}</h3>
+              {f.why && <p>{f.why}</p>}
+              <p class="facts"><span>{f.maker}</span><span>{ROLE[f.role]}</span><span>From {f.created}</span><span>{count(f.downloads)} downloads</span><span><button type="button" class="link" onClick={() => void act("open_link", { url: `https://huggingface.co/${f.repo}` })}>Model page</button></span></p>
+            </div>
+            <div class={`fit ${f.fit}`}><span class="lamp" />{FIT[f.fit]}<small>{size(f.size + (f.vision?.size ?? 0))}</small></div>
+            <div class="model-act"><Button small icon="down" onClick={() => void get(f)}>Get</Button></div>
+          </li>
+        ))}
+      </ul>
+      {!!checked && !list.length && !o.finding && <p class="none">Nothing new that fits this PC.</p>}
+    </section>
+  );
+}
+
 export function ModelsPage() {
   const o = overview.value!;
   const [hub, setHub] = useState(false);
@@ -175,6 +224,7 @@ export function ModelsPage() {
         <Button icon="search" onClick={() => setHub(true)}>Find on Hugging Face</Button>
       </header>
       <Crew />
+      <Finds />
       {engines.map((d) => <div class="engine-dl"><b>{d.name}</b><Progress d={d} /></div>)}
       <div class="filters">
         <Choice label="Show" value={t} onChange={(v) => (tab.value = v)} options={[{ value: "all", label: "All" }, { value: "chat", label: "Chat" }, { value: "code", label: "Coding" }, { value: "image", label: "Pictures" }, { value: "video", label: "Video" }, { value: "speech", label: "Voice" }, { value: "mine", label: "On this PC" }]} />

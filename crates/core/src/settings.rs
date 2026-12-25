@@ -110,6 +110,8 @@ pub struct Settings {
     pub gateway_token: String,
     pub hf_token: String,
     pub check_updates: bool,
+    /// Looks for new models now and then, when the Models page is opened.
+    pub find_models: bool,
     pub setup_done: bool,
 }
 
@@ -146,6 +148,7 @@ impl Default for Settings {
             gateway_token: String::new(),
             hf_token: String::new(),
             check_updates: true,
+            find_models: true,
             setup_done: false,
         }
     }

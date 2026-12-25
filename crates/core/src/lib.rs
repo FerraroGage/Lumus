@@ -5,6 +5,7 @@ pub mod conductor;
 pub mod connect;
 pub mod downloads;
 pub mod engines;
+pub mod finds;
 pub mod gateway;
 pub mod hardware;
 pub mod images;
@@ -166,6 +167,8 @@ pub struct Core {
     browser: tokio::sync::Mutex<Option<connect::browser::Browser>>,
     /// How long a sign-in page may stay open.
     pub sign_in_wait: Mutex<Duration>,
+    /// Set while the search for new models runs.
+    finding: Mutex<Option<CancellationToken>>,
     pub staged_update: Mutex<Option<std::path::PathBuf>>,
     pub gateway_error: Mutex<Option<String>>,
 }
@@ -196,6 +199,8 @@ pub struct Overview {
     pub starter_uncensored: catalog::Starter,
     pub free_space: Option<u64>,
     pub can_see: bool,
+    pub finds: finds::Finds,
+    pub finding: bool,
     pub connectors: Vec<connect::ConnectorView>,
     pub browsers: Vec<connect::browser::Found>,
     /// The built-in system prompts, to show and to go back to.
@@ -250,6 +255,7 @@ impl Core {
             renewing: Default::default(),
             browser: Default::default(),
             sign_in_wait: Mutex::new(Duration::from_secs(300)),
+            finding: Default::default(),
             staged_update: Default::default(),
             gateway_error: Default::default(),
             paths,
@@ -745,6 +751,7 @@ impl Core {
     pub fn overview(&self) -> Overview {
         let s = self.settings();
         let hw = self.hw();
+        let finds = self.finds();
         let c = self.catalog.read();
         let id = |r: Role| self.pick(r).ok().map(|m| m.id);
         Overview {
@@ -778,6 +785,8 @@ impl Core {
             starter_uncensored: catalog::recommend(&c.models, &hw, true),
             free_space: hardware::free_space(&s.models_dir),
             can_see: conductor::can_see(self),
+            finds,
+            finding: self.is_finding(),
             connectors: self.connectors(),
             browsers: connect::browser::found(),
             chat_prompt: conductor::CHAT_PROMPT,
@@ -884,12 +893,10 @@ impl Core {
             maker: maker.into(),
             summary: format!("Added from huggingface.co/{}", p.repo),
             roles: vec![p.role],
-            uncensored: ["uncensored", "abliterated", "heretic"]
-                .iter()
-                .any(|w| p.repo.to_lowercase().contains(w)),
+            uncensored: finds::uncensored(&p.repo),
             license: "See the model page".into(),
             params: String::new(),
-            moe: false,
+            moe: finds::moe(&p.repo),
             max_context: 0,
             files,
             image: (p.role == Role::Image).then(checkpoint_defaults),
@@ -1321,6 +1328,7 @@ impl Core {
     }
 
     fn begin(self: &Arc<Self>, mut c: Chat, plan: Option<Plan>) -> Result<Chat> {
+        self.stop_finding();
         let cancel = CancellationToken::new();
         {
             let mut t = self.turns.lock();

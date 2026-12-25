@@ -145,7 +145,7 @@ export function ConnectPage() {
       </section>
       <section>
         <h2>How it stays safe</h2>
-        <ul class="plain">
+        <ul class="points">
           <li>Before it changes, sends or fills in something, Lumus shows you what and asks. Reading in a service from this list does not ask.</li>
           <li>The browser is a separate window with its own sign-ins. Your everyday browser is not touched. Lumus asks before it uses a site for the first time in a chat.</li>
           <li>It never types passwords, codes or card numbers. You do that yourself in the window.</li>

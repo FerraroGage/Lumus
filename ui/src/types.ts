@@ -11,13 +11,14 @@ export interface Model {
 }
 export type ConnectorKind = { type: "browser" } | { type: "claude" } | { type: "http"; url: string; token: boolean } | { type: "local"; command: string; args: string[] };
 export interface ConnectorView { id: string; name: string; about: string; kind: ConnectorKind; own: boolean; state: "off" | "on" | "again" }
+export interface Find { repo: string; name: string; maker: string; role: Role; uncensored: boolean; why: string; created: string; downloads: number; file: HubFile; vision: { path: string; size: number } | null; fit: "great" | "slow" | "no"; size: number }
 export interface Can { editFiles: boolean; runCommands: boolean; draw: boolean; film: boolean; speak: boolean; changePrompt: boolean }
 export interface Settings {
   theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
   context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: "auto" | "always" | "never"; instructions: string; chatPrompt: string; codePrompt: string;
   can: Can; team: boolean; cards: "share" | "apart" | "one"; browser: string | null; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
-  gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; setupDone: boolean;
+  gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; findModels: boolean; setupDone: boolean;
 }
 export interface Picks { conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null }
 export interface Download {
@@ -30,7 +31,7 @@ export interface Overview {
   settings: Settings; models: Model[];
   engines: { engine: "text" | "image" | "speech"; tag: string; backend: Backend; exe: string }[];
   downloads: Download[]; loaded: string | null; inUse: Picks; starter: Picks; starterUncensored: Picks;
-  freeSpace: number | null; canSee: boolean; connectors: ConnectorView[]; browsers: { id: string; name: string }[]; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null;
+  freeSpace: number | null; canSee: boolean; connectors: ConnectorView[]; finds: { checked: number; list: Find[] }; finding: boolean; browsers: { id: string; name: string }[]; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null;
 }
 export interface ImageInfo { kind: "image" | "video" | "audio"; seconds: number; path: string; prompt: string; negative: string; model: string; width: number; height: number; steps: number; seed: number; created: number }
 export type ToolStatus = "running" | "waiting" | "done" | "failed" | "denied";

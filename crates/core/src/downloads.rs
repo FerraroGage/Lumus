@@ -354,7 +354,7 @@ pub struct HubRepo {
     pub gated: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubFile {
     pub path: String,
@@ -437,6 +437,103 @@ pub async fn hub_search(http: &reqwest::Client, query: &str, token: &str) -> Res
             })
         })
         .collect())
+}
+
+/// A model people are looking at right now.
+#[derive(Clone, Debug)]
+pub struct NewRepo {
+    pub id: String,
+    pub downloads: u64,
+    pub gated: bool,
+    pub created: String,
+    pub created_ms: i64,
+    /// What the engine calls this kind of model.
+    pub family: String,
+    /// How many numbers it is made of, as far as the site knows.
+    pub numbers: u64,
+    /// The model it was packed from.
+    pub base: String,
+}
+
+/// Text models in the order of how much attention they get now.
+pub async fn hub_new(http: &reqwest::Client, token: &str) -> Result<Vec<NewRepo>> {
+    let mut q = vec![
+        ("filter", "gguf"),
+        ("sort", "trendingScore"),
+        ("direction", "-1"),
+        ("limit", "100"),
+    ];
+    q.extend(
+        [
+            "createdAt",
+            "downloads",
+            "gated",
+            "tags",
+            "gguf",
+            "pipeline_tag",
+        ]
+        .map(|e| ("expand[]", e)),
+    );
+    let r = auth(http.get(format!("{}/api/models", hf_base())), token)
+        .query(&q)
+        .send()
+        .await
+        .context("Could not reach Hugging Face. Check your internet connection.")?;
+    if !r.status().is_success() {
+        return Err(explain(r.status(), "models"));
+    }
+    let v: Vec<serde_json::Value> = r.json().await?;
+    Ok(v.iter()
+        .filter(|m| {
+            matches!(
+                m["pipeline_tag"].as_str(),
+                None | Some("text-generation" | "image-text-to-text")
+            )
+        })
+        .filter_map(|m| {
+            let created = m["createdAt"].as_str()?.to_string();
+            let time = time::OffsetDateTime::parse(
+                &created,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .ok()?;
+            let base = m["tags"]
+                .as_array()?
+                .iter()
+                .filter_map(|t| t.as_str()?.strip_prefix("base_model:"))
+                .find(|t| !t.contains(':'))
+                .unwrap_or("");
+            Some(NewRepo {
+                id: m["id"].as_str()?.to_string(),
+                downloads: m["downloads"].as_u64().unwrap_or(0),
+                gated: m["gated"].as_bool().unwrap_or(m["gated"].is_string()),
+                created,
+                created_ms: time.unix_timestamp() * 1000,
+                family: m["gguf"]["architecture"].as_str()?.to_string(),
+                numbers: m["gguf"]["total"].as_u64().unwrap_or(0),
+                base: base.to_string(),
+            })
+        })
+        .collect())
+}
+
+/// The start of the text its maker wrote about a model.
+pub async fn hub_page(http: &reqwest::Client, repo: &str, token: &str) -> Result<String> {
+    let mut r = auth(
+        http.get(format!("{}/{repo}/raw/main/README.md", hf_base())),
+        token,
+    )
+    .send()
+    .await?
+    .error_for_status()?;
+    let mut b = vec![];
+    while let Some(c) = r.chunk().await? {
+        b.extend_from_slice(&c);
+        if b.len() > 40_000 {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
 pub async fn hub_files(http: &reqwest::Client, repo: &str, token: &str) -> Result<Vec<HubFile>> {

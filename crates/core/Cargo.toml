@@ -28,7 +28,8 @@ sha2 = "0.10"
 similar = "2"
 sysinfo = "0.37"
 tar = "0.4"
-time = { version = "0.3", features = ["formatting", "local-offset"] }
+memchr = "2"
+time = { version = "0.3", features = ["formatting", "local-offset", "parsing"] }
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"
 tokio-tungstenite = "0.28"
