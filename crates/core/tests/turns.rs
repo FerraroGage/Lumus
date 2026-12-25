@@ -149,6 +149,18 @@ async fn draws_a_picture() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn copes_with_a_model_that_ignores_formats() {
+    let mut w = world().await;
+    let c = w.send("Draw a fussy cat");
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert!(
+        matches!(m.parts.last(), Some(Part::Image(_))),
+        "{:?}",
+        m.parts
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn builds_a_game_with_approval_and_undo() {
     let mut w = world().await;
     let c = w.send("Make a lander game");

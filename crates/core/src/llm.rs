@@ -19,6 +19,97 @@ pub struct Reply {
     pub calls: Vec<ToolCall>,
     /// The model ran into the end of its context or output limit.
     pub cut_off: bool,
+    stage: Stage,
+    /// The end of what came in, while it could still be part of a tag.
+    held: String,
+}
+
+/// Some models write their thinking into the answer, between two tags.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Stage {
+    #[default]
+    Start,
+    Thinking,
+    Answer,
+}
+
+const OPEN: &str = "<think>";
+const CLOSE: &str = "</think>";
+
+impl Reply {
+    fn add(&mut self, t: &str, last: bool, on: &mut impl FnMut(Delta)) {
+        self.held.push_str(t);
+        if self.stage == Stage::Start {
+            let start = self.held.trim_start();
+            if let Some(rest) = start.strip_prefix(OPEN) {
+                self.held = rest.to_string();
+                self.stage = Stage::Thinking;
+            } else if last || !OPEN.starts_with(start) {
+                self.stage = Stage::Answer;
+            } else {
+                return;
+            }
+        }
+        if self.stage == Stage::Thinking {
+            let (now, rest) = match self.held.split_once(CLOSE) {
+                Some((a, b)) => {
+                    self.stage = Stage::Answer;
+                    (a.to_string(), b.to_string())
+                }
+                None => {
+                    let keep = (1..CLOSE.len())
+                        .rev()
+                        .find(|n| !last && self.held.ends_with(&CLOSE[..*n]))
+                        .unwrap_or(0);
+                    let (a, b) = self.held.split_at(self.held.len() - keep);
+                    (a.to_string(), b.to_string())
+                }
+            };
+            self.held = rest;
+            if !(self.thinking.is_empty() && now.trim().is_empty()) {
+                self.thinking.push_str(&now);
+                on(Delta::Thinking(&now));
+            }
+        }
+        if self.stage == Stage::Answer {
+            let all = std::mem::take(&mut self.held);
+            let now = if self.text.is_empty() {
+                all.trim_start()
+            } else {
+                &all
+            };
+            if !now.is_empty() {
+                self.text.push_str(now);
+                on(Delta::Text(now));
+            }
+        }
+    }
+}
+
+/// The first complete object in an answer.
+fn object(s: &str) -> Option<Value> {
+    let s = s.get(s.find('{')?..)?;
+    let mut all = serde_json::Deserializer::from_str(s).into_iter::<Value>();
+    all.next()?.ok()
+}
+
+/// For models that cannot be held to a format: asks for it in words.
+fn ask_in_words(body: &mut Value) -> bool {
+    let Some(f) = body
+        .as_object_mut()
+        .and_then(|b| b.remove("response_format"))
+    else {
+        return false;
+    };
+    let rule = format!(
+        "\n\nAnswer with one JSON object and no other words. It must match this schema: {}",
+        f["json_schema"]["schema"]
+    );
+    match &mut body["messages"][0]["content"] {
+        Value::String(s) => s.push_str(&rule),
+        _ => return false,
+    }
+    true
 }
 
 pub enum Delta<'a> {
@@ -39,6 +130,30 @@ pub fn estimate(v: &Value) -> usize {
     }
 }
 
+async fn request(
+    http: &reqwest::Client,
+    l: &Loaded,
+    body: &Value,
+    cancel: &CancellationToken,
+) -> Result<reqwest::Response> {
+    let send = http
+        .post(format!("{}/v1/chat/completions", l.url))
+        .bearer_auth(&l.key)
+        .json(body)
+        .send();
+    let r = tokio::select! {
+        _ = cancel.cancelled() => bail!("stopped"),
+        r = send => r,
+    };
+    r.map_err(|e| {
+        anyhow::anyhow!(
+            "{}",
+            l.crash_reason()
+                .unwrap_or_else(|| format!("The model did not answer: {e}"))
+        )
+    })
+}
+
 pub async fn chat(
     http: &reqwest::Client,
     l: &Loaded,
@@ -48,25 +163,18 @@ pub async fn chat(
 ) -> Result<Reply> {
     body["stream"] = json!(true);
     body["model"] = json!(l.model);
-    let send = http
-        .post(format!("{}/v1/chat/completions", l.url))
-        .bearer_auth(&l.key)
-        .json(&body)
-        .send();
-    let r = tokio::select! {
-        _ = cancel.cancelled() => bail!("stopped"),
-        r = send => r,
-    };
-    let r = match r {
-        Ok(r) => r,
-        Err(e) => bail!(
-            "{}",
-            l.crash_reason()
-                .unwrap_or_else(|| format!("The model did not answer: {e}"))
-        ),
-    };
-    if !r.status().is_success() {
+    let mut in_words = false;
+    let r = loop {
+        let r = request(http, l, &body, cancel).await?;
+        if r.status().is_success() {
+            break r;
+        }
         let t = r.text().await.unwrap_or_default();
+        if t.contains("samplers") && !in_words && ask_in_words(&mut body) {
+            tracing::info!("this model cannot be held to a format, asking in words");
+            in_words = true;
+            continue;
+        }
         tracing::error!("engine refused a request: {t}");
         if t.contains("exceed") && t.contains("context") {
             bail!("This chat is longer than the model can read at once. Start a new chat, or raise the context size in Settings.");
@@ -78,7 +186,7 @@ pub async fn chat(
                 .as_str()
                 .unwrap_or("unknown engine error")
         );
-    }
+    };
     let mut out = Reply::default();
     let mut s = r.bytes_stream();
     let mut buf: Vec<u8> = vec![];
@@ -117,6 +225,16 @@ pub async fn chat(
                 bail!("The model could not answer: {m}");
             }
             absorb(&mut out, &v, &mut on);
+            // Nothing after the object is of use, and a slow model may go on for a while.
+            if in_words && object(&out.text).is_some_and(|o| o.is_object()) {
+                break 'read;
+            }
+        }
+    }
+    out.add("", true, &mut on);
+    if in_words {
+        if let Some(o) = object(&out.text) {
+            out.text = o.to_string();
         }
     }
     Ok(out)
@@ -130,8 +248,7 @@ fn absorb(out: &mut Reply, v: &Value, on: &mut impl FnMut(Delta)) {
         on(Delta::Thinking(t));
     }
     if let Some(t) = d["content"].as_str().filter(|t| !t.is_empty()) {
-        out.text.push_str(t);
-        on(Delta::Text(t));
+        out.add(t, false, on);
     }
     for tc in d["tool_calls"].as_array().into_iter().flatten() {
         let i = tc["index"].as_u64().unwrap_or(0) as usize;
@@ -161,6 +278,27 @@ fn absorb(out: &mut Reply, v: &Value, on: &mut impl FnMut(Delta)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_thinking_out_of_the_answer() {
+        let run = |parts: &[&str]| {
+            let mut r = Reply::default();
+            for p in parts {
+                r.add(p, false, &mut |_| {});
+            }
+            r.add("", true, &mut |_| {});
+            (r.thinking, r.text)
+        };
+        let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(
+            run(&["<th", "ink>\nhm", "m</thi", "nk>\n", "\nHi", " you"]),
+            t("\nhmm", "Hi you")
+        );
+        assert_eq!(run(&["<think>\n\n</think>\n\nHi"]), t("", "Hi"));
+        assert_eq!(run(&["Use <think> here"]), t("", "Use <think> here"));
+        assert_eq!(run(&["<"]), t("", "<"));
+        assert_eq!(run(&["<think>never é ends</"]), t("never é ends</", ""));
+    }
 
     #[test]
     fn joins_streamed_tool_calls() {

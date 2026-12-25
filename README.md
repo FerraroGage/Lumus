@@ -57,7 +57,7 @@ Everything you make is kept in the Library.
 
 Lumus asks before it uses a new site, fills something in, or changes or sends anything. It never types passwords or card numbers. Gmail and Google Drive have no connector of their own, but you can sign in to them in the browser window.
 
-**What it may do.** In Settings you can switch off editing files, running commands, pictures, videos and speech. You can also edit the system prompts there, or tell the chat "from now on, ..." and it will suggest the change for you to approve.
+**What it may do.** In Settings you can switch off editing files, running commands, pictures, videos and speech. You can also edit the system prompts there. If you let it change its own, tell the chat "from now on, ..." and it writes the new prompt for you to approve.
 
 **Two graphics cards.** Settings lets you share one big model between both cards, give text and pictures a card each, or use only one.
 

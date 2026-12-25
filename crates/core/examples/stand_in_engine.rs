@@ -58,6 +58,16 @@ async fn chat(Json(q): Json<Value>) -> Response {
     let last = msgs.last().cloned().unwrap_or_default();
     let said = last["content"].as_str().unwrap_or("").to_lowercase();
     let rules = msgs[0]["content"].as_str().unwrap_or("");
+    // Some models cannot be held to a format and write their thinking into the answer.
+    if said.contains("fussy") && q.get("response_format").is_some() {
+        let e = json!({"error": {"message": "Failed to initialize samplers: std::exception"}});
+        return (axum::http::StatusCode::BAD_REQUEST, Json(e)).into_response();
+    }
+    if rules.contains("It must match this schema") {
+        return text(
+            "<think>Drawing {it} fits.</think>\nSure! {\"route\": \"image\", \"prompt\": \"A cat\", \"shape\": \"wide\", \"model_kind\": \"\"}",
+        );
+    }
     if rules.contains("changing the standing instructions") {
         return text("You are a pirate. Answer in rhyme.");
     }
