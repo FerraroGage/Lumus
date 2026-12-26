@@ -127,6 +127,8 @@ pub struct Settings {
     pub team_lead: Option<String>,
     /// Models the lead may use. Empty means all that are installed.
     pub team_helpers: Vec<String>,
+    /// Address of a computer whose graphics card does the text work. Its key is with the sign-ins.
+    pub remote_url: Option<String>,
     pub idle_minutes: u32,
     pub gateway_port: u16,
     pub gateway_token: String,
@@ -167,6 +169,7 @@ impl Default for Settings {
             browser: None,
             team_lead: None,
             team_helpers: vec![],
+            remote_url: None,
             idle_minutes: 15,
             gateway_port: 4517,
             gateway_token: String::new(),

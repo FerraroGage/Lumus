@@ -1,0 +1,39 @@
+plugins { id "com.android.application" }
+
+// The same number as the app for Windows.
+def ver = (file("../../Cargo.toml").text =~ /(?m)^version = "(\d+)\.(\d+)\.(\d+)"/)[0]
+
+android {
+    namespace "app.lumus.phone"
+    compileSdk 36
+    defaultConfig {
+        applicationId "app.lumus.phone"
+        minSdk 26
+        targetSdk 36
+        versionName "${ver[1]}.${ver[2]}.${ver[3]}"
+        versionCode ver[1].toInteger() * 10000 + ver[2].toInteger() * 100 + ver[3].toInteger()
+    }
+    signingConfigs {
+        // Without a key of its own, the app is signed with this computer's debug key.
+        if (System.getenv("LUMUS_KEYSTORE")) own {
+            storeFile file(System.getenv("LUMUS_KEYSTORE"))
+            storePassword System.getenv("LUMUS_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("LUMUS_KEY_ALIAS")
+            keyPassword System.getenv("LUMUS_KEYSTORE_PASSWORD")
+        }
+    }
+    buildTypes {
+        release { signingConfig signingConfigs.findByName("own") ?: signingConfigs.debug }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.register("page") {
+    doLast {
+        if (!file("src/main/assets/www/mobile.html").exists()) throw new GradleException("Run npm run build:mobile in ui first.")
+    }
+}
+preBuild.dependsOn "page"

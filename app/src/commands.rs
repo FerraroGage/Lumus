@@ -255,6 +255,16 @@ fn save_image(core: C<'_>, path: PathBuf, to: PathBuf) -> R<()> {
 }
 
 #[tauri::command]
+async fn remote_connect(core: C<'_>, link: String) -> R<()> {
+    say(core.connect_remote(&link).await.map(|_| ()))
+}
+
+#[tauri::command]
+fn remote_disconnect(core: C<'_>) -> R<()> {
+    say(core.disconnect_remote())
+}
+
+#[tauri::command]
 async fn claude_status() -> R<ClaudeStatus> {
     blocking(|| Ok(claude::status())).await
 }
@@ -279,13 +289,13 @@ fn claude_install() -> R<()> {
 #[tauri::command]
 fn claude_launch(core: C<'_>, folder: PathBuf) -> R<()> {
     say(core.pick(Role::Code).map(|_| ()))?;
-    say(claude::launch(&core.settings(), &folder))
+    say(claude::launch(&core.claude_settings(), &folder))
 }
 
 #[tauri::command]
 fn claude_command(core: C<'_>) -> String {
     claude::command_text(
-        &core.settings(),
+        &core.claude_settings(),
         if cfg!(windows) { "powershell" } else { "sh" },
     )
 }
@@ -425,6 +435,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         disconnect,
         add_connector,
         remove_connector,
+        remote_connect,
+        remote_disconnect,
         claude_status,
         claude_tools,
         claude_install,

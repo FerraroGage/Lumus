@@ -1,6 +1,6 @@
 # Lumus
 
-A Windows app for running AI models on your own PC. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It can use your web browser, GitHub and other services when you let it, and it connects to Claude Code. Your chats and files stay on your computer.
+A Windows app for running AI models on your own PC. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It can use your web browser, GitHub and other services when you let it, and it connects to Claude Code. Your chats and files stay on your computer, unless you connect a remote GPU or an online service.
 
 **[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** or see the [website](https://ferrarogage.github.io/Lumus/).
 
@@ -80,6 +80,14 @@ If a model does not load on both cards, Lumus uses the main one.
 - **Connect** adds your local models to your normal Claude Code, in the terminal or the Claude desktop app. Then ask Claude for what you need, for example "draw a title screen and save it in assets", and it makes pictures, clips, speech and game sounds on your PC and puts them in your project. It opens Lumus when it needs it and never replaces a file that is already there. If you have neither, it opens the installer of Claude Code first.
 - **Choose a folder** starts Claude Code on your local coding model. This only affects the window it opens.
 
+**Remote GPU.** Chat and code with a model that runs on another computer's graphics card, such as one from Google Colab. Press Connect under Remote GPU on the Connectors page and follow the three steps: open [the notebook](https://colab.research.google.com/github/FerraroGage/Lumus/blob/main/remote/Lumus_GPU.ipynb), press play, and paste its link into Lumus. Claude Code uses that model too. Pictures, videos and speech stay on your PC, and if the other computer goes away, your own models answer.
+
+- Google limits using Colab from other apps, above all on its free plan, and can stop the session or restrict your account. Read [its rules](https://research.google.com/colaboratory/faq.html) first.
+- Colab sessions end by themselves, and each start gives a new link.
+- Have your own Linux computer with an NVIDIA card? Run `python3 remote/lumus_remote.py --model owner/repository/file.gguf` there.
+
+**On your phone.** The Android app in `mobile` chats with the same remote GPU, with the same link. Your PC does not have to be on. Chats stay on the phone.
+
 Other programs can use the OpenAI or Anthropic address shown in Settings, under Connections.
 
 ## Good to know
@@ -94,7 +102,7 @@ Other programs can use the OpenAI or Anthropic address shown in Settings, under 
 
 ## Privacy
 
-There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to look for new models there, and to get new versions of itself. You can turn the last two off. Connectors go online too, once you connect them: what you ask Claude goes to Anthropic, and requests to a service go to that service. Sign-ins are stored encrypted for your Windows account. The local server only accepts connections from your own PC and needs a key.
+There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to look for new models there, and to get new versions of itself. You can turn the last two off. Connectors go online too, once you connect them: what you ask Claude goes to Anthropic, and requests to a service go to that service. A remote GPU gets what you type, the files it needs to read and the chat so far, through a Cloudflare tunnel to the computer it runs on. Sign-ins are stored encrypted for your Windows account. The local server only accepts connections from your own PC and needs a key.
 
 Everything is kept in `%LOCALAPPDATA%\Lumus`.
 
@@ -112,6 +120,15 @@ This makes `target\Lumus-Setup-x64.exe`. To run the tests:
 cargo test -p lumus-core
 cargo test --manifest-path installer/Cargo.toml
 ```
+
+The Android app needs Java 17 or newer, Gradle 8.13 or newer and the Android SDK:
+
+```bash
+cd ui && npm ci && npm run build:mobile
+cd ../mobile && gradle assembleRelease
+```
+
+After a change to `remote/lumus_remote.py`, run `python scripts/notebook.py` to update the notebook.
 
 `crates/core` has all the logic and no window, `app` is the window, `ui` is what you see in it, and `installer` is the installer. The models offered are listed in `catalog/catalog.json`.
 

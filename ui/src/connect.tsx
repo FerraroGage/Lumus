@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { act, call, overview, refresh, saveSettings, toast } from "./state";
 import { ClaudeCode } from "./claude";
+import { RemoteGpu } from "./remote";
 import { Working } from "./doing";
 import { Button, Choice, confirm, Dialog } from "./ui";
 import type { ConnectorKind, ConnectorView } from "./types";
@@ -127,6 +128,7 @@ export function ConnectPage() {
         <Button icon="plus" onClick={() => setAdding(true)}>Add another</Button>
       </header>
       <ClaudeCode />
+      <RemoteGpu />
       <section>
         <h2>For the chat</h2>
         {o.connectors.map((c) => (

@@ -8,8 +8,10 @@
 - Claude Code: the separate page is gone. One Connect button on the Connectors page installs it if needed and connects it
 - Claude Code: connections made by older versions are brought up to date by themselves, another free port is used when the usual one is taken, and a changed port works without a restart
 - Claude Code: no longer mistakes the Claude desktop app for Claude Code, and gets a sign of life while a model loads or reads a long prompt
+- Remote GPU: chat and code with a model on Google Colab or another computer with an NVIDIA card. A notebook sets it up and gives a link to paste. Your own models take over when it is gone
+- An Android app that chats with the same remote GPU
 
-The new ways to use two graphics cards are not tested on real ones yet.
+Not tested yet: the new ways to use two real graphics cards, the notebook on a real Colab machine, and the Android app on a real phone.
 
 ## 1.2.0
 

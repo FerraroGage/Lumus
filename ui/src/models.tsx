@@ -48,13 +48,14 @@ function Crew() {
   return (
     <section class="crew" aria-label="Models in use">
       {rows.map((r) => {
-        const list = models.value.filter((m) => m.installed && (m.roles.includes(r.role) || (isText(r.role) && m.roles.some(isText))));
+        const far = isText(r.role) && o.remote?.up;
+        const list = models.value.filter((m) => m.installed && (m.id === "remote") === !!far && (m.roles.includes(r.role) || (isText(r.role) && m.roles.some(isText))));
         const use = o.inUse[JOB[r.role]];
         return (
           <label key={r.role}>
             <b>{r.label}</b>
-            <span>{r.text}</span>
-            <select disabled={!list.length} value={use ?? ""} onChange={(e) => void saveSettings({ [JOB[r.role]]: e.currentTarget.value })}>
+            <span>{far ? "Runs on the remote GPU. Disconnect it in Connectors to choose here" : r.text}</span>
+            <select disabled={!list.length || !!far} value={use ?? ""} onChange={(e) => void saveSettings({ [JOB[r.role]]: e.currentTarget.value })}>
               {!list.length && <option value="">None installed</option>}
               {list.map((m) => <option value={m.id}>{m.name}</option>)}
             </select>
@@ -208,6 +209,7 @@ export function ModelsPage() {
   const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048);
   const order = { great: 0, slow: 1, no: 2 };
   const list = models.value
+    .filter((m) => m.id !== "remote")
     .filter((m) => (t === "all" ? true : t === "mine" ? m.installed || !!downloadOf(m.id) : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
     .map((m, i) => ({ m, i }))
     .sort((a, b) => order[a.m.fit] - order[b.m.fit] || a.i - b.i)

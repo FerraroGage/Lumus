@@ -56,13 +56,29 @@ pub struct Loaded {
     pub url: String,
     pub key: String,
     pub vision: bool,
-    child: Mutex<Child>,
+    /// None when it runs on another computer.
+    child: Option<Mutex<Child>>,
     tail: Tail,
 }
 
 impl Loaded {
+    /// A model that runs somewhere else and is reached through `url`.
+    pub fn elsewhere(i: &crate::remote::Info, url: String, key: String) -> Self {
+        Self {
+            place: Place::whole(None),
+            model: crate::remote::ID.into(),
+            name: i.model.clone(),
+            context: i.context,
+            url,
+            key,
+            vision: i.vision,
+            child: None,
+            tail: Default::default(),
+        }
+    }
     fn alive(&self) -> bool {
-        matches!(self.child.lock().try_wait(), Ok(None))
+        let running = |c: &Mutex<Child>| matches!(c.lock().try_wait(), Ok(None));
+        self.child.as_ref().is_none_or(running)
     }
     /// Numbers of the graphics cards it is held to, the main one first.
     pub fn cards(&self) -> Option<&str> {
@@ -118,8 +134,9 @@ impl Slot {
     }
     async fn stop(&self, model: &mut Option<Loaded>) {
         if let Some(l) = model.take() {
-            let mut c = l.child.into_inner();
-            proc::kill_tree(&mut c).await;
+            if let Some(c) = l.child {
+                proc::kill_tree(&mut c.into_inner()).await;
+            }
         }
         *self.current.lock() = None;
     }
@@ -419,7 +436,7 @@ async fn start(
         url,
         key,
         vision: vision.is_some(),
-        child: Mutex::new(child),
+        child: Some(Mutex::new(child)),
         tail,
     })
 }

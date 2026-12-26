@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="back">#faf7f0</color>
+    <bool name="light">true</bool>
+    <style name="Lumus" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/back</item>
+        <item name="android:statusBarColor">@color/back</item>
+        <item name="android:colorAccent">#a94e2c</item>
+        <item name="android:windowLightStatusBar">@bool/light</item>
+    </style>
+</resources>

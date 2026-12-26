@@ -13,6 +13,7 @@ pub mod llm;
 pub mod mcp;
 pub mod paths;
 pub mod proc;
+pub mod remote;
 pub mod secrets;
 pub mod settings;
 pub mod sounds;
@@ -194,6 +195,10 @@ pub struct Core {
     pub desk: mcp::Desk,
     installing: tokio::sync::Mutex<()>,
     vault: Arc<secrets::Vault>,
+    remote: RwLock<Option<remote::Remote>>,
+    relay: OnceCell<remote::Relay>,
+    /// How long to keep trying when a remote GPU stops answering. Tunnels drop out for a moment.
+    pub remote_patience: Mutex<Duration>,
     /// Connectors whose sign-in no longer works.
     stale: Mutex<HashSet<String>>,
     renewing: Arc<tokio::sync::Mutex<()>>,
@@ -229,6 +234,8 @@ pub struct Overview {
     pub loaded: Option<String>,
     /// Models that were read into memory ahead of time.
     pub ready: Vec<String>,
+    /// The graphics card of another computer, when one is connected.
+    pub remote: Option<remote::RemoteView>,
     pub in_use: catalog::Starter,
     pub starter: catalog::Starter,
     pub starter_uncensored: catalog::Starter,
@@ -292,6 +299,9 @@ impl Core {
             desk: Default::default(),
             installing: Default::default(),
             vault: Arc::new(vault),
+            remote: Default::default(),
+            relay: OnceCell::new(),
+            remote_patience: Mutex::new(Duration::from_secs(45)),
             stale: Default::default(),
             renewing: Default::default(),
             browser: Default::default(),
@@ -319,6 +329,7 @@ impl Core {
             }
         });
         tokio::spawn(self.clone().keep_warm());
+        tokio::spawn(self.clone().watch_remote());
         let c = self.clone();
         tokio::spawn(async move {
             loop {
@@ -357,6 +368,7 @@ impl Core {
         s.context = s.context.clamp(4096, 262_144);
         s.claude_context = s.claude_context.clamp(16_384, 262_144);
         s.gateway_token = old.gateway_token.clone();
+        s.remote_url = old.remote_url.clone();
         // A box left with the built-in text keeps following it when an update improves it.
         for (own, built_in) in [
             (&mut s.chat_prompt, conductor::CHAT_PROMPT),
@@ -427,10 +439,16 @@ impl Core {
             .iter()
             .filter(|m| m.installed(&dir))
             .cloned()
+            .chain(self.remote_model())
             .collect()
     }
 
     pub fn installed_model(&self, id: &str) -> Result<Model> {
+        if id == remote::ID {
+            return self
+                .remote_model()
+                .context("The remote GPU is not connected");
+        }
         let dir = self.settings().models_dir;
         self.catalog
             .read()
@@ -442,6 +460,9 @@ impl Core {
 
     /// The user's choice for a job if it is installed, otherwise the best installed stand-in.
     pub fn pick(&self, role: Role) -> Result<Model> {
+        if let Some(m) = self.remote_model().filter(|_| role.is_text()) {
+            return Ok(m);
+        }
         let s = self.settings();
         let hw = self.hw();
         let c = self.catalog.read();
@@ -510,6 +531,9 @@ impl Core {
             Some(id) => self.installed_model(id)?,
             None => self.pick(role)?,
         };
+        if m.id == remote::ID {
+            return self.lease_remote().await;
+        }
         let e = self.need_engine(Engine::Text, chat).await?;
         let s = self.settings();
         let second = role == Role::Code;
@@ -655,6 +679,127 @@ impl Core {
         let (var, cards) = tried.only.as_ref()?;
         let (main, _) = cards.split_once(',')?;
         Some(Place::whole(Some((var, main.to_string()))))
+    }
+
+    // ---- a graphics card somewhere else ----
+
+    pub(crate) fn remote_state(&self) -> Option<remote::Remote> {
+        self.remote.read().clone()
+    }
+
+    fn remote_model(&self) -> Option<Model> {
+        let r = self.remote.read();
+        r.as_ref().filter(|r| r.up).map(|r| remote::model(&r.info))
+    }
+
+    /// Checks the link before it is kept.
+    pub async fn connect_remote(&self, link: &str) -> Result<remote::Info> {
+        let (url, key) = remote::parse(link)?;
+        let info = remote::ask_info(self, &url, &key).await?;
+        self.vault.set(remote::SECRET, Some(&key))?;
+        self.keep_remote_url(Some(url.clone()))?;
+        *self.remote.write() = Some(remote::Remote {
+            url,
+            key,
+            info: info.clone(),
+            up: true,
+        });
+        // The card in this PC is not needed for text now.
+        self.stage.unload_if_idle(Duration::ZERO).await;
+        self.emit(Event::Changed);
+        Ok(info)
+    }
+
+    pub fn disconnect_remote(&self) -> Result<()> {
+        *self.remote.write() = None;
+        self.vault.set(remote::SECRET, None)?;
+        self.keep_remote_url(None)?;
+        self.emit(Event::Changed);
+        Ok(())
+    }
+
+    fn keep_remote_url(&self, url: Option<String>) -> Result<()> {
+        let mut s = self.settings.write();
+        s.remote_url = url;
+        s.save(&self.paths)
+    }
+
+    pub(crate) fn remote_lost(&self, url: &str) {
+        let mut r = self.remote.write();
+        let Some(r) = r.as_mut().filter(|r| r.url == url && r.up) else {
+            return;
+        };
+        r.up = false;
+        tracing::warn!("the remote GPU does not answer");
+        self.emit(Event::Changed);
+    }
+
+    async fn lease_remote(self: &Arc<Self>) -> Result<Lease> {
+        let r = self
+            .remote_state()
+            .context("The remote GPU was disconnected")?;
+        let relay = self.relay.get_or_try_init(|| remote::relay(self)).await?;
+        let l = stage::Loaded::elsewhere(&r.info, relay.url.clone(), relay.key.clone());
+        let slot = Arc::new(tokio::sync::RwLock::new(Some(l)));
+        Ok(tokio::sync::OwnedRwLockReadGuard::map(
+            slot.read_owned().await,
+            |s| s.as_ref().expect("just made"),
+        ))
+    }
+
+    /// Comes back to a computer from last time, and notices when it leaves or returns.
+    async fn watch_remote(self: Arc<Self>) {
+        let mut missed = 0;
+        loop {
+            let known = self.remote_state().or_else(|| {
+                let url = self.settings().remote_url?;
+                let key = self.vault.get(remote::SECRET)?;
+                Some(remote::Remote {
+                    url,
+                    key,
+                    info: remote::Info {
+                        model: "Remote GPU".into(),
+                        context: 0,
+                        vision: false,
+                        gpu: None,
+                    },
+                    up: false,
+                })
+            });
+            if let Some(mut now) = known {
+                match remote::ask_info(&self, &now.url, &now.key).await {
+                    Ok(i) => {
+                        missed = 0;
+                        (now.info, now.up) = (i, true);
+                    }
+                    Err(_) => {
+                        missed += 1;
+                        now.up &= missed < 2;
+                    }
+                }
+                let mut r = self.remote.write();
+                let same = r.as_ref().is_none_or(|r| r.url == now.url);
+                let news = r
+                    .as_ref()
+                    .is_none_or(|r| r.up != now.up || r.info != now.info);
+                // It may have been disconnected or replaced in the meantime.
+                if same && news && self.settings.read().remote_url.as_ref() == Some(&now.url) {
+                    *r = Some(now);
+                    drop(r);
+                    self.emit(Event::Changed);
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    }
+
+    /// Settings for Claude Code, which must not send more than the model can read.
+    pub fn claude_settings(&self) -> Settings {
+        let mut s = self.settings();
+        if let Some(m) = self.remote_model() {
+            s.claude_context = s.claude_context.min(m.max_context);
+        }
+        s
     }
 
     // ---- models kept in memory ----
@@ -1072,6 +1217,13 @@ impl Core {
                     installed: m.installed(&s.models_dir),
                     model: m.clone(),
                 })
+                .chain(self.remote_model().map(|model| ModelView {
+                    size: 0,
+                    need_mb: 0,
+                    fit: Fit::Great,
+                    installed: true,
+                    model,
+                }))
                 .collect(),
             engines: Engine::ALL
                 .into_iter()
@@ -1081,6 +1233,10 @@ impl Core {
             loaded: Some(self.stage.current())
                 .filter(|l| !l.is_empty())
                 .map(|l| l.into_iter().map(|c| c.1).collect::<Vec<_>>().join(", ")),
+            remote: self.remote_state().map(|r| remote::RemoteView {
+                info: r.info,
+                up: r.up,
+            }),
             ready: self
                 .warm
                 .ids()

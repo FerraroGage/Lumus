@@ -32,7 +32,7 @@ export interface Overview {
   hardware: { cpu: string; threads: number; ramMb: number; gpus: { id: string; name: string; vendor: string; vramMb: number }[] };
   settings: Settings; models: Model[];
   engines: { engine: "text" | "image" | "speech"; tag: string; backend: Backend; exe: string }[];
-  downloads: Download[]; loaded: string | null; ready: string[]; inUse: Picks; starter: Picks; starterUncensored: Picks;
+  downloads: Download[]; loaded: string | null; ready: string[]; remote: { model: string; context: number; vision: boolean; gpu: string | null; up: boolean } | null; inUse: Picks; starter: Picks; starterUncensored: Picks;
   freeSpace: number | null; canSee: boolean; connectors: ConnectorView[]; finds: { checked: number; list: Find[] }; finding: boolean; browsers: { id: string; name: string }[]; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null;
 }
 export interface ImageInfo { kind: "image" | "video" | "audio"; seconds: number; path: string; prompt: string; negative: string; model: string; width: number; height: number; steps: number; seed: number; created: number }

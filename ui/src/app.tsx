@@ -105,8 +105,8 @@ function Side() {
           </button>
         )}
         <div class="loaded">
-          <span class={`lamp${o.loaded ? "" : " off"}`} />
-          <span class="loaded-name" title={[o.loaded, o.ready.length > 0 && `Kept in memory: ${o.ready.join(", ")}`].filter(Boolean).join("\n")}>{o.loaded ?? "No model loaded"}</span>
+          <span class={`lamp${o.loaded || o.remote?.up ? "" : " off"}`} />
+          <span class="loaded-name" title={[o.loaded, o.ready.length > 0 && `Kept in memory: ${o.ready.join(", ")}`].filter(Boolean).join("\n")}>{o.loaded ?? (o.remote?.up ? `${o.remote.model}, remote` : "No model loaded")}</span>
           {o.loaded && !busy.value.size && <button type="button" class="link" onClick={() => void act("unload")} title="Free the graphics memory">Unload</button>}
         </div>
       </div>

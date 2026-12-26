@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ui/public/icon.svg, with the cord reaching the edge and the lamp inside the part that is always seen -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+    <group android:scaleX="0.62" android:scaleY="0.62" android:pivotX="256" android:pivotY="256">
+        <path android:pathData="M256,-200v376" android:strokeColor="#fbf5ea" android:strokeWidth="26" />
+        <path android:pathData="M124,298a132,132 0 0 1 264,0z" android:fillColor="#fbf5ea" />
+        <path android:pathData="M104,304h304" android:strokeColor="#fbf5ea" android:strokeWidth="28" android:strokeLineCap="round" />
+        <path android:pathData="M196,334a60,60 0 0 0 120,0z" android:fillColor="#f6bd55" />
+        <path android:pathData="M256,424v38M166,398l-26,30M346,398l26,30" android:strokeColor="#f6bd55" android:strokeWidth="24" android:strokeLineCap="round" />
+    </group>
+</vector>
