@@ -8,10 +8,14 @@
 - Claude Code: the separate page is gone. One Connect button on the Connectors page installs it if needed and connects it
 - Claude Code: connections made by older versions are brought up to date by themselves, another free port is used when the usual one is taken, and a changed port works without a restart
 - Claude Code: no longer mistakes the Claude desktop app for Claude Code, and gets a sign of life while a model loads or reads a long prompt
+- Claude Code: finds the copy inside the Claude desktop app, skips programs that are only called claude, and tests the connection right after making it. If something is wrong, the Connectors page says what, with details to copy
+- The Claude connector for the chat opens the sign-in when Claude Code is not signed in
+- Hidden desktop: the browser and the commands of the AI work on a second desktop in the background, so no windows open while you work. Show window brings the browser up for signing in
+- The browser can download files. It asks for each one, saves it in Downloads and never opens it
 - Remote GPU: chat and code with a model on Google Colab or another computer with an NVIDIA card. A notebook sets it up and gives a link to paste. Your own models take over when it is gone
 - An Android app that chats with the same remote GPU
 
-Not tested yet: the new ways to use two real graphics cards, the notebook on a real Colab machine, and the Android app on a real phone.
+Not tested yet: the hidden desktop on a real Windows PC, the new ways to use two real graphics cards, the notebook on a real Colab machine, and the Android app on a real phone.
 
 ## 1.2.0
 

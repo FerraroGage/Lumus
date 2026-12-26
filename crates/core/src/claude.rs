@@ -43,19 +43,69 @@ pub fn find() -> Option<PathBuf> {
             c.push(d.join("Microsoft").join("WinGet").join("Links").join(&exe));
         }
     }
-    c.into_iter().find(|p| p.is_file() && !is_store_link(p))
+    // The desktop app keeps a complete Claude Code of its own.
+    c.extend(inside_desktop_app());
+    c.retain(|p| p.is_file() && !is_desktop_app(p));
+    // Something else can be called claude, or be broken, so the first one that answers wins.
+    let good = c.iter().find(|p| version(p).is_some()).cloned();
+    good.or_else(|| c.into_iter().next())
+}
+
+fn inside_desktop_app() -> Vec<PathBuf> {
+    let list = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten();
+    let mut homes: Vec<PathBuf> = [dirs::config_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("Claude"))
+        .collect();
+    if let Some(d) = dirs::data_local_dir() {
+        // From the Store, or installed like it, its files are moved here.
+        homes.extend(
+            list(d.join("Packages"))
+                .filter(|p| p.file_name().to_string_lossy().starts_with("Claude_"))
+                .map(|p| p.path().join("LocalCache").join("Roaming").join("Claude")),
+        );
+    }
+    newest_first(homes)
+}
+
+fn newest_first(homes: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut all: Vec<(semver::Version, PathBuf)> = homes
+        .into_iter()
+        .flat_map(|h| std::fs::read_dir(h.join("claude-code")))
+        .flat_map(|d| d.flatten())
+        .filter_map(|v| {
+            let n = semver::Version::parse(&v.file_name().to_string_lossy()).ok()?;
+            let exe = format!("claude{}", std::env::consts::EXE_SUFFIX);
+            Some((n, v.path().join(exe)))
+        })
+        .collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all.into_iter().map(|v| v.1).collect()
 }
 
 /// The Claude desktop app can put its own `claude.exe` in this folder. It opens a window
 /// instead of taking commands.
-fn is_store_link(p: &Path) -> bool {
-    p.components()
-        .any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))
+fn is_desktop_app(p: &Path) -> bool {
+    p.components().any(|c| {
+        let c = c.as_os_str();
+        c.eq_ignore_ascii_case("WindowsApps") || c.eq_ignore_ascii_case("AnthropicClaude")
+    })
 }
 
 fn run(exe: &Path, args: &[&str]) -> Result<String> {
+    let (ok, text) = output(exe, args)?;
+    if !ok {
+        bail!("Claude Code reported: {}", text.trim());
+    }
+    Ok(text)
+}
+
+fn output(exe: &Path, args: &[&str]) -> Result<(bool, String)> {
     let mut c = Command::new(exe);
     c.args(args)
+        .env_remove("ANTHROPIC_BASE_URL")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -84,25 +134,90 @@ fn run(exe: &Path, args: &[&str]) -> Result<String> {
         std::thread::sleep(Duration::from_millis(30));
     };
     let text = out.join().unwrap_or_default() + &err.join().unwrap_or_default();
-    if !status.success() {
-        bail!("Claude Code reported: {}", text.trim());
+    Ok((status.success(), text))
+}
+
+/// Whether Claude Code is signed in, if this version can tell.
+pub fn signed_in(exe: &Path) -> Option<bool> {
+    let (_, text) = output(exe, &["auth", "status"]).ok()?;
+    let v: Value = serde_json::from_str(text.get(text.find('{')?..=text.rfind('}')?)?).ok()?;
+    v["loggedIn"].as_bool()
+}
+
+/// Opens a window for signing in, which leads on to the browser.
+pub fn sign_in(exe: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd");
+        c.raw_arg(format!(
+            "/C \"title Sign in to Claude Code & \"{}\" auth login\"",
+            exe.display()
+        ));
+        crate::proc::spawn_detached(&mut c)?;
+        Ok(())
     }
-    Ok(text)
+    #[cfg(not(windows))]
+    bail!(
+        "Claude Code is not signed in. Run this in a terminal: \"{}\" auth login",
+        exe.display()
+    )
+}
+
+/// Starts the connection the way Claude Code does and asks for the tools, so a problem shows
+/// up here and not later in Claude.
+pub fn test_tools() -> Result<usize> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut c = Command::new(std::env::current_exe()?);
+    c.arg("--mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::proc::hide_window_std(&mut c);
+    let mut child = c.spawn().context("Lumus could not start its connection")?;
+    let mut to = child.stdin.take().expect("piped");
+    let from = child.stdout.take().expect("piped");
+    let q = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+    let _ = to.write_all(format!("{q}\n").as_bytes());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut l = String::new();
+        let _ = BufReader::new(from).read_line(&mut l);
+        let _ = tx.send(l);
+    });
+    let l = rx.recv_timeout(Duration::from_secs(20)).unwrap_or_default();
+    let _ = child.kill();
+    let _ = child.wait();
+    let v: Value = serde_json::from_str(&l)
+        .context("Lumus did not answer its own test. A virus scanner may be blocking it.")?;
+    match v["result"]["tools"].as_array() {
+        Some(t) => Ok(t.len()),
+        None => bail!(
+            "{}",
+            v["error"]["message"]
+                .as_str()
+                .unwrap_or("Lumus answered in an unknown way")
+        ),
+    }
 }
 
 /// Asking takes a second or more, so the answer is kept until the program changes.
 fn version(exe: &Path) -> Option<String> {
-    type Known = Option<(PathBuf, Option<SystemTime>, String)>;
-    static KNOWN: Mutex<Known> = Mutex::new(None);
+    type Known = Vec<(PathBuf, Option<SystemTime>, String)>;
+    static KNOWN: Mutex<Known> = Mutex::new(vec![]);
     let changed = std::fs::metadata(exe).and_then(|m| m.modified()).ok();
-    if let Some((p, t, v)) = KNOWN.lock().as_ref() {
-        if p == exe && *t == changed {
-            return Some(v.clone());
-        }
+    if let Some(k) = KNOWN.lock().iter().find(|k| k.0 == exe && k.1 == changed) {
+        return Some(k.2.clone());
     }
     let text = run(exe, &["--version"]).ok()?;
-    let v = text.split_whitespace().next()?.to_string();
-    *KNOWN.lock() = Some((exe.into(), changed, v.clone()));
+    let v = text
+        .split_whitespace()
+        .next()
+        .filter(|_| text.contains("Claude Code"))?;
+    let v = v.to_string();
+    let mut known = KNOWN.lock();
+    known.retain(|k| k.0 != exe);
+    known.push((exe.into(), changed, v.clone()));
     Some(v)
 }
 
@@ -380,10 +495,21 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_newest_one_in_the_desktop_app() {
+        let d = tempfile::tempdir().unwrap();
+        for v in ["2.1.9", "2.1.41", "tmp"] {
+            std::fs::create_dir_all(d.path().join("claude-code").join(v)).unwrap();
+        }
+        let l = newest_first(vec![d.path().join("missing"), d.path().into()]);
+        assert_eq!(l.len(), 2);
+        assert!(l[0].parent().unwrap().ends_with("2.1.41"));
+    }
+
+    #[test]
     fn the_desktop_app_is_not_claude_code() {
-        assert!(is_store_link(Path::new(
+        assert!(is_desktop_app(Path::new(
             "/u/Microsoft/WindowsApps/claude.exe"
         )));
-        assert!(!is_store_link(Path::new("/u/.local/bin/claude.exe")));
+        assert!(!is_desktop_app(Path::new("/u/.local/bin/claude.exe")));
     }
 }

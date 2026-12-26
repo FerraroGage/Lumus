@@ -10,6 +10,7 @@ export function ClaudeCode() {
   const [s, setS] = useState<ClaudeStatus | null>(null);
   const [cmd, setCmd] = useState("");
   const [step, setStep] = useState<"" | "install" | "add" | "remove">("");
+  const [err, setErr] = useState("");
   const here = useRef(true);
   const o = overview.value!;
   const coder = byId(o.inUse.coder);
@@ -47,7 +48,13 @@ export function ClaudeCode() {
       }
     }
     setStep("add");
-    if ((await act("claude_tools", { add: true })) !== undefined) toast("Connected. If Claude Code is open, start it again.");
+    setErr("");
+    try {
+      await call("claude_tools", { add: true });
+      toast("Connected and tested. If Claude Code is open, start it again.");
+    } catch (e) {
+      setErr(String(e));
+    }
     await look();
     setStep("");
   };
@@ -65,6 +72,9 @@ export function ClaudeCode() {
     : s?.toolsStale ? "This belongs to another copy of Lumus. Press Connect to use this one."
     : !s || s.canAdd ? "Claude makes pictures, clips, speech and game sounds on this PC and saves them in your project. It opens Lumus by itself when it needs it."
     : "Not on this PC yet. Connect opens Anthropic's own installer first, then connects.";
+
+  const report = s ? [`Lumus ${o.version}`, `Claude Code: ${s.path ?? "not found"}${s.path ? `, ${s.version ? `version ${s.version}` : "does not answer"}` : ""}`,
+    `Connected: ${s.toolsAdded ? "yes" : s.toolsStale ? "to another copy of Lumus" : "no"}`, `Port: ${o.settings.gatewayPort}${o.gatewayError ? `, ${o.gatewayError}` : ""}`, ...(err ? [`Problem: ${err}`] : [])].join("\n") : "";
 
   return (
     <section>
@@ -89,6 +99,15 @@ export function ClaudeCode() {
           {coder ? s && !s.installed ? <Button small onClick={() => void act("claude_install")}>Install Claude Code</Button> : <Button small disabled={!s} onClick={() => void launch()}>Choose a folder</Button> : <Button small onClick={() => (page.value = "models")}>Get a coding model</Button>}
         </div>
       </div>
+      {err && <div class="err" role="alert">{err}</div>}
+      {s && (
+        <details class="own-terminal">
+          <summary>It does not work</summary>
+          <p class="hint">Close every Claude Code window, start it again and type /mcp there. Lumus has to be in the list. If it is not, press {s.toolsAdded ? "Test" : "Connect"} and send these lines along when you ask for help.</p>
+          <div class="cmd"><pre class="selectable">{report}</pre><Button small icon="copy" onClick={() => void copy(report)}>Copy</Button></div>
+          {s.toolsAdded && <Button small disabled={!!step} onClick={() => void connect()}>{step ? "Testing" : "Test"}</Button>}
+        </details>
+      )}
       {s?.installed && coder && (
         <details class="own-terminal">
           <summary>Start it from your own terminal</summary>

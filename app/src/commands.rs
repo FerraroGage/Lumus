@@ -255,6 +255,11 @@ fn save_image(core: C<'_>, path: PathBuf, to: PathBuf) -> R<()> {
 }
 
 #[tauri::command]
+async fn show_browser(core: C<'_>) -> R<()> {
+    say(core.show_browser().await)
+}
+
+#[tauri::command]
 async fn remote_connect(core: C<'_>, link: String) -> R<()> {
     say(core.connect_remote(&link).await.map(|_| ()))
 }
@@ -273,7 +278,8 @@ async fn claude_status() -> R<ClaudeStatus> {
 async fn claude_tools(add: bool) -> R<()> {
     blocking(move || {
         if add {
-            claude::add_tools()
+            claude::add_tools()?;
+            claude::test_tools().map(|_| ())
         } else {
             claude::remove_tools()
         }
@@ -435,6 +441,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         disconnect,
         add_connector,
         remove_connector,
+        show_browser,
         remote_connect,
         remote_disconnect,
         claude_status,

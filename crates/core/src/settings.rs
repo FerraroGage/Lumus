@@ -123,6 +123,8 @@ pub struct Settings {
     pub connected: Vec<String>,
     /// chrome | edge | firefox. Empty means the first one found.
     pub browser: Option<String>,
+    /// The browser and the commands of the AI open their windows where nobody sees them.
+    pub unseen: bool,
     /// Empty means the chat model.
     pub team_lead: Option<String>,
     /// Models the lead may use. Empty means all that are installed.
@@ -167,6 +169,7 @@ impl Default for Settings {
             connectors: vec![],
             connected: vec![],
             browser: None,
+            unseen: true,
             team_lead: None,
             team_helpers: vec![],
             remote_url: None,

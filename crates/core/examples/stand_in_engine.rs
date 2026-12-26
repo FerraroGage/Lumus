@@ -159,6 +159,12 @@ async fn chat(Json(q): Json<Value>) -> Response {
             }
             if has("open") {
                 let url = ask.split_whitespace().find(|w| w.starts_with("http"));
+                if ask.contains("save the file") && done > 0 {
+                    return match done {
+                        1 => tool("download", json!({"number": 1})),
+                        _ => text(&format!("Got: {}", last["content"].as_str().unwrap_or(""))),
+                    };
+                }
                 return match done {
                     0 => tool("open", json!({"url": url})),
                     1 => tool("type", json!({"number": 1, "text": "Oolong"})),
@@ -230,9 +236,35 @@ async fn messages(Json(q): Json<Value>) -> Response {
     Json(json!({"id":"m","type":"message","role":"assistant","model":q["model"],"stop_reason":"end_turn","content":[{"type":"text","text":"local"}],"usage":{"input_tokens":1,"output_tokens":1}})).into_response()
 }
 
+/// Name of the desktop where the windows of this program would open.
+#[cfg(windows)]
+fn desktop() -> String {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::StationsAndDesktops::*;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    let mut name = [0u16; 64];
+    unsafe {
+        let d = GetThreadDesktop(GetCurrentThreadId()).unwrap();
+        let to = Some(name.as_mut_ptr() as *mut _);
+        GetUserObjectInformationW(HANDLE(d.0), UOI_NAME, to, 128, None).unwrap();
+    }
+    String::from_utf16_lossy(&name)
+        .trim_end_matches('\0')
+        .to_string()
+}
+
 #[tokio::main]
 async fn main() {
     std::hint::black_box(FAMILIES);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some(lumus_core::proc::UNSEEN) => lumus_core::proc::unseen_main(),
+        Some("--version") => return println!("2.1.0 (Claude Code)"),
+        #[cfg(windows)]
+        Some("--desktop") => return println!("{}", desktop()),
+        Some("auth") => return println!("{}", json!({"loggedIn": true})),
+        _ => {}
+    }
     if std::env::args().any(|a| a == "--strict-mcp-config") {
         // Plays Claude Code answering a single question.
         let q = std::io::read_to_string(std::io::stdin()).unwrap();

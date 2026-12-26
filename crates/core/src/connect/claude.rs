@@ -11,12 +11,31 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 pub async fn check() -> Result<()> {
-    if claude::find().is_none() {
-        bail!(
-            "Claude Code is not installed on this PC. Press Connect under Claude Code to get it."
-        );
+    let look = || async {
+        tokio::task::spawn_blocking(|| {
+            let exe = claude::find()?;
+            let ok = claude::signed_in(&exe);
+            Some((exe, ok))
+        })
+        .await
+        .ok()
+        .flatten()
+    };
+    let Some((exe, ok)) = look().await else {
+        bail!("Claude Code is not installed on this PC. Press Connect under Claude Code to get it.")
+    };
+    // Versions that cannot tell are tried when there is a question.
+    if ok != Some(false) {
+        return Ok(());
     }
-    Ok(())
+    claude::sign_in(&exe)?;
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        if matches!(look().await, Some((_, Some(true)))) {
+            return Ok(());
+        }
+    }
+    bail!("Claude Code is not signed in yet. Finish signing in and press Connect again.")
 }
 
 pub fn tool_list() -> Vec<ToolInfo> {

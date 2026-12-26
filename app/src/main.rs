@@ -7,6 +7,12 @@ use lumus_core::Core;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(lumus_core::proc::UNSEEN) {
+        lumus_core::proc::unseen_main();
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        lumus_core::proc::allow_unseen(exe);
+    }
     let root = Paths::default_root();
     // Claude Code starts the app this way to use the models as tools.
     if std::env::args().nth(1).as_deref() == Some("--mcp") {

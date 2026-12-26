@@ -322,9 +322,30 @@ async fn try_browser(f: &browser::Found) {
             "/second",
             get(|| async { Html("<title>Two</title><p>Second page</p>") }),
         );
+    let app = app
+        .route(
+            "/files",
+            get(|| async {
+                Html("<a href=/tool.zip target=_blank>Tool</a><a href=/note.txt>Note</a><button onclick=\"\">Nothing</button>")
+            }),
+        )
+        .route(
+            "/tool.zip",
+            get(|| async {
+                let slow = async_stream::stream! {
+                    for _ in 0..5 {
+                        yield Ok::<_, std::io::Error>(vec![7u8; 100_000]);
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                };
+                let h = [("content-disposition", "attachment; filename=\"tool 1.zip\"")];
+                (h, axum::body::Body::from_stream(slow))
+            }),
+        )
+        .route("/note.txt", get(|| async { "a note" }));
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     let t = tempfile::tempdir().unwrap();
-    let b = browser::Browser::open(f, t.path()).await.unwrap();
+    let b = browser::Browser::open(f, t.path(), false).await.unwrap();
     b.go(&url).await.unwrap();
     let v = b.look().await.unwrap();
     assert!(
@@ -358,6 +379,30 @@ async fn try_browser(f: &browser::Found) {
     assert!(b.click(9).await.is_err());
     b.back().await.unwrap();
     assert_eq!(b.look().await.unwrap().title, "Shop");
+
+    // Files arrive whole, also those that a browser would show, and nothing is replaced.
+    let to = t.path().join("Downloads");
+    std::env::set_var("LUMUS_DOWNLOADS", &to);
+    b.go(&format!("{url}files")).await.unwrap();
+    let v = b.look().await.unwrap();
+    for (what, name, long) in [
+        ("link \"Tool\"", "tool 1.zip", 500_000),
+        ("link \"Tool\"", "tool 1 (1).zip", 500_000),
+        ("link \"Note\"", "note.txt", 6),
+    ] {
+        let n = browser::Get::Number(number(&v.text, what));
+        let p = browser::hand_over(&b.download(n, |_| {}).await.unwrap()).unwrap();
+        assert_eq!(p, to.join(name));
+        assert_eq!(p.metadata().unwrap().len(), long);
+    }
+    let direct = format!("{url}tool.zip");
+    let p = b.download(browser::Get::Url(&direct), |_| {}).await;
+    assert_eq!(p.unwrap().metadata().unwrap().len(), 500_000);
+    // Going there on purpose saves nothing.
+    let _ = b.go(&direct).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let kept = std::fs::read_dir(&to).unwrap().count();
+    assert_eq!(kept, 3);
     b.close().await;
 }
 

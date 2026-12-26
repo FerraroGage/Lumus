@@ -54,12 +54,14 @@ Everything you make is kept in the Library.
 
 **Connectors.** Turn these on in the Connectors page, then just ask, for example "find the opening hours on this site" or "list my open issues":
 
-- a web browser: Chrome, Edge or Firefox, in its own window with its own sign-ins
+- a web browser: Chrome, Edge or Firefox, separate from yours, with its own sign-ins. It can also download files
 - Claude, through Claude Code on your PC
 - GitHub, Notion, Linear, Jira and Confluence, Sentry and Canva
 - any other MCP server, by its web address or as a program on your PC
 
-Lumus asks before it uses a new site, fills something in, or changes or sends anything. It never types passwords or card numbers. Gmail and Google Drive have no connector of their own, but you can sign in to them in the browser window.
+Lumus asks before it uses a new site, fills something in, or changes or sends anything. It asks before each download, saves the file in Downloads and never opens it. It never types passwords or card numbers. Gmail and Google Drive have no connector of their own, but you can sign in to them in the browser window.
+
+**Hidden desktop.** The browser and the commands of the AI run on a second Windows desktop in the background, so no windows open while you work. Press **Show window** on the Connectors page to sign in to a site, and close the window when you are done. You can turn this off on the same page. Windows still asks before a program gets admin rights.
 
 **Effort.** The menu under the message box sets how long the AI may think before it answers. Auto thinks only when a question looks hard. High is slower and helps most with hard questions and code. The same model does all of them, but a model that cannot think ignores it.
 

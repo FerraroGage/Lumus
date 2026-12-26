@@ -71,8 +71,11 @@
   const e = window.__lumus?.[arg.number - 1];
   if (!e || !e.isConnected) return say({ error: "There is no such number on the page any more. Read the page again." });
   if (act === "name") return say({ text: describe(e) });
+  if (act === "target") return say({ text: e.closest("a")?.href || "" });
   e.scrollIntoView({ block: "center" });
-  if (act === "click") {
+  if (act === "click" || act === "download") {
+    // Files that a browser can show, such as a PDF, would open instead.
+    if (act === "download") e.closest("a")?.setAttribute("download", "");
     if (e.type === "file") return say({ error: "Only the user can pick a file." });
     // Stay in this tab, so the next look shows where the click led.
     e.closest("a")?.removeAttribute("target");
@@ -82,7 +85,7 @@
     return say({});
   }
   if (act === "type") {
-    if (secret(e)) return say({ error: "This box is private. Ask the user to fill it in themselves in the browser window." });
+    if (secret(e)) return say({ error: "This box is private. Ask the user to fill it in themselves, and use show_window so they can." });
     const text = String(arg.text ?? "");
     e.focus();
     if (e.tagName === "SELECT") {

@@ -862,3 +862,45 @@ async fn a_new_site_asks_first() {
     assert!(m.text().contains("Ordered Oolong"), "{}", m.text());
     w.core.close_browser().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_download_asks() {
+    if lumus_core::connect::browser::found().is_empty() {
+        eprintln!("no browser here, nothing to try");
+        return;
+    }
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port());
+    let app = axum::Router::new()
+        .route(
+            "/",
+            axum::routing::get(|| async { axum::response::Html("<a href=/tool.bin>Tool</a>") }),
+        )
+        .route(
+            "/tool.bin",
+            axum::routing::get(|| async { vec![7u8; 3000] }),
+        );
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let to = tempfile::tempdir().unwrap();
+    std::env::set_var("LUMUS_DOWNLOADS", to.path());
+    let mut w = world().await;
+    w.core.connect("browser", None, |_| {}).await.unwrap();
+    let ask = format!("Please use {url} and save the file");
+    let c = w.send(&ask);
+    let (m, asked) = w.finish(&c, Decision::Always).await;
+    assert_eq!(asked, 2, "the site and the file: {:?}", cards(&m));
+    assert!(m.text().contains("tool.bin"), "{}", m.text());
+    assert_eq!(
+        std::fs::read(to.path().join("tool.bin")).unwrap().len(),
+        3000
+    );
+    // "Always" is not kept for files, and a no saves nothing.
+    let c = w
+        .core
+        .send(Some(c.id.clone()), ask, vec![], None, None)
+        .unwrap();
+    let (_, asked) = w.finish(&c, Decision::Deny).await;
+    assert_eq!(asked, 1);
+    assert_eq!(std::fs::read_dir(to.path()).unwrap().count(), 1);
+    w.core.close_browser().await;
+}

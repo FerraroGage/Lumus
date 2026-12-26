@@ -1265,7 +1265,8 @@ async fn command(
     }
     t.tool(i, "running", None);
     core.status(&t.chat.id, Doing::Run, "Running a command");
-    let out = shell(root, cmd, Duration::from_secs(180), cancel).await?;
+    let unseen = core.settings().unseen;
+    let out = shell(root, cmd, unseen, Duration::from_secs(180), cancel).await?;
     core.emit(Event::Files {
         chat: t.chat.id.clone(),
     });
@@ -1275,19 +1276,20 @@ async fn command(
 pub async fn shell(
     dir: &Path,
     cmd: &str,
+    unseen: bool,
     limit: Duration,
     cancel: &CancellationToken,
 ) -> Result<String> {
     #[cfg(windows)]
     let mut c = {
-        let mut c = tokio::process::Command::new("cmd");
+        let mut c = crate::proc::command("cmd", unseen);
         // raw_arg keeps the quotes in the command as they were approved.
         c.raw_arg("/D /S /C \"").raw_arg(cmd).raw_arg("\"");
         c
     };
     #[cfg(not(windows))]
     let mut c = {
-        let mut c = tokio::process::Command::new("sh");
+        let mut c = crate::proc::command("sh", unseen);
         c.arg("-c").arg(cmd);
         c
     };
@@ -1493,19 +1495,20 @@ mod tests {
         let o = shell(
             d.path(),
             "echo \"hello there\"",
+            false,
             Duration::from_secs(20),
             &c,
         )
         .await
         .unwrap();
         assert!(o.contains("hello there") && o.contains("Finished."), "{o}");
-        let o = shell(d.path(), "exit 3", Duration::from_secs(20), &c)
+        let o = shell(d.path(), "exit 3", false, Duration::from_secs(20), &c)
             .await
             .unwrap();
         assert!(o.contains("exit code 3"), "{o}");
         #[cfg(unix)]
         {
-            let o = shell(d.path(), "sleep 30", Duration::from_millis(300), &c)
+            let o = shell(d.path(), "sleep 30", false, Duration::from_millis(300), &c)
                 .await
                 .unwrap();
             assert!(o.contains("Stopped after"), "{o}");

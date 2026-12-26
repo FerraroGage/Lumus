@@ -63,6 +63,7 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
   const [ask, once, always] = cmd ? ["Run this command on your PC?", "Run it", "Always run this one"]
     : self ? ["Follow these instructions from now on?", "Save", ""]
     : p.name === "open_site" ? ["Let the chat use this site?", "Allow", ""]
+    : p.name === "download" ? ["Download this file? It is saved in Downloads and not opened.", "Download", ""]
     : p.name === "browser" ? ["Do this on the page?", "Yes", "Allow on this site in this chat"]
     : p.name === "connector" ? ["Let the chat do this?", "Allow", "Always allow in this chat"]
     : ["Save this change?", "Save", "Save all in this chat"];
@@ -77,7 +78,7 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
   return (
     <div class={`tool ${p.status}`}>
       <button type="button" class="tool-head" disabled={!more} aria-expanded={open} onClick={() => setShow(!show)}>
-        <Icon name={web ? "connect" : cmd ? "terminal" : p.name === "make_image" ? "images" : p.name === "make_sound" ? "speech" : p.name.includes("search") ? "search" : "file"} size={15} />
+        <Icon name={web ? "connect" : cmd ? "terminal" : p.name === "download" ? "down" : p.name === "make_image" ? "images" : p.name === "make_sound" ? "speech" : p.name.includes("search") ? "search" : "file"} size={15} />
         <span class={cmd ? "tool-title mono" : "tool-title"}>{p.title}</span>
         {change && <span class="counts">{add > 0 && <b class="add">+{add}</b>} {del > 0 && <b class="del">-{del}</b>}</span>}
         {LABEL[p.status] && <span class="tool-state">{LABEL[p.status]}</span>}
@@ -91,6 +92,7 @@ const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
           {p.output && !(change && p.status === "done") && <pre class="selectable">{p.output}</pre>}
         </div>
       )}
+      {p.name === "download" && p.status === "done" && <div class="ask"><Button small icon="folder" onClick={() => void act("show_path", { path: p.output.split("\n")[0] })}>Show in folder</Button></div>}
       {waiting && (
         <div class="ask">
           <span>{ask}</span>

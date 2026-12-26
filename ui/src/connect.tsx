@@ -3,7 +3,7 @@ import { act, call, overview, refresh, saveSettings, toast } from "./state";
 import { ClaudeCode } from "./claude";
 import { RemoteGpu } from "./remote";
 import { Working } from "./doing";
-import { Button, Choice, confirm, Dialog } from "./ui";
+import { Button, Choice, confirm, Dialog, Switch } from "./ui";
 import type { ConnectorKind, ConnectorView } from "./types";
 
 const TOKEN_PAGE: Record<string, string> = { github: "https://github.com/settings/personal-access-tokens/new" };
@@ -135,7 +135,7 @@ export function ConnectPage() {
           <div class="line" key={c.id}>
             <div>
               <b>{c.name}</b>{c.state === "on" && <span class="have-it">On</span>}
-              <p>{c.state === "again" ? <span class="warn">It no longer accepts your sign-in.</span> : c.about}{wait === c.id && c.kind.type === "http" && " Finish signing in in your browser."}</p>
+              <p>{c.state === "again" ? <span class="warn">It no longer accepts your sign-in.</span> : c.about}{wait === c.id && (c.kind.type === "http" || c.kind.type === "claude") && " If a sign-in opens, finish it there."}</p>
             </div>
             <div class="line-act">
               {c.id === "browser" && c.state === "on" && o.browsers.length > 1 && (
@@ -143,6 +143,7 @@ export function ConnectPage() {
                   {o.browsers.map((b) => <option value={b.id}>{b.name}</option>)}
                 </select>
               )}
+              {c.id === "browser" && c.state === "on" && o.settings.unseen && <Button small disabled={!!wait} onClick={async () => { setWait("window"); await act("show_browser"); setWait(""); }}>{wait === "window" ? "Opening" : "Show window"}</Button>}
               {c.state !== "on" && <Button small kind={c.state === "again" ? "primary" : undefined} disabled={!!wait} onClick={() => void connect(c)}>{wait === c.id && <Working doing="connect" size={16} />}{wait === c.id ? "Connecting" : c.state === "again" ? "Sign in again" : "Connect"}</Button>}
               {(c.state !== "off" || c.own) && <Button small kind="quiet" onClick={() => void stop(c)}>{c.own ? "Remove" : "Disconnect"}</Button>}
             </div>
@@ -150,14 +151,25 @@ export function ConnectPage() {
         ))}
       </section>
       <section>
+        <h2>Out of sight</h2>
+        <div class="line">
+          <div>
+            <b>Work on a hidden desktop</b>
+            <p>The browser and the commands of the AI run on a second desktop in the background, so no windows open while you work. Questions still show up in the chat, and Windows itself still asks before a program gets admin rights.</p>
+          </div>
+          <div class="line-act"><Switch label="Work on a hidden desktop" on={o.settings.unseen} onChange={(unseen) => void saveSettings({ unseen })} /></div>
+        </div>
+      </section>
+      <section>
         <h2>How it stays safe</h2>
         <ul class="points">
           <li>Before it changes, sends or fills in something, Lumus shows you what and asks. Reading in a service from this list does not ask.</li>
-          <li>The browser is a separate window with its own sign-ins. Your everyday browser is not touched. Lumus asks before it uses a site for the first time in a chat.</li>
-          <li>It never types passwords, codes or card numbers. You do that yourself in the window.</li>
+          <li>The browser is a separate one with its own sign-ins. Your everyday browser is not touched. Lumus asks before it uses a site for the first time in a chat.</li>
+          <li>Each download asks first, with its full address. It goes to your Downloads folder and is never opened by itself.</li>
+          <li>It never types passwords, codes or card numbers. You do that yourself: press Show window next to the browser, or wait until the chat shows it.</li>
           <li>What it reads stays on your PC, with the models that run there. Questions to Claude and requests to a service go to them over the internet.</li>
         </ul>
-        <p class="hint">Gmail, Google Drive and most other sites work through the web browser: open the site once, sign in there, and ask Lumus to use it.</p>
+        <p class="hint">Gmail, Google Drive and most other sites work through the web browser: press Show window, sign in there, close it, and ask Lumus to use it.</p>
       </section>
       {token && <TokenDialog c={token} onDone={() => setToken(null)} />}
       {adding && <AddDialog onDone={() => setAdding(false)} />}

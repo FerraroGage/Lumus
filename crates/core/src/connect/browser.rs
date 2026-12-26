@@ -14,7 +14,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{protocol::WebSocketConfig, Message};
 
@@ -189,6 +189,10 @@ enum Tab {
 
 pub struct Browser {
     id: String,
+    /// On the user's screen, for signing in.
+    pub shown: bool,
+    /// Where downloads arrive before they are handed over.
+    files: PathBuf,
     child: Child,
     wire: Wire,
     tab: Tab,
@@ -235,16 +239,20 @@ pub fn address(s: &str) -> Result<String> {
 }
 
 impl Browser {
-    pub async fn open(f: &Found, profile: &Path) -> Result<Self> {
-        std::fs::create_dir_all(profile)?;
-        let mut cmd = Command::new(&f.path);
+    pub async fn open(f: &Found, profile: &Path, shown: bool) -> Result<Self> {
+        let files = profile.join("lumus-files");
+        std::fs::create_dir_all(&files)?;
+        let mut cmd = proc::command(&f.path, !shown);
         let fox = f.id == "firefox";
+        if !shown && !cfg!(windows) {
+            cmd.arg(if fox { "--headless" } else { "--headless=new" });
+        }
         let port_file = profile.join("DevToolsActivePort");
         let port = std::net::TcpListener::bind("127.0.0.1:0")?
             .local_addr()?
             .port();
         if fox {
-            std::fs::write(profile.join("user.js"), "user_pref(\"browser.shell.checkDefaultBrowser\", false);\nuser_pref(\"browser.aboutwelcome.enabled\", false);\nuser_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\nuser_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");\n")?;
+            std::fs::write(profile.join("user.js"), "user_pref(\"browser.shell.checkDefaultBrowser\", false);\nuser_pref(\"browser.aboutwelcome.enabled\", false);\nuser_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\nuser_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");\n".to_string() + &format!("user_pref(\"browser.download.dir\", {});\nuser_pref(\"browser.download.folderList\", 2);\nuser_pref(\"browser.download.useDownloadDir\", true);\nuser_pref(\"browser.download.always_ask_before_handling_new_types\", false);\nuser_pref(\"browser.download.alwaysOpenPanel\", false);\n", json!(files)))?;
             // Otherwise the program Lumus started ends at once and leaves another one behind.
             #[cfg(windows)]
             cmd.arg("--wait-for-browser");
@@ -264,6 +272,9 @@ impl Browser {
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-sync",
+                // Pages would stop working when nobody can see them.
+                "--disable-backgrounding-occluded-windows",
+                "--disable-features=CalculateNativeWinOcclusion",
             ])
             .arg(dir);
         }
@@ -335,6 +346,8 @@ impl Browser {
         };
         Ok(Self {
             id: f.id.clone(),
+            shown,
+            files,
             child,
             wire,
             tab,
@@ -398,6 +411,9 @@ impl Browser {
                     .wire
                     .ask("Page.navigate", json!({"url": url}), Some(s))
                     .await?;
+                if r["errorText"] == "net::ERR_ABORTED" {
+                    bail!("This address did not open as a page. If it is a file, use download with this address as url.");
+                }
                 if let Some(e) = r["errorText"].as_str().filter(|e| !e.is_empty()) {
                     bail!("The page could not be opened ({e}).");
                 }
@@ -458,6 +474,83 @@ impl Browser {
         Ok(())
     }
 
+    /// Where a link leads.
+    pub async fn target(&self, number: u64) -> Result<String> {
+        let v = self.page("target", json!({"number": number})).await?;
+        Ok(v["text"].as_str().unwrap_or("").to_string())
+    }
+
+    async fn downloads(&self, on: bool) {
+        if let Tab::Chrome(_) = self.tab {
+            let p = if on {
+                json!({"behavior": "allow", "downloadPath": self.files})
+            } else {
+                json!({"behavior": "deny"})
+            };
+            let _ = self.wire.ask("Browser.setDownloadBehavior", p, None).await;
+        }
+    }
+
+    /// Clicks, or follows an address, and waits for the file that comes. Close the browser if
+    /// this is given up on, or it goes on loading.
+    pub async fn download(&self, what: Get<'_>, on: impl Fn(u64)) -> Result<PathBuf> {
+        for f in std::fs::read_dir(&self.files)?.flatten() {
+            let _ = std::fs::remove_file(f.path());
+        }
+        self.downloads(true).await;
+        let r = self.wait_for_file(what, on).await;
+        self.downloads(false).await;
+        r
+    }
+
+    async fn wait_for_file(&self, what: Get<'_>, on: impl Fn(u64)) -> Result<PathBuf> {
+        match what {
+            Get::Number(n) => self.page("download", json!({"number": n})).await?,
+            Get::Url(u) => {
+                let js = format!("(() => {{ const a = document.createElement('a'); a.href = {}; a.download = ''; document.body.append(a); setTimeout(() => {{ a.click(); a.remove(); }}, 0); return '{{}}'; }})()", json!(u));
+                self.run(&js).await?
+            }
+        };
+        let mut moved = Instant::now();
+        let mut last = (usize::MAX, 0);
+        let mut same = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            if self.wire.gone.load(Ordering::SeqCst) {
+                bail!(GONE);
+            }
+            let mut all: Vec<(PathBuf, u64)> = vec![];
+            for f in std::fs::read_dir(&self.files)?.flatten() {
+                all.push((f.path(), f.metadata().map_or(0, |m| m.len())));
+            }
+            let now = (all.len(), all.iter().map(|f| f.1).sum());
+            if now != last {
+                (last, moved, same) = (now, Instant::now(), 0);
+                on(now.1);
+                continue;
+            }
+            same += 1;
+            let quiet = moved.elapsed().as_secs();
+            if all.is_empty() {
+                if quiet > 25 {
+                    bail!("{NO_FILE}");
+                }
+                continue;
+            }
+            let part = |p: &Path| {
+                let e = p.extension().unwrap_or_default().to_ascii_lowercase();
+                e == "crdownload" || e == "part" || e == "tmp"
+            };
+            if all.iter().any(|f| part(&f.0)) {
+                if quiet > 90 {
+                    bail!("The download stopped moving. The browser may be holding back a file it takes for dangerous.");
+                }
+            } else if same > 1 && (now.1 > 0 || quiet > 5) {
+                return Ok(all.swap_remove(0).0);
+            }
+        }
+    }
+
     pub async fn close(mut self) {
         let m = match self.tab {
             Tab::Chrome(_) => "Browser.close",
@@ -473,6 +566,52 @@ impl Browser {
             proc::kill_tree(&mut self.child).await;
         }
     }
+}
+
+pub enum Get<'a> {
+    Number(u64),
+    Url(&'a str),
+}
+
+pub const NO_FILE: &str =
+    "No download started. It may have led to another page, so read the page again.";
+
+pub fn size(bytes: u64) -> String {
+    match bytes as f64 / 1e6 {
+        mb if mb >= 1000.0 => format!("{:.1} GB", mb / 1000.0),
+        mb if mb >= 0.1 => format!("{mb:.1} MB"),
+        _ => format!("{} KB", bytes.div_ceil(1000)),
+    }
+}
+
+/// Moves a finished download to the user's Downloads folder and never replaces a file there.
+pub fn hand_over(file: &Path) -> Result<PathBuf> {
+    let dir = std::env::var_os("LUMUS_DOWNLOADS")
+        .map(PathBuf::from)
+        .or_else(dirs::download_dir)
+        .or_else(dirs::home_dir)
+        .context("There is no Downloads folder")?;
+    std::fs::create_dir_all(&dir)?;
+    let part = |s: Option<&std::ffi::OsStr>| s.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ext) = (part(file.file_stem()), part(file.extension()));
+    let ext = if ext.is_empty() {
+        ext
+    } else {
+        format!(".{ext}")
+    };
+    let to = (0..)
+        .map(|n| match n {
+            0 => dir.join(format!("{stem}{ext}")),
+            n => dir.join(format!("{stem} ({n}){ext}")),
+        })
+        .find(|p| !p.exists())
+        .expect("endless");
+    if std::fs::rename(file, &to).is_err() {
+        // The folder is on another drive. A copy keeps the mark that the file is from the web.
+        std::fs::copy(file, &to).context("The file could not be saved in Downloads")?;
+        let _ = std::fs::remove_file(file);
+    }
+    Ok(to)
 }
 
 /// One part of a page, with a note on how to get the rest.
@@ -504,6 +643,8 @@ pub fn tool_list() -> Vec<ToolInfo> {
         t("read", "Read the page that is open now, with a number before everything that can be clicked or filled in.", json!({"part": {"type": "integer", "description": "For long pages, which part"}}), json!([])),
         t("click", "Click a link, button or other thing by its number, then read the page.", json!({"number": number}), json!(["number"])),
         t("type", "Fill in a text box or pick from a list by its number.", json!({"number": number, "text": {"type": "string"}, "enter": {"type": "boolean", "description": "Press Enter afterwards, to search or send"}}), json!(["number", "text"])),
+        t("download", "Download a file into the user's Downloads folder, by the number of its link or button, or by its address. It is not opened or run.", json!({"number": number, "url": {"type": "string"}}), json!([])),
+        t("show_window", "Put the browser window on the user's screen, for when they have to sign in, type a code or prove they are human. Then stop and ask them to tell you when they are done.", json!({}), json!([])),
         t("back", "Go back to the page before.", json!({}), json!([])),
     ]
 }
@@ -534,9 +675,36 @@ impl Core {
             if let Some(old) = g.take() {
                 old.close().await;
             }
-            *g = Some(Browser::open(f, &self.paths.root.join("browser").join(&f.id)).await?);
+            let shown = !self.settings().unseen;
+            *g = Some(Browser::open(f, &self.profile(f), shown).await?);
         }
         Ok(g)
+    }
+
+    fn profile(&self, f: &Found) -> PathBuf {
+        self.paths.root.join("browser").join(&f.id)
+    }
+
+    /// Windows cannot be moved between desktops, so the browser starts again on the user's
+    /// screen, at the same page. It stays there until they close it.
+    pub async fn show_browser(&self) -> Result<()> {
+        let mut g = self.browser().await?;
+        let b = g.as_ref().expect("just opened");
+        if b.shown {
+            return Ok(());
+        }
+        let at = b.place().await.unwrap_or_default();
+        let f = found().into_iter().find(|f| f.id == b.id);
+        let f = f.context("The browser is gone")?;
+        if let Some(b) = g.take() {
+            b.close().await;
+        }
+        let b = Browser::open(&f, &self.profile(&f), true).await?;
+        if at.starts_with("http") {
+            let _ = b.go(&at).await;
+        }
+        *g = Some(b);
+        Ok(())
     }
 }
 
