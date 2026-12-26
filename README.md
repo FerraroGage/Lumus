@@ -38,7 +38,7 @@ Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more
 
 **Pictures.** Ask in the chat. To set the shape, steps and seed yourself, use Draw with exact settings in the Library.
 
-**Videos.** Ask in the chat. Clips are silent and up to 5 seconds long. This needs a graphics card with at least 4 GB, and a clip can take several minutes.
+**Videos.** Ask in the chat. Clips are up to 5 seconds long. This needs a graphics card with at least 4 GB, and a clip can take several minutes. LTX 2.3 also makes the sound, so say what should be heard. It is a 24.5 GB download for PCs with a 16 GB card and 32 GB of memory. The smaller Wan models are silent. The Models page tells you when a better video model fits your PC.
 
 **From a picture.** Open a picture in the Library to turn it into a video or to get four more like it.
 

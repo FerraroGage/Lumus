@@ -50,9 +50,9 @@ function useClip(path: string) {
   return { url, bad };
 }
 const Gone = () => <p class="none">This file is no longer there.</p>;
-export function Film({ m, controls = true }: { m: ImageInfo; controls?: boolean }) {
+export function Film({ m, controls = true, loud = false }: { m: ImageInfo; controls?: boolean; loud?: boolean }) {
   const { url, bad } = useClip(m.path);
-  return bad ? <Gone /> : <video class="film" src={url} controls={controls} loop muted playsInline autoPlay={controls} width={m.width} height={m.height} aria-label={m.prompt} style={{ aspectRatio: `${m.width}/${m.height}` }} />;
+  return bad ? <Gone /> : <video class="film" src={url} controls={controls} loop muted={!loud} playsInline autoPlay={controls} width={m.width} height={m.height} aria-label={m.prompt} style={{ aspectRatio: `${m.width}/${m.height}` }} />;
 }
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 export function Sound({ m, start = false }: { m: ImageInfo; start?: boolean }) {
@@ -92,7 +92,7 @@ export function Viewer({ image, onClose }: { image: ImageInfo; onClose: () => vo
   return (
     <Dialog title={word[0].toUpperCase() + word.slice(1)} wide onClose={onClose}>
       <div class="viewer">
-        {image.kind === "image" ? <img src={src(image.path)} alt={image.prompt} /> : image.kind === "video" ? <Film m={image} /> : <Sound m={image} />}
+        {image.kind === "image" ? <img src={src(image.path)} alt={image.prompt} /> : image.kind === "video" ? <Film m={image} loud /> : <Sound m={image} />}
         <div class="viewer-info">
           <p class="selectable">{image.prompt}</p>
           <dl>
@@ -108,7 +108,7 @@ export function Viewer({ image, onClose }: { image: ImageInfo; onClose: () => vo
                 <span>What should happen?</span>
                 <textarea rows={3} autofocus value={move} onInput={(e) => setMove(e.currentTarget.value)} placeholder="The boat drifts closer, waves roll" />
                 <Button kind="primary" type="submit" disabled={!move.trim()}>Make a video</Button>
-                <small class="hint">Silent, up to 5 seconds. This takes several minutes.</small>
+                <small class="hint">{mover.files.some((f) => f.kind === "sound") ? "With sound" : "Silent"}, up to 5 seconds. This takes several minutes.</small>
               </form>)}
           {image.kind === "image" && <Button icon="retry" onClick={() => { set({ prompt: image.prompt, negative: image.negative, seed: String(image.seed), shape: image.width > image.height ? "wide" : image.width < image.height ? "tall" : "square" }); showForm.value = true; page.value = "library"; onClose(); }}>Use these settings</Button>}
           <Button icon="copy" onClick={() => void copy(image.prompt)}>{image.kind === "audio" ? "Copy words" : "Copy description"}</Button>
@@ -202,8 +202,9 @@ export function LibraryPage() {
           </div>
         )}
         {all.length === 0 ? <p class="none">{q ? "Nothing here matches that." : none}</p> : all.map((p) => (
-          <button type="button" key={p.path} onClick={() => setView(p)} aria-label={p.prompt}>
-            {p.kind === "image" ? <img loading="lazy" src={src(p.path)} alt="" style={{ aspectRatio: `${p.width}/${p.height}` }} /> : p.kind === "video" ? <Film m={p} controls={false} /> : <div class="said"><Icon name="speech" /><span>{p.prompt}</span><small>{p.seconds.toFixed(1)} seconds</small></div>}
+          <button type="button" key={p.path} onClick={() => setView(p)} aria-label={p.prompt}
+            onMouseEnter={(e) => void e.currentTarget.querySelector("video")?.play().catch(() => {})} onMouseLeave={(e) => e.currentTarget.querySelector("video")?.pause()}>
+            {p.kind === "image" ? <img loading="lazy" class="comes" onLoad={(e) => e.currentTarget.classList.add("here")} onError={(e) => e.currentTarget.classList.add("here")} src={src(p.path)} alt="" style={{ aspectRatio: `${p.width}/${p.height}` }} /> : p.kind === "video" ? <Film m={p} controls={false} /> : <div class="said"><Icon name="speech" /><span>{p.prompt}</span><small>{p.seconds.toFixed(1)} seconds</small></div>}
           </button>
         ))}
       </section>

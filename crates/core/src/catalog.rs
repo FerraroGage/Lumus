@@ -49,6 +49,10 @@ pub enum FileKind {
     Vae,
     /// Text encoder of an image or video model.
     Encoder,
+    /// Decodes the sound of a video model.
+    Sound,
+    /// Joins the text encoder of a video model to its picture and sound halves.
+    Connectors,
     /// Another piece the engine finds by its file name.
     Part,
 }
@@ -95,6 +99,12 @@ pub struct ImageDefaults {
     pub frames: u32,
     /// Can bring an attached picture to life.
     pub from_picture: bool,
+    /// Frames come in groups of this many plus the first. Zero means four.
+    pub group: u32,
+    /// Noise levels a fast model was trained with, one more than its steps.
+    pub sigmas: Option<String>,
+    /// So large that the engine should share it out between card and memory itself.
+    pub self_fit: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -187,11 +197,13 @@ impl Model {
         }
         if vram > 0 && need <= vram {
             // An image model also has to park its encoder in system memory.
-            return if total + 3000 <= ram + vram {
-                Fit::Great
+            // A video model also keeps its own weights there between steps.
+            let parked = if self.has(Role::Video) {
+                total + 4000 <= ram
             } else {
-                Fit::Slow
+                total + 3000 <= ram + vram
             };
+            return if parked { Fit::Great } else { Fit::Slow };
         }
         if !self.is_text() {
             // Without a graphics card a few seconds of video would take hours.
@@ -435,6 +447,17 @@ mod tests {
             let u = c.get(u.conductor.as_deref().unwrap()).unwrap();
             assert!(u.uncensored, "no uncensored conductor for {v}/{r}");
         }
+    }
+
+    #[test]
+    fn the_big_video_model_goes_to_pcs_that_can_hold_it() {
+        let c = builtin();
+        let video = |v, r| recommend(&c.models, &hw(v, r), false).video.unwrap();
+        assert_eq!(video(16, 32), "ltx-2.3");
+        assert_eq!(video(24, 64), "ltx-2.3");
+        assert_ne!(video(16, 16), "ltx-2.3", "its weights do not fit in 16 GB");
+        assert_eq!(video(10, 32), "wan2.2-5b-turbo");
+        assert_eq!(video(8, 16), "wan2.2-5b-turbo");
     }
 
     #[test]

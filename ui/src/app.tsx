@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { activeDownloads, act, busy, chats, current, dismiss, downloads, loadChats, newChat, openChat, overview, page, startError, toasts, update, updateReady, updating, type Page } from "./state";
 import { when, left } from "./format";
+import { useSlide } from "./motion";
 import { Icon, Mark, type IconName } from "./icons";
 import { Confirm, confirm, Dialog, Field, IconButton, Meter } from "./ui";
 import { ChatPage } from "./chat";
@@ -75,13 +76,14 @@ function ChatList() {
 function Side() {
   const o = overview.value!;
   const act1 = activeDownloads.value[0] ?? downloads.value.find((d) => d.status === "failed");
+  const nav = useSlide<HTMLElement>(`${page.value} ${!current.value}`);
   return (
     <aside class="side">
       <div class="brand">
         <Mark size={27} lit={busy.value.size > 0} />
         <span>Lumus</span>
       </div>
-      <nav class="nav" aria-label="Pages">
+      <nav ref={nav} class="nav slide" aria-label="Pages">
         <button type="button" class={`new${page.value === "chat" && !current.value ? " on" : ""}`} onClick={() => newChat()} title="New chat (Ctrl+N)"><Icon name="plus" />New chat</button>
         {NAV.map((n) => (
           <button type="button" class={page.value === n.id ? "on" : ""} aria-current={page.value === n.id ? "page" : undefined} onClick={() => (page.value = n.id)}>
@@ -93,7 +95,7 @@ function Side() {
       <ChatList />
       <div class="side-foot">
         {act1 && (
-          <button type="button" class="side-dl" onClick={() => (page.value = "models")}>
+          <button type="button" class={`side-dl ${act1.status}`} onClick={() => (page.value = "models")}>
             <span>{act1.status === "failed" ? `${act1.name} did not finish` : act1.status === "checking" ? `Checking ${act1.name}` : `Downloading ${act1.name}`}</span>
             <Meter value={act1.done / act1.total} label={act1.name} />
             <small>{left(act1.done, act1.total, act1.speed)}</small>
@@ -105,7 +107,7 @@ function Side() {
           </button>
         )}
         <div class="loaded">
-          <span class={`lamp${o.loaded || o.remote?.up ? "" : " off"}`} />
+          <span class={`lamp${o.loaded || o.remote?.up ? (busy.value.size ? " at-work" : "") : " off"}`} />
           <span class="loaded-name" title={[o.loaded, o.ready.length > 0 && `Kept in memory: ${o.ready.join(", ")}`].filter(Boolean).join("\n")}>{o.loaded ?? (o.remote?.up ? `${o.remote.model}, remote` : "No model loaded")}</span>
           {o.loaded && !busy.value.size && <button type="button" class="link" onClick={() => void act("unload")} title="Free the graphics memory">Unload</button>}
         </div>
@@ -157,7 +159,7 @@ export function App() {
       )}
       <div class="toasts" role="status" aria-live="polite">
         {toasts.value.map((t) => (
-          <div class={`toast${t.bad ? " bad" : ""}`} key={t.id}>
+          <div class={`toast${t.bad ? " bad" : ""}${t.out ? " out" : ""}`} key={t.id}>
             <span>{t.text}</span>
             {t.action && <button type="button" class="link" onClick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>}
             <IconButton icon="x" label="Dismiss" size={14} onClick={() => dismiss(t.id)} />

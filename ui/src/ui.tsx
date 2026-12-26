@@ -2,6 +2,7 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { Icon, type IconName } from "./icons";
+import { leave, useSlide } from "./motion";
 import { toast } from "./state";
 
 type BtnProps = Omit<JSX.IntrinsicElements["button"], "icon" | "size"> & { kind?: "primary" | "plain" | "quiet" | "danger"; icon?: IconName; small?: boolean };
@@ -24,8 +25,9 @@ export const Meter = ({ value, label }: { value: number; label: string }) => (
 );
 
 export function Choice<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
+  const box = useSlide<HTMLDivElement>(value);
   return (
-    <div class="choice" role="radiogroup" aria-label={label}>
+    <div ref={box} class="choice slide" role="radiogroup" aria-label={label}>
       {options.map((o, i) => (
         <button
           type="button" role="radio" aria-checked={o.value === value} tabIndex={o.value === value ? 0 : -1} class={o.value === value ? "on" : ""}
@@ -54,13 +56,19 @@ export const Switch = ({ on, onChange, label }: { on: boolean; onChange: (v: boo
 
 export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [out, setOut] = useState(false);
   useEffect(() => ref.current?.showModal(), []);
+  const shut = () => {
+    if (out) return;
+    setOut(true);
+    leave(130, () => ref.current?.close());
+  };
   return (
-    <dialog ref={ref} class={wide ? "wide" : ""} aria-label={title} onClose={onClose} onMouseDown={(e) => e.target === ref.current && ref.current?.close()}>
+    <dialog ref={ref} class={`${wide ? "wide" : ""}${out ? " out" : ""}`} aria-label={title} onClose={onClose} onCancel={(e) => { e.preventDefault(); shut(); }} onMouseDown={(e) => e.target === ref.current && shut()}>
       <div class="dialog-in">
         <header>
           <h2>{title}</h2>
-          <IconButton icon="x" label="Close" onClick={() => ref.current?.close()} />
+          <IconButton icon="x" label="Close" onClick={shut} />
         </header>
         {children}
       </div>

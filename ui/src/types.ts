@@ -2,7 +2,7 @@ export type Role = "chat" | "code" | "image" | "video" | "speech";
 export type Fit = "great" | "slow" | "no";
 export type Backend = "auto" | "vulkan" | "cuda" | "cpu";
 
-export interface ModelFile { repo: string; path: string; kind: "model" | "vision" | "vae" | "encoder" | "part"; size: number }
+export interface ModelFile { repo: string; path: string; kind: "model" | "vision" | "vae" | "encoder" | "sound" | "connectors" | "part"; size: number }
 export interface Model {
   id: string; name: string; maker: string; summary: string; roles: Role[]; uncensored: boolean; license: string; params: string;
   moe: boolean; maxContext: number; files: ModelFile[]; custom: boolean; externalPath: string | null;

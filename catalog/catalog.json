@@ -451,10 +451,68 @@
    }
   },
   {
+   "id": "ltx-2.3",
+   "name": "LTX 2.3",
+   "maker": "Lightricks, Unsloth",
+   "summary": "The largest one here, and the only one with sound: voices, music and noises to match the picture. From a description or a picture you attach. Wants a 16 GB card and 32 GB of memory.",
+   "roles": [
+    "video"
+   ],
+   "license": "LTX community licence, free under $10M yearly revenue",
+   "params": "22B",
+   "files": [
+    {
+     "repo": "unsloth/LTX-2.3-GGUF",
+     "path": "distilled-1.1/ltx-2.3-22b-distilled-1.1-Q4_K_S.gguf",
+     "kind": "model",
+     "size": 12961578016
+    },
+    {
+     "repo": "unsloth/LTX-2.3-GGUF",
+     "path": "vae/ltx-2.3-22b-distilled_video_vae.safetensors",
+     "kind": "vae",
+     "size": 1452256522
+    },
+    {
+     "repo": "unsloth/LTX-2.3-GGUF",
+     "path": "vae/ltx-2.3-22b-distilled_audio_vae.safetensors",
+     "kind": "sound",
+     "size": 364853140
+    },
+    {
+     "repo": "unsloth/LTX-2.3-GGUF",
+     "path": "text_encoders/ltx-2.3-22b-distilled_embeddings_connectors.safetensors",
+     "kind": "connectors",
+     "size": 2312144712
+    },
+    {
+     "repo": "unsloth/gemma-3-12b-it-qat-GGUF",
+     "path": "gemma-3-12b-it-qat-UD-Q4_K_XL.gguf",
+     "kind": "encoder",
+     "size": 7432229248
+    }
+   ],
+   "image": {
+    "split": true,
+    "encoderFlag": "--llm",
+    "sampler": "euler",
+    "steps": 8,
+    "cfg": 1.0,
+    "sigmas": "1.0,0.99375,0.9875,0.98125,0.975,0.909375,0.725,0.421875,0.0",
+    "width": 960,
+    "height": 544,
+    "fps": 24,
+    "frames": 121,
+    "group": 8,
+    "fromPicture": true,
+    "selfFit": true
+   }
+  },
+  {
    "id": "wan2.2-5b-turbo",
    "name": "Wan 2.2 5B Turbo",
    "maker": "Wan-AI, quanhaol",
-   "summary": "The one to start with. Short clips from a description or from a picture you attach, in 4 steps.",
+   "summary": "The quick one, for smaller cards. Short silent clips from a description or from a picture you attach, in 4 steps.",
    "roles": [
     "video"
    ],

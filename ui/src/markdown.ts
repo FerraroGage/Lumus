@@ -20,7 +20,17 @@ const md = new Marked({
   },
 });
 
+/** How long the last text took to turn into a page, in milliseconds. */
+export const cost = { last: 0 };
+
 export function render(text: string): string {
+  const from = performance.now();
+  const page = clean(text);
+  cost.last = performance.now() - from;
+  return page;
+}
+
+function clean(text: string): string {
   // Model output is untrusted: no remote pictures (they would leak that the chat was read), no forms, no styles.
   return DOMPurify.sanitize(md.parse(text, { async: false }), {
     FORBID_TAGS: ["style", "form", "input", "iframe", "img", "video", "audio", "svg", "math"],

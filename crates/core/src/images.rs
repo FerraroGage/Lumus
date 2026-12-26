@@ -75,8 +75,9 @@ pub fn fill(mut r: ImageRequest, m: &Model) -> Result<ImageRequest> {
         } else {
             r.seconds.min(MAX_SECONDS) * d.fps
         };
-        // These models work in groups of four frames plus the first.
-        r.frames = want.max(5) / 4 * 4 + 1;
+        // These models work in groups of frames plus the first.
+        let group = if d.group == 0 { 4 } else { d.group };
+        r.frames = want.max(group + 1) / group * group + 1;
         r.start = r.start.filter(|_| d.from_picture);
         if r.negative.trim().is_empty() {
             r.negative =
@@ -138,6 +139,20 @@ fn args(
         a.push(flag.into());
         a.push(e.into());
     }
+    for (kind, flag) in [
+        (FileKind::Sound, "--audio-vae"),
+        (FileKind::Connectors, "--embeddings-connectors"),
+    ] {
+        if let Some(p) = m.path_of(kind, models_dir) {
+            a.push(flag.into());
+            a.push(p.into());
+        }
+    }
+    // The noise levels fit one number of steps only.
+    if let Some(s) = d.sigmas.as_ref().filter(|_| r.steps == d.steps) {
+        a.push("--sigmas".into());
+        a.push(s.into());
+    }
     for (k, v) in [
         ("-p", r.prompt.clone()),
         ("-W", r.width.to_string()),
@@ -162,7 +177,7 @@ fn args(
     if vram_mb > 0 {
         a.push("--diffusion-fa".into());
         // Keep parts that are not in use in system memory unless the whole set fits.
-        if m.size() / 1024 / 1024 + 3500 > vram_mb {
+        if !d.self_fit && m.size() / 1024 / 1024 + 3500 > vram_mb {
             a.push("--offload-to-cpu".into());
         }
         if vram_mb < 9000 || r.video {
@@ -185,6 +200,12 @@ fn step_of(line: &str, steps: u32) -> Option<u32> {
     let n: u32 = a.trim().parse().ok()?;
     let timing = rest.contains("s/it") || rest.contains("it/s");
     (total == steps && n <= total && timing).then_some(n)
+}
+
+/// Some versions crash while closing, after the whole file was written. That still counts.
+fn finished(clean: bool, out: &Path, log: &str) -> bool {
+    let written = out.metadata().is_ok_and(|f| f.len() > 0);
+    written && (clean || log.contains("save result video to"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -261,12 +282,19 @@ pub async fn draw(
     let st = tokio::time::timeout(Duration::from_secs(30), child.wait())
         .await
         .context("The picture engine did not close")??;
-    if !st.success() || !out.is_file() {
+    if !finished(st.success(), &out, &log) {
+        let _ = std::fs::remove_file(&out);
         tracing::error!(
             "image engine ended with {st}: {}",
             crate::tools::shorten(&log, 6000)
         );
         let l = log.to_lowercase();
+        if l.contains("unknown argument") {
+            bail!(
+                "{} needs a newer picture engine. Update the engines in Settings, then try again.",
+                m.name
+            );
+        }
         if l.contains("out of memory")
             || l.contains("outofdevicememory")
             || l.contains("alloc") && l.contains("fail")
@@ -358,5 +386,74 @@ mod tests {
         assert_eq!(side(1000, 0, 16), 1008);
         assert_eq!(side(9999, 0, 16), 2048);
         assert_eq!(side(1, 0, 16), 256);
+    }
+
+    fn builtin(id: &str) -> Model {
+        let c: crate::catalog::Catalog =
+            serde_json::from_str(include_str!("../../../catalog/catalog.json")).unwrap();
+        c.get(id).unwrap().clone()
+    }
+
+    fn line(id: &str, seconds: u32, steps: u32) -> (ImageRequest, Vec<String>) {
+        let d = tempfile::tempdir().unwrap();
+        let m = builtin(id);
+        for f in &m.files {
+            let p = f.local(d.path());
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        let r = ImageRequest {
+            prompt: "rain on a tin roof".into(),
+            video: true,
+            seconds,
+            steps,
+            ..Default::default()
+        };
+        let r = fill(r, &m).unwrap();
+        let a = args(&m, &r, d.path(), Path::new("o.webm"), 16_000).unwrap();
+        (
+            r,
+            a.into_iter()
+                .map(|x| x.to_string_lossy().into_owned())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_video_with_sound_gets_all_its_parts() {
+        let after = |a: &[String], k: &str| {
+            a.iter()
+                .position(|x| x == k)
+                .map(|i| a[i + 1].clone())
+                .unwrap_or_default()
+        };
+        let (r, a) = line("ltx-2.3", 0, 0);
+        assert_eq!((r.frames, r.width, r.height), (121, 960, 544));
+        assert!(after(&a, "--audio-vae").ends_with("audio_vae.safetensors"));
+        assert!(after(&a, "--embeddings-connectors").ends_with("connectors.safetensors"));
+        assert!(after(&a, "--llm").contains("gemma"));
+        assert_eq!(
+            after(&a, "--sigmas").split(',').count() as u32,
+            r.steps + 1,
+            "one level more than steps"
+        );
+        // The engine shares such a large model out better than a fixed rule.
+        assert!(!a.contains(&"--offload-to-cpu".to_string()));
+        assert_eq!(line("ltx-2.3", 2, 0).0.frames, 49);
+        assert!(!line("ltx-2.3", 0, 12).1.contains(&"--sigmas".to_string()));
+        let (r, a) = line("wan2.2-5b-turbo", 0, 0);
+        assert_eq!(r.frames, 73);
+        assert!(!a.iter().any(|x| x == "--audio-vae" || x == "--sigmas"));
+    }
+
+    #[test]
+    fn a_crash_while_closing_keeps_the_video() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("v.webm");
+        assert!(!finished(true, &f, ""));
+        std::fs::write(&f, "x").unwrap();
+        assert!(finished(true, &f, ""));
+        assert!(finished(false, &f, "[INFO ] save result video to 'v.webm'"));
+        assert!(!finished(false, &f, "out of memory"));
     }
 }

@@ -151,6 +151,32 @@ function HubDialog({ onClose }: { onClose: () => void }) {
 const DAY = 86400000;
 const looked = (t: number) => { const d = Math.floor((Date.now() - t) / DAY); return d < 1 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
 
+/** Points out a better video model than the one in use, when this PC can run it well. */
+function BetterVideo() {
+  const o = overview.value!;
+  const m = byId(o.starter.video);
+  const key = `lumus.later.${m?.id}`;
+  const [later, setLater] = useState(() => !!localStorage.getItem(key));
+  const d = m && downloadOf(m.id);
+  const working = d && d.status !== "done";
+  const has = byId(o.inUse.video);
+  if (!m || m.installed || (!working && (later || m.fit !== "great")) || (has && models.value.indexOf(has) < models.value.indexOf(m))) return null;
+  const tight = o.freeSpace !== null && m.size + 2e9 > o.freeSpace;
+  return (
+    <section class="better" aria-label="Better video model">
+      {working ? <Working doing="film" size={34} /> : <Icon name="video" size={30} />}
+      <div>
+        <h2>{has ? "A better video model fits this PC" : "This PC can make videos"}</h2>
+        <p>{m.name} {m.files.some((f) => f.kind === "sound") ? "is larger and makes videos with sound" : "is larger"}. {tight ? `The download is ${size(m.size)}, and only ${size(o.freeSpace!)} is free on the disk.` : `The download is ${size(m.size)}. Lumus uses it for videos once it is ready.`}</p>
+      </div>
+      {working ? <Progress d={d} /> : <div class="better-act">
+        <Button kind="primary" icon="down" disabled={tight} onClick={async () => { if ((await act("download", { ids: [m.id] })) !== undefined) await saveSettings({ video: m.id }); }}>Download</Button>
+        <Button kind="quiet" onClick={() => { localStorage.setItem(key, "1"); setLater(true); }}>Not now</Button>
+      </div>}
+    </section>
+  );
+}
+
 /** New models from Hugging Face that run on this PC, picked by the chat model. */
 function Finds() {
   const o = overview.value!;
@@ -231,6 +257,7 @@ export function ModelsPage() {
         <Button icon="search" onClick={() => setHub(true)}>Find on Hugging Face</Button>
       </header>
       <Crew />
+      <BetterVideo />
       <Finds />
       {engines.map((d) => <div class="engine-dl"><b>{d.name}</b><Progress d={d} /></div>)}
       <div class="filters">

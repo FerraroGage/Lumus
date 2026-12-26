@@ -14,8 +14,12 @@
 - The browser can download files. It asks for each one, saves it in Downloads and never opens it
 - Remote GPU: chat and code with a model on Google Colab or another computer with an NVIDIA card. A notebook sets it up and gives a link to paste. Your own models take over when it is gone
 - An Android app that chats with the same remote GPU
+- LTX 2.3, a larger video model that makes sound along with the picture, for PCs with a 16 GB card and 32 GB of memory. The Models page offers it when it fits. Getting it also updates the picture engine
+- A video is kept when the engine crashes while closing after it was saved
+- The app moves more: the message box glides into place, new messages, pages, lists, dialogs and notices ease in and out, one highlight slides between choices, and videos in the Library play when you point at them. It follows the reduced motion setting of Windows
+- Quicker to react: switches and menus change at once instead of waiting for the save, and long answers leave time for clicks and scrolling while they are written
 
-Not tested yet: the hidden desktop on a real Windows PC, the new ways to use two real graphics cards, the notebook on a real Colab machine, and the Android app on a real phone.
+Not tested yet: the hidden desktop on a real Windows PC, the new ways to use two real graphics cards, LTX 2.3 on a real graphics card, the notebook on a real Colab machine, and the Android app on a real phone.
 
 ## 1.2.0
 

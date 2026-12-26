@@ -1529,7 +1529,11 @@ impl Core {
             }
         }
         let engine = Engine::for_role(m.roles[0]);
-        if engines::installed(&self.paths, engine).is_none() {
+        // An engine from before the largest video model came out cannot run it, so that one
+        // brings the newest along. Resuming its download does not.
+        let newest = m.image.as_ref().is_some_and(|d| d.self_fit)
+            && !self.jobs.lock().iter().any(|j| j.p.id == id);
+        if newest || engines::installed(&self.paths, engine).is_none() {
             self.enqueue_engine(engine);
         }
         self.enqueue(id, &m.name, m.size());

@@ -1,6 +1,8 @@
 import { signal, computed, batch } from "@preact/signals";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { cost } from "./markdown";
+import { leave } from "./motion";
 import type { Doing, Chat, ChatInfo, CoreEvent, Download, ImageInfo, Message, Model, Overview, Role, Settings, Update } from "./types";
 
 export type Page = "chat" | "library" | "models" | "connect" | "settings";
@@ -21,7 +23,7 @@ export const filesTick = signal(0);
 export const pendingProject = signal<string | null>(null);
 export const startError = signal<string | null>(null);
 
-export interface Toast { id: number; text: string; bad: boolean; action?: { label: string; run: () => void } }
+export interface Toast { id: number; text: string; bad: boolean; out?: boolean; action?: { label: string; run: () => void } }
 export const toasts = signal<Toast[]>([]);
 let toastId = 0;
 export function toast(text: string, bad = false, action?: Toast["action"]) {
@@ -29,7 +31,11 @@ export function toast(text: string, bad = false, action?: Toast["action"]) {
   toasts.value = [...toasts.value.slice(-2), { id, text, bad, action }];
   setTimeout(() => dismiss(id), bad ? 9000 : 4500);
 }
-export const dismiss = (id: number) => (toasts.value = toasts.value.filter((t) => t.id !== id));
+export const dismiss = (id: number) => {
+  if (!toasts.value.some((t) => t.id === id && !t.out)) return;
+  toasts.value = toasts.value.map((t) => (t.id === id ? { ...t, out: true } : t));
+  leave(160, () => (toasts.value = toasts.value.filter((t) => t.id !== id)));
+};
 
 export const call = <T = void>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
 
@@ -65,7 +71,12 @@ export const loadPictures = async () => (pictures.value = await call<ImageInfo[]
 export async function saveSettings(patch: Partial<Settings>) {
   const s = settings.value;
   if (!s) return;
-  await act("set_settings", { settings: { ...s, ...patch } });
+  // Shown at once. The refresh puts it right if it could not be saved.
+  const next = { ...s, ...patch };
+  const inUse = { ...overview.value!.inUse };
+  for (const k of ["conductor", "coder", "image", "video", "speech"] as const) if (patch[k] && byId(patch[k])?.installed) inUse[k] = patch[k];
+  overview.value = { ...overview.value!, settings: next, inUse };
+  await act("set_settings", { settings: next });
   await refresh();
 }
 
@@ -128,7 +139,9 @@ let frame = 0;
 const dirty = new Set<string>();
 function redraw(chat: string) {
   dirty.add(chat);
-  frame ||= requestAnimationFrame(() => {
+  if (frame) return;
+  frame = 1;
+  const draw = () => {
     frame = 0;
     const c = current.value;
     if (c && dirty.has(c.id)) {
@@ -136,7 +149,11 @@ function redraw(chat: string) {
       if (m) current.value = { ...c, messages: [...c.messages.filter((x) => x.id !== m.id), { ...m, parts: [...m.parts] }] };
     }
     dirty.clear();
-  });
+  };
+  // A long answer takes a while to lay out again. Leave time in between for clicks and scrolling.
+  const rest = cost.last > 4 ? Math.min(250, cost.last * 4) : 0;
+  if (rest) setTimeout(() => requestAnimationFrame(draw), rest);
+  else requestAnimationFrame(draw);
 }
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;

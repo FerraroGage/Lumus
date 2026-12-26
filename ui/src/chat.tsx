@@ -6,6 +6,7 @@ import { act, activeDownloads, answerOffer, busy, byId, downloadOf, current, ins
 import { base, size } from "./format";
 import { render } from "./markdown";
 import { Seconds, Working } from "./doing";
+import { glide } from "./motion";
 import { Icon, Mark, type IconName } from "./icons";
 import { Button, confirm, copy, IconButton } from "./ui";
 import { Film, MediaBar, Sound, Viewer } from "./library";
@@ -183,7 +184,9 @@ const PartView = ({ p, live, chat, message }: { p: Part; live: boolean; chat: st
   }
 };
 
-const MessageView = memo(({ m, live, last, chat }: { m: Message; live: boolean; last: boolean; chat: string }) => {
+const MessageView = memo(({ m, live, last, chat, arrives }: { m: Message; live: boolean; last: boolean; chat: string; arrives: boolean }) => {
+  // Kept from when it came in, so it does not move a second time.
+  const [arrived] = useState(arrives);
   const text = m.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n\n");
   const undo = () =>
     confirm("Undo these changes?", `This puts ${m.changed.length === 1 ? "1 file" : `${m.changed.length} files`} back the way ${m.changed.length === 1 ? "it was" : "they were"} before this message, including edits you made to them since.`, "Undo changes", async () => {
@@ -193,7 +196,7 @@ const MessageView = memo(({ m, live, last, chat }: { m: Message; live: boolean; 
       toast("Changes undone.");
     });
   return (
-    <article class={`msg ${m.role}`} aria-label={m.role === "user" ? "You" : m.model ?? "Answer"}>
+    <article class={`msg ${m.role}${live ? " live" : ""}${arrived ? " arrives" : ""}`} aria-label={m.role === "user" ? "You" : m.model ?? "Answer"}>
       {m.parts.map((p, i) => <PartView key={i} p={p} live={live && i === m.parts.length - 1} chat={chat} message={m.id} />)}
       {m.role === "assistant" && !live && (
         <footer>
@@ -261,7 +264,7 @@ function Composer() {
 
   return (
     <div class="composer-wrap">
-      {working && <div class="status" role="status"><Working doing={now?.doing ?? "read"} /><span>{now?.text || "Starting"}</span>{now && now.doing !== "wait" && <Seconds key={now.since} since={now.since} />}</div>}
+      {working && <div class="status" role="status"><Working key={now?.doing ?? "read"} doing={now?.doing ?? "read"} /><span key={`${now?.doing}t`}>{now?.text || "Starting"}</span>{now && now.doing !== "wait" && <Seconds key={now.since} since={now.since} />}</div>}
       <form class="composer" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         {files.length > 0 && (
           <div class="files">
@@ -296,6 +299,17 @@ export function ChatPage() {
   const stick = useRef(true);
   const [away, setAway] = useState(false);
   const down = () => { const l = list.current; if (l) l.scrollTop = l.scrollHeight; };
+  // What was there when the chat was opened stays still. Only what comes after moves in.
+  const talk = useRef<HTMLElement>(null);
+  const seen = useRef({ id: c?.id, n: c?.messages.length ?? 0 });
+  let from: number | undefined;
+  if (seen.current.id !== c?.id) {
+    const begun = !seen.current.id && c && c.messages.length <= 2;
+    if (!seen.current.id !== !c?.id) from = talk.current?.querySelector(".composer-wrap")?.getBoundingClientRect().top;
+    seen.current = { id: c?.id, n: begun ? 0 : c?.messages.length ?? 0 };
+  }
+  // The message box travels between the middle of a new chat and the foot of a running one.
+  useLayoutEffect(() => glide(talk.current?.querySelector(".composer-wrap"), from), [!c]);
   useLayoutEffect(() => { stick.current = true; down(); }, [c?.id]);
   useLayoutEffect(() => { if (stick.current) down(); });
   const project = c ? c.project : pendingProject.value;
@@ -304,7 +318,7 @@ export function ChatPage() {
 
   return (
     <div class={`chat${project && panelOpen.value ? " with-panel" : ""}`}>
-      <section class={`talk${c ? "" : " fresh"}`}>
+      <section ref={talk} class={`talk${c ? "" : " fresh"}`}>
         {c && (
           <header class="bar">
             <h1>{c.title}</h1>
@@ -317,12 +331,12 @@ export function ChatPage() {
           setAway(!stick.current);
         }}>
           {c ? (
-            <div class="col">{c.messages.map((m, i) => <MessageView key={m.id} m={m} chat={c.id} last={i === c.messages.length - 1} live={working && i === c.messages.length - 1 && m.role === "assistant"} />)}</div>
+            <div class={`col${seen.current.n ? " opens" : ""}`} key={c.id}>{c.messages.map((m, i) => <MessageView key={m.id} m={m} chat={c.id} arrives={i >= seen.current.n} last={i === c.messages.length - 1} live={working && i === c.messages.length - 1 && m.role === "assistant"} />)}</div>
           ) : (
-            <div class="col"><h1><Mark size={40} />{hello()}</h1></div>
+            <div class="col" key="hello"><h1><Mark size={40} />{hello()}</h1></div>
           )}
         </div>
-        {away && <button type="button" class="to-end" onClick={() => { stick.current = true; down(); }} aria-label="Go to the newest message"><Icon name="down" size={16} /></button>}
+        {away && <button type="button" class="to-end" onClick={() => list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" })} aria-label="Go to the newest message"><Icon name="down" size={16} /></button>}
         <Composer />
         {!c && (
           <div class="ideas">
