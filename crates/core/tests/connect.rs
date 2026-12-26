@@ -409,6 +409,15 @@ async fn try_browser(f: &browser::Found) {
 /// Uses whatever is installed. The build server for Windows has all three.
 #[tokio::test(flavor = "multi_thread")]
 async fn reads_clicks_and_types() {
+    // On Windows this puts them on the hidden desktop, as in the app.
+    let helper = std::env::current_exe().unwrap();
+    let helper = helper
+        .ancestors()
+        .map(|d| d.join("examples").join("stand_in_engine.exe"))
+        .find(|p| p.is_file());
+    if let Some(h) = helper {
+        lumus_core::proc::allow_unseen(h);
+    }
     let all = browser::found();
     println!("{all:?}");
     if std::env::var_os("LUMUS_NEED_BROWSERS").is_some() {
