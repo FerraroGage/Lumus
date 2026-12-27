@@ -88,6 +88,7 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
       <p class="lead">Lumus is a free Windows app that runs AI on your computer. Ask it for an answer, a game, a change to your files, a picture, a short video or something read aloud. It can use your web browser and services like GitHub when you let it.</p>
       <div class="get">
         <a class="button" id="download" href="https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe">Download for Windows</a>
+        <a class="button" href="https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Android.apk">Download for Android</a>
         <button class="button" id="share" type="button" hidden>Send the link to my PC</button>
       </div>
       <p class="note" id="note">Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more makes a big difference.</p>
@@ -185,6 +186,7 @@ footer { margin-top: 84px; padding-block: 26px 44px; border-top: 1px solid var(-
   note.textContent = "This is a Windows app. It needs a PC with Windows 10 or 11, 64-bit, and 16 GB of memory.";
   if (/Linux/.test(ua) && !phone) note.textContent += " On Linux you can build it from the source code.";
   if (!phone) return;
+  if (/Android/.test(ua)) note.textContent = "The Android app runs smaller models on the phone itself. It needs Android 8, a 64-bit phone and 3 GB of memory. The Windows app needs a PC with Windows 10 or 11.";
   dl.className = "button plain"; dl.textContent = "Download anyway"; share.hidden = false;
   share.onclick = function () {
     var url = location.href.split("#")[0];

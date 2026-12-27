@@ -1,8 +1,8 @@
 # Lumus
 
-A Windows app for running AI models on your own PC. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It can use your web browser, GitHub and other services when you let it, and it connects to Claude Code. Your chats and files stay on your computer, unless you connect a remote GPU or an online service.
+An app for running AI models on your own PC, with a smaller one for Android phones. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It can use your web browser, GitHub and other services when you let it, and it connects to Claude Code. Your chats and files stay on your computer, unless you connect a remote GPU or an online service.
 
-**[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** or see the [website](https://ferrarogage.github.io/Lumus/).
+**[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** · **[Download for Android](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Android.apk)** · [website](https://ferrarogage.github.io/Lumus/).
 
 ![The chat asking whether to download a voice, so it can read a bedtime story aloud](docs/chat.png)
 
@@ -95,7 +95,7 @@ If a model does not load on both cards, Lumus uses the main one.
 - read answers aloud and take dictation, with what is built into the phone
 - chat with the same remote GPU as the PC, for bigger models
 
-It needs Android 8 or newer, a 64-bit phone and at least 3 GB of memory, or 6 GB for pictures. Videos, connectors and work on project files need the PC.
+Open the downloaded file on the phone and allow your browser to install apps when Android asks. It needs Android 8 or newer, a 64-bit phone and at least 3 GB of memory, or 6 GB for pictures. Videos, connectors and work on project files need the PC.
 
 **Your own models.** On the Models page, press **Make one** to give a model you have a name and a prompt of its own, such as a tutor or an editor. Chat with it from the menu under the message box, or use it from other programs by its name.
 

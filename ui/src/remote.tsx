@@ -1,9 +1,9 @@
 import { useState } from "preact/hooks";
 import { act, call, overview, refresh, toast } from "./state";
 import { Working } from "./doing";
+import { NOTEBOOK } from "./notebook";
 import { Button, Dialog } from "./ui";
 
-const NOTEBOOK = "https://colab.research.google.com/github/FerraroGage/Lumus/blob/main/remote/Lumus_GPU.ipynb";
 const RULES = "https://research.google.com/colaboratory/faq.html";
 
 function LinkDialog({ onDone }: { onDone: () => void }) {

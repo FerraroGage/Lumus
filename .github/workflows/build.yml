@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, next]
+    branches: [main, next, "claude/**"]
     tags: ["v*"]
   pull_request:
 
@@ -101,7 +101,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, engines, installer]
+    needs: [test, engines, installer, phone]
     runs-on: ubuntu-latest
     permissions:
       contents: write

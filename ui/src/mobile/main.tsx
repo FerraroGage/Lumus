@@ -1,3 +1,4 @@
+import { NOTEBOOK } from "../notebook";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { batch, computed, signal } from "@preact/signals";
@@ -231,7 +232,7 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
       <h1>Connect a GPU</h1>
       <p>Lumus can also chat with a bigger model that runs on a borrowed graphics card, such as one from Google Colab.</p>
       <ol>
-        <li>Open <a href="https://colab.research.google.com/github/FerraroGage/Lumus/blob/main/remote/Lumus_GPU.ipynb">the Lumus notebook</a>, here or on a computer.</li>
+        <li>Open <a href={NOTEBOOK}>the Lumus notebook</a>, here or on a computer.</li>
         <li>Pick a model, press play and wait for the link.</li>
         <li>Copy the link and come back here.</li>
       </ol>
