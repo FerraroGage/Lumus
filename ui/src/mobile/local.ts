@@ -250,7 +250,10 @@ function follow(job: string, on: (e: Event) => void, stop: AbortSignal, begin: o
   });
 }
 
-const SYSTEM = "You are Lumus, a helpful assistant in a phone app. Answer clearly and to the point, in the language of the user. Use Markdown where it helps. When asked for a game, a tool or a web page, write one complete HTML file with its styles and scripts inside, made for touch, without anything from the internet.";
+const PLAIN = "You are Lumus, a helpful assistant in a phone app. Answer clearly and to the point, in the language of the user.";
+const SYSTEM = PLAIN + " Use Markdown where it helps. When asked for a game, a tool or a web page, write one complete HTML file with its styles and scripts inside, made for touch, without anything from the internet.";
+/** The smallest models answer everything with a web page once their instructions mention one. */
+const guide = (m: Model) => (m.files[0].size < 1.2e9 ? PLAIN : SYSTEM);
 const ROOM = 4096;
 /** The newest messages that leave the model space for an answer. */
 export function turns(all: Said[], sees: boolean, most = ROOM) {
@@ -273,9 +276,9 @@ export function turns(all: Said[], sees: boolean, most = ROOM) {
 const kind = (m: Model) => ({ file: m.files[0].name, sees: !!m.sees, ai: !!m.ai, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0", room: m.room ?? ROOM });
 /** Gets a model into memory and has it read what was said so far, while the person still writes. */
 export const warm = (m: Model, all: Said[], as: Profile, rules: string, think: boolean) =>
-  phone!.run(JSON.stringify({ do: "warm", model: kind(m), system: system(SYSTEM, as, rules), turns: all.length ? turns(all, !!m.sees, m.room) : [], think: think && !!m.thinks }));
+  phone!.run(JSON.stringify({ do: "warm", model: kind(m), system: system(guide(m), as, rules), turns: all.length ? turns(all, !!m.sees, m.room) : [], think: think && !!m.thinks }));
 export const say = (job: string, m: Model, all: Said[], as: Profile, rules: string, think: boolean, on: (e: Event) => void, stop: AbortSignal) =>
-  follow(job, on, stop, { do: "say", job, model: kind(m), system: system(SYSTEM, as, rules), turns: turns(all, !!m.sees, m.room), think: think && !!m.thinks });
+  follow(job, on, stop, { do: "say", job, model: kind(m), system: system(guide(m), as, rules), turns: turns(all, !!m.sees, m.room), think: think && !!m.thinks });
 /** Times every way the model can run on this phone and keeps the quickest. */
 export const tune = (m: Model, on: (e: Event) => void, stop: AbortSignal) => {
   const job = crypto.randomUUID();

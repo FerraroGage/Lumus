@@ -103,4 +103,4 @@ export async function open(repo: string, path?: string): Promise<Model[]> {
       } satisfies Model;
     });
 }
-export const about = (h: Hit) => [h.maker === "litert-community" ? "" : h.maker, h.size ? (h.size < 1 ? `${Math.round(h.size * 1000)} million parameters` : `${h.size} billion parameters`) : "", h.sees ? "sees pictures" : "", h.loads >= 1000 ? `${Math.round(h.loads / 1000)}k downloads` : `${h.loads} downloads`].filter(Boolean).join(", ");
+export const about = (h: Hit) => [h.maker === "litert-community" ? "" : h.maker, h.size ? (h.size < 1 ? `${Math.round(h.size * 1000)} million parameters` : `${h.size} billion parameters`) : "", h.sees ? "sees pictures" : "", h.loads >= 1e6 ? `${(h.loads / 1e6).toFixed(1)}M downloads` : h.loads >= 1000 ? `${Math.round(h.loads / 1000)}k downloads` : `${h.loads} downloads`].filter(Boolean).join(", ");
