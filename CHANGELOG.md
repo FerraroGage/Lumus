@@ -10,12 +10,12 @@ Only the Android app is new. The Windows app is the same as 1.4.0.
 - Optimize, on each chat model you have, times it on the graphics chip and with different numbers of processor cores, and keeps the quickest
 - Phones with the Tensor G5, such as the Pixel 10, can run Gemma 4 E2B on their AI chip. It is a separate download under Models
 - The assistant keeps its model ready for a while instead of loading it each time it opens, and reads its instructions while you still speak. Chats get the model ready when you tap the message box
-- Gemma 4 writes faster on the graphics chip: a small part of it writes ahead and the rest checks
+- Gemma 4 should write faster on the graphics chip: a small part of it writes ahead and the rest checks
 - A graphics chip that failed once is tried again after an update, not left out for good
 - Voices from Fish Audio start while the rest of the sentence is still on its way, and the next sentence is fetched early
 - Each model shows which chip it ran on and how long its first word took
 
-Not tested yet: the AI chip and the graphics chip on a real phone, and speaking with a real Fish Audio key.
+Not tested yet: the AI chip and the graphics chip on a real phone, and the quicker start of voices with a real Fish Audio key.
 
 ## 1.6.1
 
