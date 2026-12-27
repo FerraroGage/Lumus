@@ -43,6 +43,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.net.SocketTimeoutException;
 import java.security.GeneralSecurityException;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
@@ -493,8 +494,11 @@ public class MainActivity extends Activity {
                     e = work.call();
                 } catch (Eleven.Refused x) {
                     error = x.getMessage();
+                } catch (SocketTimeoutException x) {
+                    error = "Fish Audio took too long to answer. Try again in a moment.";
                 } catch (IOException x) {
-                    error = "Fish Audio cannot be reached. Check the connection and try again.";
+                    Log.w("Lumus", "fish", x);
+                    error = "Fish Audio cannot be reached (" + x.getClass().getSimpleName() + ": " + x.getMessage() + ").";
                 } catch (Exception x) {
                     Log.e("Lumus", "fish", x);
                     error = "That did not work. Please try again.";

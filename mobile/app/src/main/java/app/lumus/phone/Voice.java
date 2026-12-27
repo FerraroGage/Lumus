@@ -163,7 +163,7 @@ final class Voice {
                 why = who + " took too long to answer.";
             } catch (IOException | JSONException e) {
                 Log.w("Lumus", "voice", e);
-                why = who + " cannot be reached.";
+                why = who + " cannot be reached (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ").";
             }
             File got = f;
             String wrong = why;

@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -69,7 +70,7 @@ final class Fish {
         try {
             speak(MARK + SARAH, "Hello.", trial);
         } finally {
-            if (!trial.delete()) Log.w("Lumus", "trial stays");
+            if (trial.exists() && !trial.delete()) Log.w("Lumus", "trial stays");
         }
     }
 
@@ -119,13 +120,28 @@ final class Fish {
         return new JSONObject().put("id", MARK + v.getString("_id")).put("name", v.optString("title", "Voice")).put("tags", some).put("sample", trusted(sample) ? sample : "");
     }
 
-    /** Has a text spoken into a file. */
+    /** Has a text spoken into a file, with a second try when the connection breaks off. */
     void speak(String voice, String text, File out) throws IOException, JSONException {
+        try {
+            once(voice, text, out);
+        } catch (Eleven.Refused | SocketTimeoutException e) {
+            throw e;
+        } catch (IOException e) {
+            Log.w("Lumus", "Fish Audio broke off, trying again", e);
+            once(voice, text, out);
+        }
+    }
+
+    private void once(String voice, String text, File out) throws IOException, JSONException {
         for (int again = 0; ; again++) {
             HttpURLConnection c = open("/v1/tts", key());
             try {
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
+                // The free model can take long before the first sound comes.
+                c.setReadTimeout(60000);
+                // A connection left over from before may be dead already.
+                c.setRequestProperty("Connection", "close");
                 c.setRequestProperty("Content-Type", "application/json");
                 c.setRequestProperty("model", MODEL);
                 try (OutputStream o = c.getOutputStream()) {
@@ -170,7 +186,7 @@ final class Fish {
 
     private static HttpURLConnection open(String path, String key) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(HOST + path).openConnection();
-        c.setConnectTimeout(6000);
+        c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
         c.setInstanceFollowRedirects(false);
         if (key != null) c.setRequestProperty("Authorization", "Bearer " + key);

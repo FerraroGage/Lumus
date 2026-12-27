@@ -5,6 +5,7 @@
 Only the Android app is new. The Windows app is the same as 1.4.0.
 
 - The app updates itself. It looks for a new version on Wi-Fi, checks it and installs it while Lumus is not in use. Android asks you to confirm the first one. You can switch this off in the settings
+- Fish Audio gets up to a minute per sentence instead of 20 seconds, and a second try when the connection breaks off. Before, both ended in "Fish Audio cannot be reached"
 - When a chosen voice does not read, Lumus says why. Before, it went over to the phone's own voice without a word when the key was missing or the sound could not be played
 - Saving a Fish Audio key now has a word spoken, so a problem shows right away
 - Find a voice also shows the voices you made at Fish Audio, and finds a link inside a longer text
