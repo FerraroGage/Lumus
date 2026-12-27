@@ -9,6 +9,7 @@ description = "Run AI models on your own PC"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+base64 = "0.22"
 anyhow = "1"
 lumus-core = { path = "../crates/core" }
 serde = { version = "1", features = ["derive"] }

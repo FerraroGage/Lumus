@@ -114,13 +114,16 @@ export function SettingsPage() {
       <section>
         <h2>Connections</h2>
         <Line name="Local port" text="For Claude Code and other programs. If another program uses it, Lumus takes the next free one."><Field type="number" label="Local port" min={1024} max={65535} value={String(s.gatewayPort)} onSave={(v) => void saveSettings({ gatewayPort: Math.min(65535, Math.max(1024, Number(v) || 4517)) })} /></Line>
+        <Line name="Programs made for Ollama" text={o.ollamaError && s.ollama ? undefined : s.ollama ? "On. They find your models at http://127.0.0.1:11434, where Ollama would be. Any program on this PC can use it without a key. Websites cannot." : "Lumus answers in place of Ollama, so programs that only know Ollama work with your models. Close Ollama first if you have it."}><Switch label="Programs made for Ollama" on={s.ollama} onChange={(ollama) => void saveSettings({ ollama })} /></Line>
+        {s.ollama && o.ollamaError && <div class="err">{o.ollamaError}</div>}
+        <Line name="Let other devices in" text={s.network ? <>On. Devices in your network reach your models at <span class="selectable">http://{o.networkAddress ?? "the address of this PC"}:{s.gatewayPort}/v1</span> with your key. What they send is not encrypted, so only use this at home.</> : "Computers and phones in your home network can use your models with your key. Windows asks once if you allow it."}><Switch label="Let other devices in" on={s.network} onChange={(network) => void saveSettings({ network })} /></Line>
         <Line name="Private key" text="Make a new one if you shared it by accident. Claude Code gets the new key by itself; other programs need it from you."><Button small onClick={() => confirm("Make a new key?", "Other programs stop working until you give them the new key. Claude Code only needs a restart.", "Make new key", async () => { await act("new_key"); await refresh(); })}>New key</Button></Line>
         <div class="line tall">
-          <div><b>Other programs</b><p>Anything that works with the OpenAI or Anthropic API can use your models at this address, from this PC only.</p></div>
+          <div><b>Other programs</b><p>Anything that works with the OpenAI or Anthropic API can use your models at this address. That covers chat, code, pictures, reading aloud, dictation and embeddings.</p></div>
           <dl class="addr">
             <dt>OpenAI address</dt><dd class="selectable">http://127.0.0.1:{s.gatewayPort}/v1</dd>
             <dt>Anthropic address</dt><dd class="selectable">http://127.0.0.1:{s.gatewayPort}</dd>
-            <dt>Models</dt><dd class="selectable">lumus-code, lumus-chat</dd>
+            <dt>Models</dt><dd class="selectable">{["lumus-code", "lumus-chat", ...s.ownModels.map((m) => m.id)].join(", ")}</dd>
             <dt>Key</dt><dd><Button small icon="copy" onClick={() => void copy(s.gatewayToken, "Key copied.")}>Copy key</Button></dd>
           </dl>
         </div>

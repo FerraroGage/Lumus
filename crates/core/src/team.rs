@@ -73,7 +73,7 @@ fn crew(t: &Turn) -> (Vec<Model>, Vec<Role>) {
         .into_iter()
         .filter(|m| picked(m))
         .collect();
-    let jobs = Role::ALL
+    let jobs = Role::JOBS
         .into_iter()
         .filter(|r| match r {
             Role::Chat => true,
@@ -81,6 +81,7 @@ fn crew(t: &Turn) -> (Vec<Model>, Vec<Role>) {
             Role::Image => s.can.draw,
             Role::Video => s.can.film,
             Role::Speech => s.can.speak,
+            Role::Listen | Role::Embed => false,
         })
         .filter(|r| models.iter().any(|m| suits(m, *r)))
         .collect();
@@ -274,7 +275,7 @@ async fn work(
     }
     task.push_str(&format!("Your task:\n{}", s.task));
     match s.job {
-        Role::Chat => {
+        Role::Chat | Role::Listen | Role::Embed => {
             let l = core
                 .load(Role::Chat, Some(&model.id), Some(&t.chat.id))
                 .await?;

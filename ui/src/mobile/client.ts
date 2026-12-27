@@ -127,22 +127,23 @@ export function split(raw: string, thinking: string) {
   return { text: b.join("</think>").trimStart(), thinking: (thinking + a).trim() };
 }
 
-export interface Said { role: "user" | "assistant"; text: string; thinking?: string; image?: string }
+export interface Said { role: "user" | "assistant"; text: string; thinking?: string; image?: string; /** The file of a picture that was drawn on the phone. Its text is then what was asked for. */ made?: string }
+export const drawn = (m: Said) => (m.made ? `(You drew this picture: ${m.text})` : m.text);
 const SYSTEM = "You are Lumus, a helpful assistant in a phone app. Answer clearly and to the point, in the language of the user. Use Markdown where it helps.";
 
 /** The newest messages that fit in what the model can read, leaving a quarter for the answer. */
-export function messages(all: Said[], i: Info) {
+export function messages(all: Said[], i: Info, rules = "") {
   let room = i.context * 0.75 - 200;
   const out: object[] = [];
   for (let n = all.length - 1; n >= 0; n--) {
     const m = all[n];
     const picture = m.image && i.vision ? m.image : undefined;
-    room -= m.text.length / 3 + (picture ? 1200 : 0) + 8;
+    room -= drawn(m).length / 3 + (picture ? 1200 : 0) + 8;
     if (room < 0 && out.length) break;
     if (!m.text && !picture) continue;
-    out.unshift({ role: m.role, content: picture ? [{ type: "text", text: m.text || "What is in this picture?" }, { type: "image_url", image_url: { url: picture } }] : m.text });
+    out.unshift({ role: m.role, content: picture ? [{ type: "text", text: m.text || "What is in this picture?" }, { type: "image_url", image_url: { url: picture } }] : drawn(m) });
   }
   // Chat templates expect the user to speak first.
   while (out.length > 1 && (out[0] as Said).role !== "user") out.shift();
-  return [{ role: "system", content: SYSTEM }, ...out];
+  return [{ role: "system", content: rules ? `${SYSTEM}\n\n${rules}` : SYSTEM }, ...out];
 }

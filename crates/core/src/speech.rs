@@ -273,6 +273,104 @@ fn add_libraries(cmd: &mut Command, engine: &Installed) {
     }
 }
 
+/// Longer recordings go in parts, or the engine would need several gigabytes of memory.
+const PART: usize = 45;
+
+/// Writes down what is said in a recording.
+pub async fn hear(
+    paths: &Paths,
+    engine: &Installed,
+    m: &Model,
+    wav: &[u8],
+    models_dir: &Path,
+    cancel: &CancellationToken,
+) -> Result<String> {
+    let (rate, sound) = Wav::read_mono(wav)?;
+    if sound.len() < rate as usize / 5 {
+        bail!("The recording is empty.");
+    }
+    let exe = crate::engines::sibling(engine, "sherpa-onnx-offline")?;
+    let work = tempfile_dir(paths)?;
+    let _clean = Remove(work.clone());
+    let mut said: Vec<String> = vec![];
+    for (n, part) in quiet_parts(&sound, rate as usize).into_iter().enumerate() {
+        let file = work.join(format!("{n}.wav"));
+        std::fs::write(&file, Wav::mono(rate, part).bytes())?;
+        let mut cmd = Command::new(&exe);
+        for (name, start) in [
+            ("encoder", "encoder"),
+            ("decoder", "decoder"),
+            ("joiner", "joiner"),
+            ("tokens", "tokens"),
+        ] {
+            let f = m
+                .files
+                .iter()
+                .find(|f| f.path.starts_with(start))
+                .context("This dictation model is missing a file.")?;
+            let mut o = std::ffi::OsString::from(format!("--{name}="));
+            o.push(f.local(models_dir));
+            cmd.arg(o);
+        }
+        cmd.arg("--model-type=nemo_transducer")
+            .arg(format!("--num-threads={}", threads()))
+            .arg(&file);
+        add_libraries(&mut cmd, engine);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        proc::prepare(&mut cmd);
+        let child = cmd
+            .spawn()
+            .context("The voice engine could not be started. Update the engines in Settings.")?;
+        let o = tokio::select! {
+            _ = cancel.cancelled() => bail!("stopped"),
+            o = child.wait_with_output() => o?,
+        };
+        let out = String::from_utf8_lossy(&o.stdout);
+        let text = out
+            .lines()
+            .filter(|l| l.starts_with('{'))
+            .find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .and_then(|v| Some(v["text"].as_str()?.trim().to_string()));
+        let Some(text) = text else {
+            tracing::error!(
+                "dictation ended with {}: {}",
+                o.status,
+                crate::tools::shorten(&String::from_utf8_lossy(&o.stderr), 4000)
+            );
+            bail!("The recording could not be written down. The log in Settings has the details.");
+        };
+        if !text.is_empty() {
+            said.push(text);
+        }
+    }
+    Ok(said.join(" "))
+}
+
+/// Cuts at the quietest moment of the last ten seconds of each part, which is seldom in a word.
+fn quiet_parts(all: &[i16], rate: usize) -> Vec<&[i16]> {
+    let mut out = vec![];
+    let mut rest = all;
+    while rest.len() > PART * rate {
+        let step = (rate / 5).max(1);
+        let at = ((PART - 10) * rate..PART * rate - step)
+            .step_by(step)
+            .min_by_key(|i| {
+                rest[*i..i + step]
+                    .iter()
+                    .map(|s| s.unsigned_abs() as u64)
+                    .sum::<u64>()
+            })
+            .unwrap_or(PART * rate);
+        let (a, b) = rest.split_at(at + step / 2);
+        out.push(a);
+        rest = b;
+    }
+    out.push(rest);
+    out
+}
+
 /// Joins recordings of the same format, with a short pause between them.
 #[derive(Default)]
 pub(crate) struct Wav {
@@ -290,6 +388,31 @@ impl Wav {
             format,
             data: samples.iter().flat_map(|s| s.to_le_bytes()).collect(),
         }
+    }
+
+    /// The samples of any plain WAV file, with its channels mixed into one.
+    fn read_mono(b: &[u8]) -> Result<(u32, Vec<i16>)> {
+        const BAD: &str = "Only WAV recordings with 16 bits can be written down.";
+        let mut w = Self::default();
+        w.add(b).context(BAD)?;
+        let f = |a: usize| u16::from_le_bytes([w.format[a], w.format[a + 1]]);
+        let (rate, _) = w.rate();
+        let ways = f(2) as usize;
+        if !matches!(f(0), 1 | 0xfffe) || f(14) != 16 || ways == 0 || rate < 4000 {
+            bail!(BAD);
+        }
+        let all: Vec<i16> = w
+            .data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes(*c))
+            .collect();
+        let mixed = all
+            .chunks_exact(ways)
+            .map(|c| (c.iter().map(|s| *s as i32).sum::<i32>() / ways as i32) as i16)
+            .collect();
+        Ok((rate, mixed))
     }
 
     fn rate(&self) -> (u32, u16) {
@@ -395,6 +518,23 @@ mod tests {
         w.add(&one.bytes()).unwrap();
         assert_eq!(w.seconds(), 2.25);
         assert!(w.add(b"nonsense").is_err());
+    }
+
+    #[test]
+    fn reads_recordings_and_cuts_them_where_it_is_quiet() {
+        let mut w = Wav::mono(8000, &[100, 300, -100, -300]);
+        w.format[2] = 2;
+        assert_eq!(Wav::read_mono(&w.bytes()).unwrap(), (8000, vec![200, -200]));
+        w.format[14] = 8;
+        assert!(Wav::read_mono(&w.bytes()).is_err());
+        assert!(Wav::read_mono(b"ID3 not a recording").is_err());
+
+        let mut long = vec![1000i16; 8000 * 100];
+        long[8000 * 40..8000 * 41].fill(0);
+        let p = quiet_parts(&long, 8000);
+        assert_eq!(p.iter().map(|p| p.len()).sum::<usize>(), long.len());
+        assert!((8000 * 40..8000 * 41).contains(&p[0].len()));
+        assert!(p.iter().all(|p| p.len() <= 8000 * PART));
     }
 
     #[test]

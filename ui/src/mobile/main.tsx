@@ -1,32 +1,44 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { batch, signal } from "@preact/signals";
+import { batch, computed, signal } from "@preact/signals";
 import "../style.css";
 import "./mobile.css";
 import { Icon, Mark, type IconName } from "../icons";
 import { render as markdown } from "../markdown";
 import { cancel, follow, info, messages, parseLink, Refused, start, type Said } from "./client";
+import * as local from "./local";
 import { chats as load, drop, keep, newId, save, saved, type Chat } from "./store";
 
-/** What the Android side offers. Missing when the page runs in a browser. */
-declare global {
-  interface Window {
-    LumusPhone?: { paste(): string; copy(text: string): void };
-    lumusLink?: (link: string) => void;
-    lumusBack?: () => boolean;
-  }
-}
-
+type View = "talk" | "models" | "pictures" | "settings";
 const conn = signal(saved());
 const up = signal<"yes" | "no" | "looking">("looking");
 const chats = signal<Chat[]>([]);
 const current = signal<Chat | null>(null);
 const drawer = signal(false);
+const view = signal<View>("talk");
 const linking = signal<string | null>(null);
 const note = signal("");
 /** Running answers by chat. */
 const running = signal<Record<string, AbortController>>({});
+/** What a model on the phone is doing before its first words, by chat. */
+const steps = signal<Record<string, string>>({});
 const think = signal(localStorage.getItem("think") === "1");
+const drawing = signal(false);
+const reading = signal<string | null>(null);
+const rules = signal(localStorage.getItem("rules") ?? "");
+const mobileData = signal(localStorage.getItem("mobile-data") === "1");
+const graphics = signal(localStorage.getItem("graphics") !== "0");
+/** Goes on to the chat by itself once the first model is there. */
+const started = signal(false);
+
+/** Who answers: a model here, the borrowed graphics card, or nobody yet. */
+const who = computed(() => {
+  const here = local.using("chat");
+  const far = conn.value;
+  if (far && (local.chosen.value.chat === "far" || (!local.chosen.value.chat && far) || !here)) return { far, name: far.info.model, sees: far.info.vision, thinks: true };
+  return here ? { here, name: here.name, sees: !!here.sees, thinks: !!here.thinks } : null;
+});
+const painter = computed(() => local.using("picture"));
 
 let noteTimer = 0;
 const tell = (t: string) => {
@@ -63,43 +75,87 @@ function put(c: Chat, store = true) {
   if (store) void keep(c).catch(() => tell("This chat could not be saved. The phone may be full."));
 }
 
+const PARTS = { wake: "Waking the model. The first time takes longer", read: "Reading", load: "Getting the paints ready", draw: "Drawing", finish: "Finishing" };
+
 /** Collects the answer to the last message of a chat. */
 async function collect(c: Chat, first: boolean) {
+  if (!c.job || running.value[c.id]) return;
+  const on = c.on ?? "far";
   const g = conn.value;
-  if (!g || !c.job || running.value[c.id]) return;
+  const m = local.MODELS.find((x) => x.id === on);
+  if (on === "far" ? !g : !m || !local.able) return;
   const stop = new AbortController();
   running.value = { ...running.value, [c.id]: stop };
   const job = c.job;
   const asked = c.messages;
   let last: Said = { role: "assistant", text: "", thinking: "" };
   const now = () => chats.value.find((x) => x.id === c.id);
+  const show = (text: string, thinking: string) => {
+    last = { role: "assistant", text, thinking };
+    const n = now();
+    if (n) put({ ...n, messages: [...asked, last] }, false);
+  };
+  const hear = (e: local.Event) => {
+    if (e.type === "text") show(e.text, e.thinking);
+    if (e.type === "step") steps.value = { ...steps.value, [c.id]: PARTS[e.part] + (e.part === "draw" && e.of! > 1 ? `, step ${e.step} of ${e.of}` : "") };
+  };
   let problem = "";
   try {
-    if (first) await start(g.link, job, { messages: messages(asked, g.info), chat_template_kwargs: { enable_thinking: think.value } }, stop.signal);
-    const r = await follow(g.link, job, (text, thinking) => {
-      last = { role: "assistant", text, thinking };
-      const n = now();
-      if (n) put({ ...n, messages: [...asked, last] }, false);
-    }, stop.signal);
-    last = { role: "assistant", text: r.text, thinking: r.thinking };
-    if (r.cut) problem = "The answer got too long and was cut off.";
-    up.value = "yes";
+    if (!m) {
+      if (first) await start(g!.link, job, { messages: messages(asked, g!.info, rules.value), chat_template_kwargs: { enable_thinking: think.value } }, stop.signal);
+      const r = await follow(g!.link, job, show, stop.signal);
+      last = { role: "assistant", text: r.text, thinking: r.thinking };
+      if (r.cut) problem = "The answer got too long and was cut off.";
+      up.value = "yes";
+    } else if (m.job === "picture") {
+      const what = asked.at(-1)!.text;
+      const prompt = local.wish(what) ?? what;
+      const r = await (first ? local.draw(job, m, prompt, hear, stop.signal) : local.again(job, hear, stop.signal));
+      if (r.made) last = { role: "assistant", text: prompt, made: r.made };
+    } else {
+      const r = await (first ? local.say(job, m, asked, rules.value, think.value, hear, stop.signal) : local.again(job, hear, stop.signal));
+      if (r.text || r.thinking) last = { role: "assistant", text: r.text ?? "", thinking: r.thinking };
+      if (r.speed) local.measured(m.id, r.speed);
+      if (r.cut) problem = "The answer got too long and was cut off.";
+    }
   } catch (e) {
-    if (!stop.signal.aborted) problem = e instanceof Refused ? e.message : "The answer could not be read.";
+    if (!stop.signal.aborted) problem = e instanceof Refused || e instanceof local.Trouble ? e.message : "The answer could not be read.";
   }
-  cancel(g.link, job);
+  if (!m) cancel(g!.link, job);
   const { [c.id]: _gone, ...rest } = running.value;
-  running.value = rest;
+  const { [c.id]: _step, ...left } = steps.value;
+  batch(() => { running.value = rest; steps.value = left; });
   const n = now();
-  if (!n) return;
+  if (!n) {
+    if (last.made) local.phone!.forget(last.made);
+    return;
+  }
   put({ ...n, job: undefined, updated: Date.now(), messages: last.text || last.thinking ? [...asked, last] : asked });
   if (problem) {
     tell(problem);
-    void look();
+    if (!m) void look();
   }
 }
 
-function send(text: string, image?: string) {
+/** Who should answer this message, or null when a model is missing. */
+function hand(text: string, image?: string): string | null {
+  const draw = !image && text.trim() && (drawing.value || local.wish(text));
+  if (draw && painter.value) return painter.value.id;
+  if (draw && local.able) {
+    tell("Drawing needs a picture model. Pick one here.");
+    view.value = "models";
+    return null;
+  }
+  if (who.value) return who.value.here?.id ?? "far";
+  tell("Talking needs a chat model. Pick one here.");
+  view.value = "models";
+  return null;
+}
+
+/** False when nothing could be sent and the words should stay in the box. */
+function send(text: string, image?: string): boolean {
+  const on = hand(text, image);
+  if (!on) return false;
   const old = current.value;
   const c: Chat = {
     id: old?.id ?? newId(),
@@ -107,21 +163,29 @@ function send(text: string, image?: string) {
     updated: Date.now(),
     messages: [...(old?.messages ?? []), { role: "user", text: text.trim(), image }],
     job: newId(),
+    on,
   };
   current.value = c;
   put(c);
   void collect(c, true);
+  return true;
 }
 function again(c: Chat) {
   const messages = [...c.messages];
+  const old = messages.at(-1)?.made;
   while (messages.at(-1)?.role === "assistant") messages.pop();
-  if (!messages.length) return;
-  const n = { ...c, messages, job: newId() };
+  const m = messages.at(-1);
+  if (!m) return;
+  const on = old && painter.value ? painter.value.id : hand(m.text, m.image);
+  if (!on) return;
+  if (old) local.phone!.forget(old);
+  const n = { ...c, messages, job: newId(), on };
   put(n);
   void collect(n, true);
 }
 function remove(c: Chat) {
   running.value[c.id]?.abort();
+  for (const m of c.messages) if (m.made) local.phone?.forget(m.made);
   chats.value = chats.value.filter((x) => x.id !== c.id);
   if (current.value?.id === c.id) current.value = null;
   void drop(c.id);
@@ -144,8 +208,10 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
       batch(() => {
         conn.value = { link, info: i };
         up.value = "yes";
+        view.value = "talk";
       });
       save(conn.value);
+      local.choose("chat", "far");
       tell(`Connected to ${i.model}.`);
       onDone?.();
     } catch (e) {
@@ -163,7 +229,7 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
     <div class="connect-phone">
       <Mark size={84} lit={wait} />
       <h1>Connect a GPU</h1>
-      <p>Lumus chats with a model that runs on a borrowed graphics card, such as one from Google Colab.</p>
+      <p>Lumus can also chat with a bigger model that runs on a borrowed graphics card, such as one from Google Colab.</p>
       <ol>
         <li>Open <a href="https://colab.research.google.com/github/FerraroGage/Lumus/blob/main/remote/Lumus_GPU.ipynb">the Lumus notebook</a>, here or on a computer.</li>
         <li>Pick a model, press play and wait for the link.</li>
@@ -181,40 +247,240 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
   );
 }
 
+const FIT = { great: "Runs well", slow: "Runs slowly", no: "Too big for this phone" };
+const WHY: Record<string, string> = { space: "The phone is full.", damaged: "The download was damaged.", network: "The download stopped.", stopped: "The download was stopped." };
+
+/** Gets models, after a look at the space they need. */
+function fetchAll(all: local.Model[]) {
+  const need = all.reduce((n, m) => n + local.room(m), 0);
+  if (need > local.shelf.value.free) return tell(`This needs ${local.gb(need)} of free space. The phone has ${local.gb(local.shelf.value.free)}.`);
+  for (const m of all) local.get(m, mobileData.value);
+}
+
+function Progress({ m }: { m: local.Model }) {
+  const c = local.coming(m);
+  if (!c) return null;
+  if (c.state === "failed") return <p class="err" role="alert">{WHY[c.why ?? ""] ?? WHY.network} <button type="button" class="linklike" onClick={() => { local.drop(m); fetchAll([m]); }}>Try again</button></p>;
+  const text = c.state === "checking" ? "Checking the file" : c.state === "wifi" ? "Waiting for Wi-Fi" : c.state === "waiting" ? "Waiting" : `${local.gb(c.done)} of ${local.gb(c.total)}`;
+  return (
+    <div class="progress">
+      <div class="track" role="progressbar" aria-label={m.name} aria-valuenow={Math.round((c.done / c.total) * 100)}><i style={{ transform: `scaleX(${c.done / c.total})` }} /></div>
+      <small>{text}</small>
+    </div>
+  );
+}
+
+function Device() {
+  const s = local.specs!;
+  return (
+    <section class="device" aria-label="This phone">
+      <h2>{s.name}</h2>
+      <dl>
+        <dt>Memory</dt><dd>{local.ramOf(s)} GB</dd>
+        <dt>Chip</dt><dd>{s.chip || "Unknown"}, {s.cores} cores{s.mhz ? ` up to ${(s.mhz / 1000).toFixed(1)} GHz` : ""}</dd>
+        {s.graphics && <><dt>Graphics</dt><dd>{s.graphics}</dd></>}
+        <dt>Free space</dt><dd>{local.gb(local.shelf.value.free)}</dd>
+        <dt>System</dt><dd>Android {s.android}</dd>
+      </dl>
+    </section>
+  );
+}
+
+const DataSwitch = () => (
+  <label class="tick-phone"><input type="checkbox" checked={mobileData.value} onChange={(e) => { mobileData.value = e.currentTarget.checked; localStorage.setItem("mobile-data", mobileData.value ? "1" : "0"); }} />Download over mobile data too</label>
+);
+
+/** The first screen: what the phone can do and one button to get it. */
+function Welcome() {
+  const best = local.advise(local.specs!);
+  const busy = best.some((m) => local.coming(m));
+  return (
+    <div class="connect-phone">
+      <Mark size={84} lit={busy} />
+      <h1>AI on your phone</h1>
+      <p>Lumus runs models on the phone itself. After one download they work without the internet, and what you write stays here.</p>
+      <Device />
+      {best.length ? (
+        <>
+          <p>{busy ? "On its way. You can leave the app in the meantime." : "These fit this phone best:"}</p>
+          <ul class="picks">{best.map((m) => <li key={m.id}><Icon name={m.job === "chat" ? "chat" : "brush"} /><div><b>{m.name}</b><small>{m.job === "chat" ? "Chat" : "Pictures"}, {local.gb(local.size(m))}{local.fit(m, local.specs!) === "slow" ? ", slow here" : ""}</small><Progress m={m} /></div></li>)}</ul>
+          {!busy && <><button type="button" class="btn primary big" onClick={() => { started.value = true; fetchAll(best); }}>Download {local.gb(best.reduce((n, m) => n + local.size(m), 0))}</button><DataSwitch /></>}
+        </>
+      ) : <p class="err">This phone has too little memory for a model of its own, or an old kind of chip. A borrowed graphics card still works.</p>}
+      <div class="ways">
+        <button type="button" class="btn" onClick={() => (view.value = "models")}>All models</button>
+        <button type="button" class="btn" onClick={() => (linking.value = "")}>Connect a GPU</button>
+      </div>
+    </div>
+  );
+}
+
+const Page = ({ title, children }: { title: string; children: preact.ComponentChildren }) => (
+  <div class="talk-phone">
+    <header class="top"><Button icon="menu" label="Menu" onClick={() => (drawer.value = true)} /><div><b>{title}</b></div><Button icon="x" label="Close" onClick={() => (view.value = "talk")} /></header>
+    <div class="page-phone">{children}</div>
+  </div>
+);
+
+function Card({ m }: { m: local.Model }) {
+  const fit = local.fit(m, local.specs!);
+  const have = local.have(m), on = local.coming(m), speed = local.speeds.value[m.id];
+  const used = have && (m.job === "chat" ? who.value?.here === m : painter.value === m);
+  return (
+    <article class={`model-phone${used ? " on" : ""}`}>
+      <header><b>{m.name}</b><span class={`rate ${fit}`}>{speed ? `${speed} words a second` : FIT[fit]}</span></header>
+      <p>{m.text}</p>
+      <small>{m.maker}, {local.gb(local.size(m))}, {m.license}{m.sees ? ", sees pictures" : ""}</small>
+      <Progress m={m} />
+      <div class="ways">
+        {have && (used ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => local.choose(m.job, m.id)}>Use</button>)}
+        {!have && !on && fit !== "no" && <button type="button" class="btn small primary" onClick={() => fetchAll([m])}>Download</button>}
+        {on && on.state !== "failed" && <button type="button" class="btn small" onClick={() => local.drop(m)}>Stop</button>}
+        {have && <button type="button" class="btn small quiet" onClick={() => confirm(`Delete ${m.name} from this phone?`) && (local.phone!.run(JSON.stringify({ do: "free" })), local.drop(m))}>Delete</button>}
+      </div>
+    </article>
+  );
+}
+
+function Models() {
+  const list = (job: local.Job) => local.MODELS.filter((m) => m.job === job).map((m) => <Card key={m.id} m={m} />);
+  const far = conn.value;
+  return (
+    <Page title="Models">
+      <Device />
+      <h2>Chat</h2>{list("chat")}
+      <h2>Pictures</h2>{list("picture")}
+      <h2>Borrowed graphics card</h2>
+      <article class={`model-phone${who.value?.far ? " on" : ""}`}>
+        {far ? (
+          <>
+            <header><b>{far.info.model}</b><span class={`rate ${up.value === "yes" ? "great" : "no"}`}>{up.value === "yes" ? "Connected" : up.value === "no" ? "Does not answer" : "Looking for it"}</span></header>
+            <p>On {far.info.gpu ?? "another computer"}</p>
+            <div class="ways">
+              {who.value?.far ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => local.choose("chat", "far")}>Use</button>}
+              <button type="button" class="btn small" onClick={() => (linking.value = "")}>New link</button>
+              <button type="button" class="btn small quiet" onClick={() => { save(null); conn.value = null; }}>Disconnect</button>
+            </div>
+          </>
+        ) : <><p>For bigger models than a phone can hold. What you write then leaves the phone.</p><div class="ways"><button type="button" class="btn small" onClick={() => (linking.value = "")}>Connect a GPU</button></div></>}
+      </article>
+      <DataSwitch />
+      <p class="hint">Models come from Hugging Face. Lumus checks each file after the download. A chat model takes about half its size again once it is in use.</p>
+    </Page>
+  );
+}
+
+function Pictures() {
+  const [open, setOpen] = useState<Said | null>(null);
+  const all = chats.value.flatMap((c) => c.messages.filter((m) => m.made)).sort((a, b) => (a.made! < b.made! ? 1 : -1));
+  return (
+    <Page title="Pictures">
+      {!all.length && <div class="hello"><Mark size={84} /><p>What you draw shows up here.<br />Try "Draw a lighthouse at dusk" in a chat.</p></div>}
+      <div class="wall">{all.map((m) => <button type="button" key={m.made} aria-label={m.text} onClick={() => setOpen(m)}><img src={`/made/${m.made}`} alt="" loading="lazy" /></button>)}</div>
+      {open && (
+        <div class="big-phone" role="dialog" aria-label={open.text} onClick={(e) => e.target === e.currentTarget && setOpen(null)}>
+          <img src={`/made/${open.made}`} alt={open.text} />
+          <p class="selectable">{open.text}</p>
+          <div class="ways"><Saving name={open.made!} /><Button icon="x" label="Close picture" onClick={() => setOpen(null)} /></div>
+        </div>
+      )}
+    </Page>
+  );
+}
+
+function Settings() {
+  return (
+    <Page title="Settings">
+      <label class="field">What Lumus should know or do in every chat
+        <textarea rows={5} placeholder="For example: Keep answers short. I cook without nuts." value={rules.value} onInput={(e) => { rules.value = e.currentTarget.value; localStorage.setItem("rules", rules.value); }} />
+      </label>
+      {local.able && (
+        <>
+          <DataSwitch />
+          <label class="tick-phone"><input type="checkbox" checked={graphics.value} onChange={(e) => { graphics.value = e.currentTarget.checked; localStorage.setItem("graphics", graphics.value ? "1" : "0"); local.phone!.run(JSON.stringify({ do: "graphics" })); }} />Use the graphics chip where it works</label>
+          <p class="hint">Faster on many phones. If the chip fails with a model, Lumus uses the processor for it from then on. Switch this off and on to try the chip again.</p>
+        </>
+      )}
+      <h2>Privacy</h2>
+      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and reading aloud use what is built into Android, which may go online for some languages.</p>
+      <h2>Only on a computer</h2>
+      <p>Videos, connectors and changing project files need Lumus for Windows. No phone has the memory for the video models.</p>
+      <h2>Made with</h2>
+      <p class="hint">LiteRT-LM by Google (Apache 2.0), ONNX Runtime by Microsoft (MIT). Gemma is made by Google and Qwen by Alibaba (both Apache 2.0), SDXS under the CreativeML OpenRAIL++ licence. SD Turbo: this Stability AI model is licensed under the Stability AI Community License, Copyright © Stability AI Ltd. All Rights Reserved.</p>
+    </Page>
+  );
+}
+
 function Drawer() {
-  const c = conn.value!;
+  const w = who.value;
+  const go = (v: View) => batch(() => { view.value = v; drawer.value = false; });
   return (
     <div class="drawer-back" onClick={(e) => e.target === e.currentTarget && (drawer.value = false)}>
       <aside class="drawer" aria-label="Chats">
         <header><Mark size={30} /><b>Lumus</b><span class="grow" /><Button icon="x" label="Close" onClick={() => (drawer.value = false)} /></header>
-        <button type="button" class="new-chat" onClick={() => batch(() => { current.value = null; drawer.value = false; })}><Icon name="plus" />New chat</button>
+        <button type="button" class="new-chat" onClick={() => batch(() => { current.value = null; go("talk"); })}><Icon name="plus" />New chat</button>
         <nav>
           {chats.value.map((x) => (
             <div class={`row${current.value?.id === x.id ? " on" : ""}`} key={x.id}>
-              <button type="button" onClick={() => batch(() => { current.value = x; drawer.value = false; })}>{running.value[x.id] && <span class="lamp" />}<span>{x.title}</span></button>
+              <button type="button" onClick={() => batch(() => { current.value = x; go("talk"); })}>{running.value[x.id] && <span class="lamp" />}<span>{x.title}</span></button>
               <Button icon="trash" label={`Delete ${x.title}`} onClick={() => confirm(`Delete "${x.title}"?`) && remove(x)} />
             </div>
           ))}
           {!chats.value.length && <p class="hint">Your chats show up here. They stay on this phone.</p>}
         </nav>
         <footer>
-          <p><span class={`lamp${up.value === "yes" ? "" : " off"}`} /> <b>{c.info.model}</b><br />{up.value === "yes" ? `On ${c.info.gpu ?? "another computer"}` : up.value === "no" ? "Does not answer" : "Looking for it"}</p>
-          <button type="button" class="btn small" onClick={() => batch(() => { linking.value = ""; drawer.value = false; })}>New link</button>
-          <button type="button" class="btn small quiet" onClick={() => { save(null); batch(() => { conn.value = null; drawer.value = false; }); }}>Disconnect</button>
+          {local.able ? (
+            <>
+              <button type="button" onClick={() => go("models")}><Icon name="models" /><span>Models<small>{w?.name ?? "None yet"}</small></span></button>
+              <button type="button" onClick={() => go("pictures")}><Icon name="library" /><span>Pictures</span></button>
+            </>
+          ) : conn.value && (
+            <>
+              <p><span class={`lamp${up.value === "yes" ? "" : " off"}`} /> <b>{conn.value.info.model}</b></p>
+              <button type="button" onClick={() => batch(() => { linking.value = ""; drawer.value = false; })}><Icon name="connect" /><span>New link</span></button>
+              <button type="button" onClick={() => { save(null); batch(() => { conn.value = null; drawer.value = false; }); }}><Icon name="x" /><span>Disconnect</span></button>
+            </>
+          )}
+          <button type="button" onClick={() => go("settings")}><Icon name="settings" /><span>Settings</span></button>
         </footer>
       </aside>
     </div>
   );
 }
 
+function Saving({ name }: { name: string }) {
+  const put = (share: boolean) => tell(local.phone!.keep(name, share) ? "Saved to your gallery." : "This phone does not let Lumus save pictures. Take a screenshot instead.");
+  return <><Button icon="down" label="Save to gallery" onClick={() => put(false)} /><Button icon="share" label="Share" onClick={() => put(true)} /></>;
+}
+
+function read(text: string) {
+  if (reading.value === text) return local.phone!.hush();
+  reading.value = text;
+  local.phone!.speak(local.spoken(text));
+}
+
 function Bubble({ m, busy, retry }: { m: Said; busy: boolean; retry?: () => void }) {
-  const html = useMemo(() => (m.role === "assistant" ? markdown(m.text) : ""), [m.text]);
+  const html = useMemo(() => (m.role === "assistant" && !m.made ? markdown(m.text) : ""), [m.text, m.made]);
+  const page = useMemo(() => (busy || m.role === "user" || !local.able ? null : local.pageIn(m.text)), [busy, m.text]);
   if (m.role === "user") return <div class="you">{m.image && <img src={m.image} alt="Attached picture" />}{m.text && <p class="selectable">{m.text}</p>}</div>;
+  if (m.made) return (
+    <div class="it">
+      <img class="made" src={`/made/${m.made}`} alt={m.text} />
+      <div class="tools"><Saving name={m.made} />{retry && <Button icon="retry" label="Draw again" onClick={retry} />}</div>
+    </div>
+  );
   return (
     <div class="it">
       {m.thinking && <details><summary>{busy && !m.text ? "Thinking" : "Thoughts"}</summary><p class="selectable">{m.thinking}</p></details>}
       <div class="md selectable" dangerouslySetInnerHTML={{ __html: html }} />
-      {!busy && <div class="tools"><Button icon="copy" label="Copy answer" onClick={() => copy(m.text)} />{retry && <Button icon="retry" label="Try again" onClick={retry} />}</div>}
+      {page && <button type="button" class="btn small run" onClick={() => local.phone!.preview(page)}><Icon name="play" />Run this page</button>}
+      {!busy && (
+        <div class="tools">
+          <Button icon="copy" label="Copy answer" onClick={() => copy(m.text)} />
+          {local.able && m.text && <Button icon={reading.value === m.text ? "stop" : "speech"} label={reading.value === m.text ? "Stop reading" : "Read aloud"} onClick={() => read(m.text)} />}
+          {retry && <Button icon="retry" label="Try again" onClick={retry} />}
+        </div>
+      )}
     </div>
   );
 }
@@ -243,26 +509,37 @@ function Composer({ busy }: { busy: boolean }) {
   const [image, setImage] = useState<string>();
   const box = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const w = who.value;
+  // With only a picture model there is nothing else to do.
+  const draw = !!painter.value && (drawing.value || !w);
+  useEffect(() => { if (!w && painter.value) drawing.value = true; }, [w, painter.value]);
   useLayoutEffect(() => {
     const b = box.current!;
     b.style.height = "0";
     b.style.height = `${Math.min(b.scrollHeight, 160)}px`;
   }, [text]);
+  useEffect(() => {
+    const f = (e: local.Event) => { if (e.type === "heard") setText((t) => (t.trim() ? `${t.trimEnd()} ${e.text}` : e.text)); };
+    local.others.add(f);
+    return () => void local.others.delete(f);
+  }, []);
   const go = () => {
     if (busy || (!text.trim() && !image)) return;
-    send(text, image);
+    if (!send(text, image)) return;
     setText("");
     setImage(undefined);
   };
   return (
     <div class="write">
       {image && <div class="picked"><img src={image} alt="Picture to send" /><Button icon="x" label="Remove picture" onClick={() => setImage(undefined)} /></div>}
-      <textarea ref={box} rows={1} placeholder="Message" aria-label="Message" value={text} onInput={(e) => setText(e.currentTarget.value)} />
+      <textarea ref={box} rows={1} placeholder={draw ? "Describe a picture" : "Message"} aria-label="Message" value={text} onInput={(e) => setText(e.currentTarget.value)} />
       <div class="write-row">
-        {conn.value!.info.vision && <Button icon="images" label="Add a picture" onClick={() => file.current?.click()} />}
+        {w?.sees && !draw && <Button icon="images" label="Add a picture" onClick={() => file.current?.click()} />}
         <input ref={file} type="file" accept="image/*" hidden onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (f) shrink(f).then(setImage, () => tell("This picture could not be opened.")); }} />
-        <button type="button" class={`chip${think.value ? " on" : ""}`} aria-pressed={think.value} onClick={() => { think.value = !think.value; localStorage.setItem("think", think.value ? "1" : "0"); }}>Think longer</button>
+        {painter.value && <button type="button" class={`chip${draw ? " on" : ""}`} aria-pressed={draw} onClick={() => { drawing.value = !w || !drawing.value; if (drawing.value) setImage(undefined); }}>Draw</button>}
+        {w?.thinks && !draw && <button type="button" class={`chip${think.value ? " on" : ""}`} aria-pressed={think.value} onClick={() => { think.value = !think.value; localStorage.setItem("think", think.value ? "1" : "0"); }}>Think longer</button>}
         <span class="grow" />
+        {local.able && !busy && <Button icon="mic" label="Speak" onClick={() => local.phone!.listen()} />}
         {busy ? <Button icon="stop" label="Stop" class="go" onClick={() => running.value[current.value!.id]?.abort()} /> : <Button icon="send" label="Send" class="go" disabled={!text.trim() && !image} onClick={go} />}
       </div>
     </div>
@@ -278,19 +555,21 @@ function Talk() {
   useLayoutEffect(() => { stick.current = true; down(); }, [c?.id, c?.messages.filter((m) => m.role === "user").length]);
   useLayoutEffect(() => { if (stick.current) down(); });
   const last = c?.messages.at(-1);
+  const w = who.value;
+  const lost = !!w?.far && up.value === "no";
   return (
     <div class="talk-phone">
       <header class="top">
-        <Button icon="chat" label="Chats and connection" onClick={() => (drawer.value = true)} />
-        <div><b>{c?.title ?? "New chat"}</b><small>{up.value === "no" ? "Not connected" : conn.value!.info.model}</small></div>
+        <Button icon="menu" label="Menu" onClick={() => (drawer.value = true)} />
+        <div><b>{c?.title ?? "New chat"}</b><small>{lost ? "Not connected" : w ? `${w.name}${w.here ? ", on this phone" : ""}` : painter.value?.name}</small></div>
         <Button icon="plus" label="New chat" onClick={() => (current.value = null)} />
       </header>
-      {up.value === "no" && <button type="button" class="lost" onClick={() => (linking.value = "")}>The GPU does not answer. Tap to connect with a new link.</button>}
+      {lost && <button type="button" class="lost" onClick={() => (linking.value = "")}>The GPU does not answer. Tap to connect with a new link{local.mine.value.some((m) => m.job === "chat") ? ", or pick a model on this phone under Models" : ""}.</button>}
       <div class="list-phone" ref={list} onScroll={(e) => { const l = e.currentTarget; stick.current = l.scrollHeight - l.scrollTop - l.clientHeight < 60; }}
         onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-copy]"); if (b) copy(b.closest(".code")?.querySelector("code")?.textContent ?? ""); }}>
         {!c && <div class="hello"><Mark size={96} /><h1>What do you need?</h1></div>}
         {c?.messages.map((m, i) => <Bubble key={i} m={m} busy={busy && i === c.messages.length - 1} retry={i === c.messages.length - 1 && m.role === "assistant" ? () => again(c) : undefined} />)}
-        {busy && last?.role === "user" && <p class="waiting"><Mark size={26} lit /> Waiting for the first words</p>}
+        {busy && last?.role === "user" && <p class="waiting" role="status"><Mark size={26} lit /> {steps.value[c.id] ?? "Waiting for the first words"}</p>}
         {c && !busy && last?.role === "user" && <button type="button" class="btn" onClick={() => again(c)}><Icon name="retry" />Try again</button>}
       </div>
       <Composer busy={busy} />
@@ -302,20 +581,37 @@ function App() {
   useEffect(() => {
     void load().then((l) => {
       chats.value = l;
-      // Answers go on over there while the app is closed.
+      // Answers go on while the app is closed.
       for (const c of l) if (c.job) void collect({ ...c, messages: c.messages.at(-1)?.role === "assistant" ? c.messages.slice(0, -1) : c.messages }, false);
     }, () => tell("Your chats could not be opened."));
     void look();
-    const back = () => { if (document.visibilityState === "visible" && !Object.keys(running.value).length) void look(); };
+    local.look();
+    const hear = (e: local.Event) => {
+      if (e.type === "trouble") tell(e.text);
+      if (e.type === "quiet") reading.value = null;
+    };
+    local.others.add(hear);
+    const back = () => {
+      if (document.visibilityState !== "visible") return;
+      local.look();
+      if (!Object.keys(running.value).length) void look();
+    };
     document.addEventListener("visibilitychange", back);
-    return () => document.removeEventListener("visibilitychange", back);
+    return () => { local.others.delete(hear); document.removeEventListener("visibilitychange", back); };
   }, []);
+  const ready = who.value || painter.value;
+  const v = view.value;
+  // Once the first downloads are in, the chat opens by itself.
+  if (started.value && who.value) queueMicrotask(() => { if (started.value) { started.value = false; tell(`${who.value!.name} is ready.`); } });
   return (
     <>
-      {!conn.value ? <Connect key={linking.value ?? ""} given={linking.value ?? ""} />
-        : linking.value !== null ? <Connect key={linking.value} given={linking.value} onDone={() => (linking.value = null)} />
-        : <Talk />}
-      {conn.value && drawer.value && <Drawer />}
+      {linking.value !== null ? <Connect key={linking.value} given={linking.value} onDone={ready || local.able ? () => (linking.value = null) : undefined} />
+        : v === "models" && local.able ? <Models />
+        : v === "pictures" ? <Pictures />
+        : v === "settings" ? <Settings />
+        : ready ? <Talk />
+        : local.able ? <Welcome /> : <Connect given="" />}
+      {drawer.value && <Drawer />}
       {note.value && <div class="note" role="status">{note.value}</div>}
     </>
   );
@@ -324,7 +620,8 @@ function App() {
 window.lumusLink = (l) => (linking.value = l);
 window.lumusBack = () => {
   if (drawer.value) drawer.value = false;
-  else if (linking.value !== null && conn.value) linking.value = null;
+  else if (linking.value !== null && (conn.value || local.able)) linking.value = null;
+  else if (view.value !== "talk") view.value = "talk";
   else if (current.value) current.value = null;
   else return false;
   return true;

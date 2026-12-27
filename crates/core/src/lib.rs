@@ -4,6 +4,7 @@ pub mod claude;
 pub mod conductor;
 pub mod connect;
 pub mod downloads;
+mod embed;
 pub mod engines;
 pub mod finds;
 pub mod gateway;
@@ -11,6 +12,7 @@ pub mod hardware;
 pub mod images;
 pub mod llm;
 pub mod mcp;
+pub mod ollama;
 pub mod paths;
 pub mod proc;
 pub mod remote;
@@ -178,6 +180,8 @@ pub struct Core {
     warm: warm::Warm,
     warm_wake: Notify,
     gateway_moved: Notify,
+    ollama_moved: Notify,
+    embedder: embed::Embedder,
     painting: tokio::sync::Mutex<()>,
     /// True once the cards were timed since the app started.
     timing: tokio::sync::Mutex<bool>,
@@ -209,6 +213,7 @@ pub struct Core {
     finding: Mutex<Option<CancellationToken>>,
     pub staged_update: Mutex<Option<std::path::PathBuf>>,
     pub gateway_error: Mutex<Option<String>>,
+    pub ollama_error: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -250,6 +255,9 @@ pub struct Overview {
     pub code_prompt: &'static str,
     pub data_dir: PathBuf,
     pub gateway_error: Option<String>,
+    pub ollama_error: Option<String>,
+    /// Where other devices reach this PC, when they may.
+    pub network_address: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -262,6 +270,37 @@ pub struct HubPick {
     pub more: Vec<downloads::HubPart>,
     pub vision: Option<downloads::HubPart>,
     pub role: Role,
+}
+
+/// Gives each own model a name other programs can use, and keeps those they already know.
+fn name_own(all: &mut [settings::OwnModel]) {
+    for i in 0..all.len() {
+        let name = all[i].name.trim().to_string();
+        all[i].name = if name.is_empty() {
+            "My model".into()
+        } else {
+            name
+        };
+        if !all[i].id.is_empty() {
+            continue;
+        }
+        let mut id = String::new();
+        for c in all[i].name.to_lowercase().chars() {
+            if c.is_ascii_alphanumeric() {
+                id.push(c);
+            } else if !id.is_empty() && !id.ends_with('-') {
+                id.push('-');
+            }
+        }
+        let id = format!("my-{}", id.trim_end_matches('-'));
+        let id = id.trim_end_matches('-').to_string();
+        let free = |x: &str| !all.iter().any(|m| m.id == x);
+        let new = std::iter::once(id.clone())
+            .chain((2..).map(|n| format!("{id}-{n}")))
+            .find(|x| free(x))
+            .expect("numbers do not run out");
+        all[i].id = new;
+    }
 }
 
 impl Core {
@@ -285,6 +324,8 @@ impl Core {
             warm: Default::default(),
             warm_wake: Notify::new(),
             gateway_moved: Notify::new(),
+            ollama_moved: Notify::new(),
+            embedder: Default::default(),
             painting: Default::default(),
             timing: Default::default(),
             catalog: RwLock::new(Catalog::load(&paths)),
@@ -309,6 +350,7 @@ impl Core {
             finding: Default::default(),
             staged_update: Default::default(),
             gateway_error: Default::default(),
+            ollama_error: Default::default(),
             paths,
         }))
     }
@@ -328,12 +370,22 @@ impl Core {
                 }
             }
         });
+        let c = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = ollama::run(c.clone()) => c.ollama_moved.notified().await,
+                    _ = c.ollama_moved.notified() => {}
+                }
+            }
+        });
         tokio::spawn(self.clone().keep_warm());
         tokio::spawn(self.clone().watch_remote());
         let c = self.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
+                c.embedder.stop_if_idle().await;
                 let m = c.settings().idle_minutes;
                 if m > 0
                     && c.stage
@@ -379,16 +431,24 @@ impl Core {
             }
         }
         s.hf_token = s.hf_token.trim().to_string();
+        name_own(&mut s.own_models);
+        if !s.own_models.iter().any(|m| Some(&m.id) == s.own.as_ref()) {
+            s.own = None;
+        }
         std::fs::create_dir_all(&s.models_dir)
             .with_context(|| format!("Could not use the folder {}", s.models_dir.display()))?;
         s.save(&self.paths)?;
         let backend_changed = old.backend != s.backend;
         let cards_changed = old.cards != s.cards || old.main_card != s.main_card;
-        let port_changed = old.gateway_port != s.gateway_port;
+        let port_changed = old.gateway_port != s.gateway_port || old.network != s.network;
+        let ollama_changed = old.ollama != s.ollama;
         *self.settings.write() = s;
         self.warm_wake.notify_one();
         if port_changed {
             self.gateway_moved.notify_one();
+        }
+        if ollama_changed {
+            self.ollama_moved.notify_one();
         }
         if cards_changed || backend_changed {
             self.no_split.lock().clear();
@@ -471,12 +531,20 @@ impl Core {
             .iter()
             .filter(|m| m.installed(&s.models_dir))
             .collect();
+        let own = s
+            .own_models
+            .iter()
+            .find(|m| Some(&m.id) == s.own.as_ref())
+            .and_then(|m| m.base.clone())
+            .filter(|b| ready.iter().any(|m| m.id == *b));
         let want = match role {
+            Role::Chat if own.is_some() => &own,
             Role::Chat => &s.conductor,
             Role::Code => &s.coder,
             Role::Image => &s.image,
             Role::Video => &s.video,
             Role::Speech => &s.speech,
+            Role::Listen | Role::Embed => &None,
         };
         // Any text model can chat and code; the others do one job each.
         let suits = |m: &Model| m.has(role) || (role.is_text() && m.is_text());
@@ -1076,6 +1144,30 @@ impl Core {
         Ok(i)
     }
 
+    /// Writes down what is said in a WAV recording.
+    pub async fn hear(&self, wav: &[u8], cancel: &CancellationToken) -> Result<String> {
+        let m = self.pick(Role::Listen)?;
+        let e = self.need_engine(Engine::Speech, None).await?;
+        let dir = self.settings().models_dir;
+        speech::hear(&self.paths, &e, &m, wav, &dir, cancel).await
+    }
+
+    /// Passes a request on to the model that turns text into numbers.
+    pub async fn embed(&self, body: serde_json::Value) -> Result<serde_json::Value> {
+        let m = self.pick(Role::Embed)?;
+        let e = self.need_engine(Engine::Text, None).await?;
+        let dir = self.settings().models_dir;
+        self.embedder.ask(&self.local, &e, &m, &dir, body).await
+    }
+
+    /// The character that answers in the chat, if one was picked.
+    pub fn own(&self) -> Option<settings::OwnModel> {
+        let s = self.settings();
+        s.own_models
+            .into_iter()
+            .find(|m| Some(&m.id) == s.own.as_ref())
+    }
+
     pub fn make_sound(&self, kind: &str, seed: Option<i64>) -> Result<ImageInfo> {
         let i = sounds::make(&self.paths, kind, seed)?;
         self.emit(Event::Drawn { image: i.clone() });
@@ -1249,6 +1341,8 @@ impl Core {
                 image: id(Role::Image),
                 video: id(Role::Video),
                 speech: id(Role::Speech),
+                listen: id(Role::Listen),
+                embed: id(Role::Embed),
             },
             starter: catalog::recommend(&c.models, &hw, false),
             starter_uncensored: catalog::recommend(&c.models, &hw, true),
@@ -1262,6 +1356,8 @@ impl Core {
             code_prompt: conductor::CODE_PROMPT,
             data_dir: self.paths.root.clone(),
             gateway_error: self.gateway_error.lock().clone(),
+            ollama_error: self.ollama_error.lock().clone(),
+            network_address: s.network.then(gateway::address).flatten(),
             settings: s,
         }
     }
@@ -1329,8 +1425,8 @@ impl Core {
 
     pub fn add_from_hub(&self, p: HubPick) -> Result<String> {
         anyhow::ensure!(
-            !matches!(p.role, Role::Video | Role::Speech),
-            "Video and voice models can only come from the list for now."
+            !(p.role == Role::Video || p.role.is_small()),
+            "Only chat, coding and picture models can only come from the list for now."
         );
         let (maker, name) = p.repo.split_once('/').context("not a model name")?;
         let file = p.path.rsplit('/').next().unwrap_or(&p.path);
@@ -1387,8 +1483,8 @@ impl Core {
             .to_lowercase();
         match (role, ext.as_str()) {
             (Role::Image, "safetensors" | "gguf" | "ckpt") | (Role::Chat | Role::Code, "gguf") => {}
-            (Role::Video | Role::Speech, _) => {
-                bail!("Video and voice models can only come from the list for now.")
+            (Role::Video | Role::Speech | Role::Listen | Role::Embed, _) => {
+                bail!("Only chat, coding and picture models can be added this way for now.")
             }
             (Role::Image, _) => bail!("Picture models are .safetensors, .ckpt or .gguf files."),
             _ => bail!("Chat and coding models are .gguf files."),
@@ -1929,7 +2025,8 @@ impl Core {
         self.jobs.lock().iter().for_each(|j| j.cancel.cancel());
         let engines = tokio::time::timeout(Duration::from_secs(5), self.stage.unload());
         let window = tokio::time::timeout(Duration::from_secs(9), self.close_browser());
-        let _ = tokio::join!(engines, window);
+        let search = tokio::time::timeout(Duration::from_secs(5), self.embedder.stop());
+        let _ = tokio::join!(engines, window, search);
     }
 }
 

@@ -44,6 +44,16 @@ async fn set_settings(core: C<'_>, settings: Settings) -> R<()> {
     say(core.set_settings(settings).await)
 }
 
+/// Writes down what was said into the microphone. The recording is not kept.
+#[tauri::command]
+async fn hear(core: C<'_>, wav: String) -> R<String> {
+    use base64::Engine as _;
+    let b = base64::engine::general_purpose::STANDARD
+        .decode(wav)
+        .map_err(|e| e.to_string())?;
+    say(core.hear(&b, &CancellationToken::new()).await)
+}
+
 #[tauri::command]
 fn new_key(core: C<'_>) -> R<()> {
     say(core.new_key())
@@ -406,6 +416,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         overview,
         set_settings,
         new_key,
+        hear,
         download,
         download_engine,
         download_action,

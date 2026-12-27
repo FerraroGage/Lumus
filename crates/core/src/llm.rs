@@ -19,6 +19,8 @@ pub struct Reply {
     pub calls: Vec<ToolCall>,
     /// The model ran into the end of its context or output limit.
     pub cut_off: bool,
+    /// What the engine measured, when it says so.
+    pub timings: Value,
     stage: Stage,
     /// The end of what came in, while it could still be part of a tag.
     held: String,
@@ -264,6 +266,9 @@ pub async fn chat(
 }
 
 fn absorb(out: &mut Reply, v: &Value, on: &mut impl FnMut(Delta)) {
+    if v["timings"].is_object() {
+        out.timings = v["timings"].clone();
+    }
     let c = &v["choices"][0];
     let d = &c["delta"];
     if let Some(t) = d["reasoning_content"].as_str().filter(|t| !t.is_empty()) {

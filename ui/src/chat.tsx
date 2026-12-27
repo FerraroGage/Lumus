@@ -4,6 +4,7 @@ import { signal } from "@preact/signals";
 import { open } from "@tauri-apps/plugin-dialog";
 import { act, activeDownloads, answerOffer, busy, byId, downloadOf, current, installed, overview, page, pendingProject, retry, saveSettings, send, src, status, toast } from "./state";
 import { base, size } from "./format";
+import { Mic } from "./listen";
 import { render } from "./markdown";
 import { Seconds, Working } from "./doing";
 import { glide } from "./motion";
@@ -145,7 +146,7 @@ const Step = ({ p }: { p: Extract<Part, { type: "step" }> }) => (
   </details>
 );
 
-const WHO: Record<Role | "team" | "connect", [string, IconName]> = { connect: ["Using", "connect"], team: ["Team led", "team"], chat: ["Answering", "chat"], code: ["Coding", "file"], image: ["Drawing", "images"], video: ["Filming", "video"], speech: ["Reading aloud", "speech"] };
+const WHO: Record<Role | "team" | "connect", [string, IconName]> = { connect: ["Using", "connect"], team: ["Team led", "team"], chat: ["Answering", "chat"], code: ["Coding", "file"], image: ["Drawing", "images"], video: ["Filming", "video"], speech: ["Reading aloud", "speech"], listen: ["Listening", "mic"], embed: ["Searching", "search"] };
 const PartView = ({ p, live, chat, message }: { p: Part; live: boolean; chat: string; message: string }) => {
   const [big, setBig] = useState(false);
   switch (p.type) {
@@ -277,6 +278,8 @@ function Composer() {
         <div class="composer-bar">
           <select aria-label="Who answers" title="Auto sends your message to the right model. Team has one model split the job between several. Connector uses the web browser or a service you connected." value={route.value} onChange={(e) => (route.value = e.currentTarget.value as Route)}>{ROUTES.map((r) => <option value={r.value}>{r.label}</option>)}</select>
           <select aria-label="Effort" title="How long it may think before it answers. More effort is slower and helps with hard questions. Models that cannot think ignore it." value={o.settings.thinking} onChange={(e) => void saveSettings({ thinking: e.currentTarget.value as Effort })}>{EFFORT.map((r) => <option value={r.value}>{r.label}</option>)}</select>
+          {o.settings.ownModels.length > 0 && <select aria-label="Chat with" title="Your own models. Make and change them on the Models page." value={o.settings.own ?? ""} onChange={(e) => void saveSettings({ own: e.currentTarget.value || null })}><option value="">Lumus</option>{o.settings.ownModels.map((m) => <option value={m.id}>{m.name}</option>)}</select>}
+          <Mic disabled={working} onText={(t) => { const now = box.current?.value ?? ""; change(now.trim() ? `${now.trimEnd()} ${t}` : t); box.current?.focus(); }} />
           <IconButton icon="clip" label="Attach files" onClick={() => void attach()} />
           <button type="button" class={`folder${project ? " on" : ""}`} onClick={() => void attachProject()} title={project ?? "Choose a folder to work in"} disabled={working}>
             <Icon name="folder" size={16} /><span>{project ? base(project) : "Open folder"}</span>

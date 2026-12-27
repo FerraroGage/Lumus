@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
-type Tail = Arc<Mutex<VecDeque<String>>>;
+pub(crate) type Tail = Arc<Mutex<VecDeque<String>>>;
 
 /// Where a model goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -311,7 +311,7 @@ impl Stage {
     }
 }
 
-fn free_port() -> Result<u16> {
+pub(crate) fn free_port() -> Result<u16> {
     Ok(std::net::TcpListener::bind("127.0.0.1:0")?
         .local_addr()?
         .port())
@@ -379,15 +379,31 @@ async fn start(
     if let Some(d) = engine.exe.parent() {
         cmd.current_dir(d);
     }
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    proc::prepare(&mut cmd);
     tracing::info!(
         "loading {} with {context} tokens of context on {:?}",
         m.id,
         place.only
     );
+    let (child, tail, url) = boot(cmd, m, port).await?;
+    Ok(Loaded {
+        place: place.clone(),
+        model: m.id.clone(),
+        name: m.name.clone(),
+        context,
+        url,
+        key,
+        vision: vision.is_some(),
+        child: Some(Mutex::new(child)),
+        tail,
+    })
+}
+
+/// Starts the engine and waits until it has read the model.
+pub(crate) async fn boot(mut cmd: Command, m: &Model, port: u16) -> Result<(Child, Tail, String)> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    proc::prepare(&mut cmd);
     let mut child = cmd
         .spawn()
         .context("The text engine could not be started. Reinstall it in Settings.")?;
@@ -428,17 +444,7 @@ async fn start(
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
     tracing::info!("loaded {} in {:.1}s", m.id, began.elapsed().as_secs_f32());
-    Ok(Loaded {
-        place: place.clone(),
-        model: m.id.clone(),
-        name: m.name.clone(),
-        context,
-        url,
-        key,
-        vision: vision.is_some(),
-        child: Some(Mutex::new(child)),
-        tail,
-    })
+    Ok((child, tail, url))
 }
 
 /// For the engines on this machine. Must not go through a system proxy.

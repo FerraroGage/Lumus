@@ -702,6 +702,63 @@
      "size": 8253
     }
    ]
+  },
+  {
+   "id": "parakeet-v3",
+   "name": "Parakeet v3",
+   "maker": "NVIDIA",
+   "summary": "Writes down what you say in 25 European languages. Quick on any PC, no graphics card needed.",
+   "roles": [
+    "listen"
+   ],
+   "license": "CC BY 4.0",
+   "params": "600M",
+   "files": [
+    {
+     "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+     "path": "encoder.int8.onnx",
+     "kind": "model",
+     "size": 653312901
+    },
+    {
+     "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+     "path": "decoder.int8.onnx",
+     "kind": "part",
+     "size": 11845274
+    },
+    {
+     "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+     "path": "joiner.int8.onnx",
+     "kind": "part",
+     "size": 6355277
+    },
+    {
+     "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+     "path": "tokens.txt",
+     "kind": "part",
+     "size": 93939
+    }
+   ]
+  },
+  {
+   "id": "qwen3-embedding",
+   "name": "Qwen3 Embedding",
+   "maker": "Alibaba",
+   "summary": "Lets other programs search your notes and documents by meaning. Lumus itself does not need it.",
+   "roles": [
+    "embed"
+   ],
+   "license": "Apache 2.0",
+   "params": "600M",
+   "maxContext": 32768,
+   "files": [
+    {
+     "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+     "path": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+     "kind": "model",
+     "size": 639150592
+    }
+   ]
   }
  ]
 }

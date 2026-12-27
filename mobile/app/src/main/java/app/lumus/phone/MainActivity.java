@@ -5,12 +5,28 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.RemoteException;
+import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.util.Base64;
+import android.util.Log;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -22,15 +38,26 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Shows the page from ui/src/mobile, which does all the work. */
+/** Shows the page from ui/src/mobile and gives it what only the phone can do. */
 public class MainActivity extends Activity {
     /** Reserved by Google for pages that come out of an app, so it never leads to the internet. */
     private static final String HOST = "appassets.androidplatform.net";
-    private static final int PICK = 1;
+    private static final int PICK = 1, HEAR = 2;
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html", "js", "text/javascript", "css", "text/css",
             "woff2", "font/woff2", "woff", "font/woff", "svg", "image/svg+xml");
@@ -39,11 +66,44 @@ public class MainActivity extends Activity {
     private boolean ready;
     private String link;
     private ValueCallback<Uri[]> picking;
+    private Shelf shelf;
+    private TextToSpeech voice;
+
+    /** The process with the models. It may end at any time. */
+    private Messenger models;
+    private String running = "";
+    private final Deque<JSONObject> waiting = new ArrayDeque<>();
+    private final Messenger ear = new Messenger(new Handler(Looper.getMainLooper(), m -> {
+        String t = m.getData().getString(ModelService.DATA, "{}");
+        try {
+            JSONObject e = new JSONObject(t);
+            if (!e.optString("type").matches("step|text") && running.equals(e.optString("job"))) running = "";
+        } catch (JSONException e) {
+            Log.e("Lumus", "unreadable", e);
+        }
+        tell(t);
+        return true;
+    }));
+    private final ServiceConnection line = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName n, IBinder b) {
+            models = new Messenger(b);
+            while (!waiting.isEmpty()) pass(waiting.poll());
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName n) {
+            models = null;
+            lost();
+        }
+    };
 
     @Override
     @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        shelf = new Shelf(this);
+        bindService(new Intent(this, ModelService.class), line, Context.BIND_AUTO_CREATE);
         web = new WebView(this);
         web.setBackgroundColor(Color.TRANSPARENT);
         WebSettings s = web.getSettings();
@@ -104,8 +164,61 @@ public class MainActivity extends Activity {
         link = null;
     }
 
+    private void tell(String json) {
+        if (ready) web.evaluateJavascript("lumusEvent(" + json + ")", null);
+    }
+
+    private void tell(String type, String key, Object value) {
+        try {
+            tell(new JSONObject().put("type", type).put(key, value).toString());
+        } catch (JSONException e) {
+            Log.e("Lumus", type, e);
+        }
+    }
+
+    private void pass(JSONObject q) {
+        String kind = q.optString("do");
+        if (models == null) {
+            waiting.add(q);
+            return;
+        }
+        if (kind.matches("say|draw|look") && running.isEmpty()) running = q.optString("job");
+        if (kind.matches("say|draw")) {
+            startForegroundService(new Intent(this, ModelService.class));
+        }
+        Message m = Message.obtain();
+        Bundle b = new Bundle();
+        b.putString(ModelService.DATA, q.toString());
+        m.setData(b);
+        m.replyTo = ear;
+        try {
+            models.send(m);
+        } catch (RemoteException e) {
+            models = null;
+            lost();
+        }
+    }
+
+    /** Android ended the process, nearly always because the memory ran out. It starts again by itself. */
+    private void lost() {
+        String job = running;
+        running = "";
+        if (!job.isEmpty()) {
+            try {
+                tell(new JSONObject().put("type", "end").put("job", job).put("error", "MEMORY").toString());
+            } catch (JSONException e) {
+                Log.e("Lumus", "lost", e);
+            }
+        }
+    }
+
     @Override
     protected void onActivityResult(int what, int result, Intent data) {
+        if (what == HEAR) {
+            List<String> t = result == RESULT_OK && data != null ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+            if (t != null && !t.isEmpty()) tell("heard", "text", t.get(0));
+            return;
+        }
         if (what != PICK || picking == null) return;
         Uri u = result == RESULT_OK && data != null ? data.getData() : null;
         picking.onReceiveValue(u == null ? null : new Uri[] {u});
@@ -126,8 +239,70 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (voice != null) voice.shutdown();
+        unbindService(line);
         web.destroy();
         super.onDestroy();
+    }
+
+    private File made() {
+        File d = new File(getFilesDir(), "pictures");
+        d.mkdirs();
+        return d;
+    }
+
+    private File picture(String name) {
+        if (!name.matches("[0-9]+-[0-9]+\\.png")) throw new IllegalArgumentException(name);
+        return new File(made(), name);
+    }
+
+    /** Keeps an attached photo as a file. The same photo gets the same name, so a model reads it only once. */
+    private String seen(String data) throws IOException {
+        byte[] b = Base64.decode(data.substring(data.indexOf(',') + 1), Base64.DEFAULT);
+        File d = new File(getCacheDir(), "seen");
+        d.mkdirs();
+        File f = new File(d, UUID.nameUUIDFromBytes(b) + ".jpg");
+        if (f.length() != b.length) Files.write(f.toPath(), b);
+        return f.getPath();
+    }
+
+    private void read(String text) {
+        if (voice == null) {
+            voice = new TextToSpeech(this, ok -> {
+                if (ok == TextToSpeech.SUCCESS) {
+                    read(text);
+                } else {
+                    voice = null;
+                    tell("trouble", "text", "This phone has no voice installed. Add one in Android under Text-to-speech.");
+                    tell("quiet", "ok", false);
+                }
+            });
+            voice.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String id) {}
+
+                @Override
+                public void onDone(String id) {
+                    if (id.equals("last")) runOnUiThread(() -> tell("quiet", "ok", true));
+                }
+
+                @Override
+                public void onError(String id) {
+                    onDone("last");
+                }
+            });
+            return;
+        }
+        voice.stop();
+        int most = TextToSpeech.getMaxSpeechInputLength() - 1;
+        List<String> parts = new ArrayList<>();
+        for (String t = text; !t.isBlank(); ) {
+            int cut = t.length() <= most ? t.length() : Math.max(t.lastIndexOf(' ', most), 1);
+            parts.add(t.substring(0, cut));
+            t = t.substring(cut);
+        }
+        for (int i = 0; i < parts.size(); i++) voice.speak(parts.get(i), TextToSpeech.QUEUE_ADD, null, i == parts.size() - 1 ? "last" : "part");
+        if (parts.isEmpty()) tell("quiet", "ok", true);
     }
 
     private class Phone {
@@ -144,6 +319,115 @@ public class MainActivity extends Activity {
         public void copy(String text) {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Lumus", text));
         }
+
+        @JavascriptInterface
+        public String specs() throws JSONException {
+            return Specs.read(MainActivity.this).toString();
+        }
+
+        @JavascriptInterface
+        public String shelf() throws JSONException {
+            return shelf.state().toString();
+        }
+
+        @JavascriptInterface
+        public void get(String name, String url, double size, String sha, String title, boolean anyNetwork) {
+            shelf.get(name, url, (long) size, sha, title, anyNetwork);
+        }
+
+        @JavascriptInterface
+        public void drop(String name) {
+            shelf.drop(name);
+        }
+
+        /** Hands work to the models. File names become places here, so the page never names one. */
+        @JavascriptInterface
+        public void run(String json) throws JSONException, IOException {
+            JSONObject q = new JSONObject(json);
+            switch (q.getString("do")) {
+                case "say" -> {
+                    JSONObject m = q.getJSONObject("model");
+                    m.put("file", shelf.file(m.getString("file")).getPath());
+                    JSONArray turns = q.getJSONArray("turns");
+                    for (int i = 0; i < turns.length(); i++) {
+                        JSONObject t = turns.getJSONObject(i);
+                        if (!t.isNull("image")) t.put("image", seen(t.getString("image")));
+                    }
+                }
+                case "draw" -> {
+                    JSONObject k = q.getJSONObject("kind");
+                    for (String part : new String[] {"text", "picture", "pixels"}) k.put(part, shelf.file(k.getString(part)).getPath());
+                    q.put("out", new File(made(), System.currentTimeMillis() + "-" + q.getLong("seed") + ".png").getPath());
+                }
+                default -> { }
+            }
+            runOnUiThread(() -> pass(q));
+        }
+
+        @JavascriptInterface
+        public void forget(String name) {
+            File f = picture(name);
+            if (f.exists() && !f.delete()) Log.w("Lumus", "stays: " + f);
+        }
+
+        /** Puts a picture into the gallery and, when asked to, offers it to other apps. */
+        @JavascriptInterface
+        public boolean keep(String name, boolean share) {
+            if (Build.VERSION.SDK_INT < 29) return false;
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Images.Media.DISPLAY_NAME, "lumus-" + name);
+            v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+            v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Lumus");
+            Uri u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (u == null) return false;
+            try (OutputStream o = getContentResolver().openOutputStream(u)) {
+                Files.copy(picture(name).toPath(), o);
+            } catch (IOException e) {
+                getContentResolver().delete(u, null, null);
+                return false;
+            }
+            if (share) {
+                Intent i = new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> startActivity(Intent.createChooser(i, null)));
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void speak(String text) {
+            runOnUiThread(() -> read(text));
+        }
+
+        @JavascriptInterface
+        public void hush() {
+            runOnUiThread(() -> {
+                if (voice != null) voice.stop();
+                tell("quiet", "ok", true);
+            });
+        }
+
+        /** The phone's own dictation. It asks for the microphone itself. */
+        @JavascriptInterface
+        public void listen() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+                try {
+                    startActivityForResult(i, HEAR);
+                } catch (ActivityNotFoundException e) {
+                    tell("trouble", "text", "This phone has no dictation. The microphone key of your keyboard may work.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void preview(String html) {
+            runOnUiThread(() -> {
+                PreviewActivity.page = html;
+                startActivity(new Intent(MainActivity.this, PreviewActivity.class));
+            });
+        }
     }
 
     private class Pages extends WebViewClient {
@@ -152,6 +436,13 @@ public class MainActivity extends Activity {
             Uri u = r.getUrl();
             if (!HOST.equals(u.getHost())) return null;
             String path = String.valueOf(u.getPath());
+            if (path.startsWith("/made/")) {
+                try {
+                    return new WebResourceResponse("image/png", null, new FileInputStream(picture(path.substring(6))));
+                } catch (IOException | IllegalArgumentException e) {
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", Map.of(), null);
+                }
+            }
             String type = TYPES.get(path.substring(path.lastIndexOf('.') + 1));
             try {
                 if (type == null) throw new IOException(path);

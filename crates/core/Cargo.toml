@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow = "1"
 async-stream = "0.3"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 bytes = "1"
 dirs = "6"
@@ -52,3 +52,4 @@ libc = "0.2"
 [dev-dependencies]
 tracing-subscriber = "0.3"
 tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

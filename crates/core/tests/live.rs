@@ -178,3 +178,71 @@ async fn speaks_with_a_real_voice() {
     println!("{i:?}");
     assert!((2.0..12.0).contains(&i.seconds));
 }
+
+/// Expects the models `qwen3-embedding`, `parakeet-v3` and any chat model in LIVE_DIR, a recording
+/// in LIVE_WAV, and downloads the engines when they are missing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn serves_other_programs_for_real() {
+    let dir = std::env::var_os("LIVE_DIR").expect("LIVE_DIR");
+    let core = Core::new(dir.into(), |_| {}).unwrap();
+    let mut s = core.settings();
+    s.backend = Backend::Cpu;
+    s.context = 8192;
+    core.set_settings(s).await.unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let app = lumus_core::ollama::router(core.clone());
+    tokio::spawn(async move { axum::serve(l, app).await });
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let ask = async |path: &str, q: serde_json::Value| {
+        let r = http.post(format!("{at}{path}")).json(&q).send();
+        let t = r.await.unwrap().text().await.unwrap();
+        println!("{path}: {}\n", t.chars().take(900).collect::<String>());
+        t
+    };
+    use serde_json::{json, Value};
+    let user = |t: &str| json!([{"role": "user", "content": t}]);
+    let t = ask("/api/chat", json!({"model": "lumus-chat", "messages": user("Name the capital of France."), "stream": false, "think": false})).await;
+    let v: Value = serde_json::from_str(&t).unwrap();
+    assert!(v["message"]["content"].as_str().unwrap().contains("Paris"));
+    assert!(v["eval_count"].as_u64().unwrap() > 0);
+    let shape = json!({"type": "object", "properties": {"city": {"type": "string"}, "people": {"type": "integer"}}, "required": ["city", "people"]});
+    let t = ask("/api/chat", json!({"model": "lumus-chat", "messages": user("Tell me about Rome."), "stream": false, "think": false, "format": shape})).await;
+    let v: Value = serde_json::from_str(&t).unwrap();
+    let o: Value = serde_json::from_str(v["message"]["content"].as_str().unwrap()).unwrap();
+    assert!(o["city"].is_string() && o["people"].is_number());
+    let tool = json!([{"type": "function", "function": {"name": "weather", "description": "Gets the weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]);
+    let t = ask("/api/chat", json!({"model": "lumus-chat", "messages": user("What is the weather in Oslo? Use the tool."), "stream": false, "tools": tool})).await;
+    assert!(t.contains("\"weather\"") && t.contains("Oslo"));
+    let t = ask(
+        "/v1/responses",
+        json!({"model": "lumus-chat", "input": "Say hi.", "max_output_tokens": 60}),
+    )
+    .await;
+    assert!(t.contains("output"));
+    let t = ask(
+        "/v1/completions",
+        json!({"model": "lumus-chat", "prompt": "One, two, three,", "max_tokens": 5}),
+    )
+    .await;
+    assert!(t.contains("four"));
+    let t = ask(
+        "/api/embed",
+        json!({"input": ["a cat", "ein Kater", "the stock market"]}),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&t).unwrap();
+    let e = |i: usize| -> Vec<f64> {
+        let a = v["embeddings"][i].as_array().unwrap();
+        a.iter().map(|x| x.as_f64().unwrap()).collect()
+    };
+    let near = |a: Vec<f64>, b: Vec<f64>| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    assert!(near(e(0), e(1)) > near(e(0), e(2)) + 0.1);
+    let wav = std::fs::read(std::env::var_os("LIVE_WAV").expect("LIVE_WAV")).unwrap();
+    println!(
+        "{}",
+        core.hear(&wav, &CancellationToken::new()).await.unwrap()
+    );
+    core.shutdown().await;
+}

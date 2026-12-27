@@ -30,6 +30,11 @@ const P = {
   pencil: "M4 20l1-5L16 4l4 4L9 19z",
   dots: "M6 12h.01M12 12h.01M18 12h.01",
   panel: "M4 5h16v14H4zM14 5v14",
+  mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4",
+  share: "M12 15V3M7 8l5-5 5 5M5 13v8h14v-8",
+  menu: "M4 7h16M4 12h16M4 17h10",
+  phone: "M7 3h10v18H7zM11 18h2",
+  brush: "M20 4L10 14M10 14a3.5 3.5 0 0 0-5 3c0 1.5-1 2-1 2 3 1.5 8 .5 8-3a3 3 0 0 0-2-2z",
   warn: "M12 4l9 16H3zM12 10v5M12 17.5v.01",
 } as const;
 export type IconName = keyof typeof P;

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.0
+
+- The Android app runs models on the phone itself, without the internet once they are downloaded: chat, questions about photos, pictures, and small games and pages you can run right away
+- It checks the memory, chip and free space of the phone, suggests what fits, says how well each model will run and shows the speed it measured
+- On the phone you can also have answers read aloud, dictate, keep a page of your pictures, save and share them, and give your own instructions. The remote GPU still works
+- Programs made for Ollama can use your models: switch it on in Settings, under Connections
+- Other programs can also draw, read aloud, take dictation and make embeddings, and use the newer OpenAI format that Codex speaks
+- Your own models: give a model a name and a prompt, chat with it and use it from other programs
+- Dictation: press the microphone in the message box and speak, in 25 European languages, on your PC
+- Let other devices in your home network use your models, with your key
+- Two new small models on the Models page: Parakeet v3 for dictation and Qwen3 Embedding, which lets other programs search by meaning
+
+Not tested yet: the Android app on a real phone, above all its speed and the use of the graphics chip, and the microphone in the Windows app.
+
 ## 1.3.0
 
 - Two graphics cards: pick your main card, and let each card run its own model so chat, code and pictures can work at the same time. A model too big for one card uses both, and one that does not load on both falls back to the main card

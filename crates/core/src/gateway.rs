@@ -1,11 +1,13 @@
 //! Local HTTP server for other programs: the Claude and OpenAI message formats,
 //! passed through to the engine, and an MCP endpoint that offers the local
-//! models as tools. Listens on this machine only and always needs the key.
+//! models as tools. Always needs the key, and listens on this machine only unless the user lets
+//! the network in.
 
 use crate::catalog::Role;
+use crate::settings::OwnModel;
 use crate::Core;
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Multipart, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -14,9 +16,11 @@ use axum::{Json, Router};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 
 /// A web page can point its own domain at 127.0.0.1, but cannot fake this header.
 pub fn is_local_host(h: &HeaderMap) -> bool {
@@ -32,10 +36,17 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 async fn guard(State(core): State<Arc<Core>>, req: Request, next: Next) -> Response {
-    if !is_local_host(req.headers()) {
+    let network = core.settings().network;
+    if !network && !is_local_host(req.headers()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if req.uri().path() != "/health" {
+    let path = req.uri().path();
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>();
+    // These tools read and write files of this PC.
+    if path == "/mcp" && peer.is_some_and(|p| !p.0.ip().is_loopback()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if path != "/health" {
         let h = req.headers();
         let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("");
         let key = get("authorization")
@@ -45,7 +56,7 @@ async fn guard(State(core): State<Arc<Core>>, req: Request, next: Next) -> Respo
             return error(
                 StatusCode::UNAUTHORIZED,
                 "authentication_error",
-                "Wrong key. Press Connect under Claude Code on the Connectors page in Lumus.",
+                "Wrong key. For Claude Code, press Connect on the Connectors page in Lumus. For other programs, copy the key in Settings under Connections.",
             );
         }
     }
@@ -60,13 +71,130 @@ fn error(s: StatusCode, kind: &str, msg: &str) -> Response {
         .into_response()
 }
 
-pub fn router(core: Arc<Core>) -> Router {
+/// What a model name in a request stands for.
+pub struct Asked {
+    pub id: Option<String>,
+    pub role: Role,
+    pub own: Option<OwnModel>,
+    /// False for a name that means nothing here, which then gets the coding model.
+    pub known: bool,
+}
+
+/// Finds a model by its id, by the name of an own model, or by the job it should do.
+pub fn resolve(core: &Core, name: &str) -> Asked {
+    let name = name.strip_suffix(":latest").unwrap_or(name);
+    let text = |id: &str| {
+        core.installed_model(id)
+            .ok()
+            .filter(|m| m.is_text() || m.has(Role::Embed))
+            .map(|m| m.id)
+    };
+    let own = core
+        .settings()
+        .own_models
+        .into_iter()
+        .find(|m| m.id == name);
+    if let Some(own) = own {
+        return Asked {
+            id: own.base.as_deref().and_then(text),
+            role: Role::Chat,
+            own: Some(own),
+            known: true,
+        };
+    }
+    let id = text(name);
+    Asked {
+        known: id.is_some() || matches!(name, "lumus-chat" | "lumus-code"),
+        id,
+        role: if name == "lumus-chat" {
+            Role::Chat
+        } else {
+            Role::Code
+        },
+        own: None,
+    }
+}
+
+impl Asked {
+    pub fn model(&self, core: &Core) -> anyhow::Result<crate::catalog::Model> {
+        match &self.id {
+            Some(id) => core.installed_model(id),
+            None => core.pick(self.role),
+        }
+    }
+
+    pub fn only_searches(&self, core: &Core) -> bool {
+        self.model(core).is_ok_and(|m| !m.is_text())
+    }
+
+    /// Puts the prompt and temperature of an own model into a request.
+    pub fn dress(&self, path: &str, v: &mut Value) {
+        let Some(own) = &self.own else {
+            return;
+        };
+        if let (Some(t), true) = (own.temperature, v["temperature"].is_null()) {
+            v["temperature"] = json!(t);
+        }
+        let rules = own.prompt.trim();
+        if rules.is_empty() {
+            return;
+        }
+        let join = |old: &str| match old {
+            "" => rules.to_string(),
+            o => format!("{rules}\n\n{o}"),
+        };
+        match path {
+            "/v1/chat/completions" => {
+                let Some(list) = v["messages"].as_array_mut() else {
+                    return;
+                };
+                let first = list
+                    .first_mut()
+                    .filter(|m| matches!(m["role"].as_str(), Some("system" | "developer")));
+                match first {
+                    Some(m) if m["content"].is_string() => {
+                        m["content"] = json!(join(m["content"].as_str().unwrap_or("")));
+                    }
+                    Some(m) => {
+                        let mut all = vec![json!({"type": "text", "text": rules})];
+                        all.append(&mut blocks(m["content"].take()));
+                        m["content"] = json!(all);
+                    }
+                    None => list.insert(0, json!({"role": "system", "content": rules})),
+                }
+            }
+            "/v1/messages" | "/v1/messages/count_tokens" => {
+                let mut all = vec![json!({"type": "text", "text": rules})];
+                all.append(&mut blocks(v["system"].take()));
+                v["system"] = json!(all);
+            }
+            "/v1/responses" => {
+                v["instructions"] = json!(join(v["instructions"].as_str().unwrap_or("")));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What both the gateway and the Ollama port offer.
+pub(crate) fn text_routes() -> Router<Arc<Core>> {
     Router::new()
-        .route("/health", get(|| async { "ok" }))
         .route("/v1/models", get(models))
         .route("/v1/messages", post(messages))
         .route("/v1/messages/count_tokens", post(count))
         .route("/v1/chat/completions", post(completions))
+        .route("/v1/completions", post(plain))
+        .route("/v1/responses", post(responses))
+        .route("/v1/embeddings", post(embeddings))
+}
+
+pub fn router(core: Arc<Core>) -> Router {
+    Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .merge(text_routes())
+        .route("/v1/audio/speech", post(speech))
+        .route("/v1/audio/transcriptions", post(transcribe))
+        .route("/v1/images/generations", post(pictures))
         .route(
             "/mcp",
             post(mcp)
@@ -79,10 +207,10 @@ pub fn router(core: Arc<Core>) -> Router {
 }
 
 /// The wanted port, or one of the next when another program has taken it.
-async fn bind(want: u16) -> std::io::Result<tokio::net::TcpListener> {
+async fn bind(ip: Ipv4Addr, want: u16) -> std::io::Result<tokio::net::TcpListener> {
     let mut last = None;
     for n in 0..4 {
-        match tokio::net::TcpListener::bind(("127.0.0.1", want)).await {
+        match tokio::net::TcpListener::bind((ip, want)).await {
             Ok(l) => return Ok(l),
             Err(e) => last = Some(e),
         }
@@ -92,7 +220,7 @@ async fn bind(want: u16) -> std::io::Result<tokio::net::TcpListener> {
         }
     }
     for port in (1..=20).filter_map(|n| want.checked_add(n)) {
-        if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+        if let Ok(l) = tokio::net::TcpListener::bind((ip, port)).await {
             return Ok(l);
         }
     }
@@ -111,7 +239,12 @@ pub async fn run(core: Arc<Core>) {
 
 async fn serve(core: Arc<Core>) -> anyhow::Result<()> {
     let want = core.settings().gateway_port;
-    let l = bind(want).await?;
+    let ip = if core.settings().network {
+        Ipv4Addr::UNSPECIFIED
+    } else {
+        Ipv4Addr::LOCALHOST
+    };
+    let l = bind(ip, want).await?;
     let port = l.local_addr()?.port();
     if port != want {
         tracing::warn!("port {want} is taken, using {port}");
@@ -121,8 +254,19 @@ async fn serve(core: Arc<Core>) -> anyhow::Result<()> {
     *core.gateway_error.lock() = None;
     core.emit(crate::Event::Changed);
     tokio::task::spawn_blocking(crate::claude::repair);
-    axum::serve(l, router(core)).await?;
+    let app = router(core).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(l, app).await?;
     Ok(())
+}
+
+/// The address of this PC in its network. Nothing is sent to find out.
+pub fn address() -> Option<String> {
+    let s = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    s.connect(("192.0.2.1", 9)).ok()?;
+    match s.local_addr().ok()?.ip() {
+        IpAddr::V4(a) if !a.is_loopback() && !a.is_unspecified() => Some(a.to_string()),
+        _ => None,
+    }
 }
 
 async fn models(State(core): State<Arc<Core>>) -> Json<Value> {
@@ -134,7 +278,12 @@ async fn models(State(core): State<Arc<Core>>) -> Json<Value> {
     data.extend(
         core.models()
             .iter()
-            .filter(|m| m.installed(&s.models_dir) && !m.has(Role::Image))
+            .filter(|m| m.installed(&s.models_dir) && (m.is_text() || m.has(Role::Embed)))
+            .map(|m| json!({"id": m.id, "object":"model","type":"model","display_name": m.name})),
+    );
+    data.extend(
+        s.own_models
+            .iter()
             .map(|m| json!({"id": m.id, "object":"model","type":"model","display_name": m.name})),
     );
     Json(json!({"object":"list","data": data}))
@@ -148,6 +297,97 @@ async fn count(State(core): State<Arc<Core>>, body: Bytes) -> Response {
 }
 async fn completions(State(core): State<Arc<Core>>, body: Bytes) -> Response {
     forward(core, "/v1/chat/completions", body).await
+}
+async fn plain(State(core): State<Arc<Core>>, body: Bytes) -> Response {
+    forward(core, "/v1/completions", body).await
+}
+async fn responses(State(core): State<Arc<Core>>, body: Bytes) -> Response {
+    forward(core, "/v1/responses", body).await
+}
+
+fn failed(e: anyhow::Error) -> Response {
+    let s = StatusCode::SERVICE_UNAVAILABLE;
+    error(s, "api_error", &format!("{e:#}"))
+}
+
+async fn embeddings(State(core): State<Arc<Core>>, Json(q): Json<Value>) -> Response {
+    match core.embed(q).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+/// Reads a text aloud. Always as WAV, whichever format was asked for.
+async fn speech(State(core): State<Arc<Core>>, Json(q): Json<Value>) -> Response {
+    let r = crate::speech::SpeechRequest {
+        text: q["input"].as_str().unwrap_or("").into(),
+        voice: q["voice"].as_str().unwrap_or("").into(),
+    };
+    let stop = CancellationToken::new();
+    let _hang_up = stop.clone().drop_guard();
+    let made = match core.speak(r, None, &stop).await {
+        Ok(i) => i,
+        Err(e) => return failed(e),
+    };
+    match tokio::fs::read(&made.path).await {
+        Ok(b) => ([(header::CONTENT_TYPE, "audio/wav")], b).into_response(),
+        Err(e) => failed(e.into()),
+    }
+}
+
+/// Writes down what is said in a WAV recording.
+async fn transcribe(State(core): State<Arc<Core>>, mut form: Multipart) -> Response {
+    let (mut sound, mut plain) = (None, false);
+    while let Ok(Some(f)) = form.next_field().await {
+        match f.name() {
+            Some("file") => sound = f.bytes().await.ok(),
+            Some("response_format") => plain = f.text().await.is_ok_and(|t| t == "text"),
+            _ => {}
+        }
+    }
+    let Some(sound) = sound else {
+        let s = StatusCode::BAD_REQUEST;
+        return error(s, "invalid_request_error", "The file is missing.");
+    };
+    let stop = CancellationToken::new();
+    let _hang_up = stop.clone().drop_guard();
+    match core.hear(&sound, &stop).await {
+        Ok(t) if plain => t.into_response(),
+        Ok(t) => Json(json!({"text": t})).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+/// Draws pictures. They also show up in the Library.
+async fn pictures(State(core): State<Arc<Core>>, Json(q): Json<Value>) -> Response {
+    use base64::Engine as _;
+    let (width, height) = q["size"]
+        .as_str()
+        .and_then(|s| s.split_once('x'))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((0, 0));
+    let stop = CancellationToken::new();
+    let _hang_up = stop.clone().drop_guard();
+    let mut data = vec![];
+    for _ in 0..q["n"].as_u64().unwrap_or(1).clamp(1, 4) {
+        let r = crate::images::ImageRequest {
+            prompt: q["prompt"].as_str().unwrap_or("").into(),
+            width,
+            height,
+            ..Default::default()
+        };
+        let made = match core.clone().draw(r, None, &stop).await {
+            Ok(i) => i,
+            Err(e) => return failed(e),
+        };
+        match tokio::fs::read(&made.path).await {
+            Ok(b) => {
+                data.push(json!({"b64_json": base64::engine::general_purpose::STANDARD.encode(b)}))
+            }
+            Err(e) => return failed(e.into()),
+        }
+    }
+    Json(json!({"created": crate::store::now() / 1000, "data": data})).into_response()
 }
 
 /// Claude Code adds system notes in the middle of a conversation. The chat templates of most local
@@ -286,20 +526,14 @@ fn with_pings(
 
 /// Loads the model that was asked for and passes the request on to it.
 async fn ask(core: Arc<Core>, path: &'static str, mut v: Value) -> Result<Answer, Trouble> {
-    let asked = v["model"].as_str().unwrap_or("").to_string();
-    let named = core
-        .installed_model(&asked)
-        .ok()
-        .filter(|m| m.is_text())
-        .map(|m| m.id);
-    let role = if asked == "lumus-chat" {
-        Role::Chat
-    } else {
-        Role::Code
-    };
+    let asked = resolve(&core, v["model"].as_str().unwrap_or(""));
+    if asked.only_searches(&core) {
+        let why = "This model only makes embeddings. Pick a chat or coding model.";
+        return Err((StatusCode::BAD_REQUEST, "invalid_request_error", why.into()));
+    }
     let ctx = core.settings().claude_context;
     let lease = core
-        .load_with(role, named.as_deref(), None, ctx)
+        .load_with(asked.role, asked.id.as_deref(), None, ctx)
         .await
         .map_err(|e| {
             (
@@ -309,6 +543,7 @@ async fn ask(core: Arc<Core>, path: &'static str, mut v: Value) -> Result<Answer
             )
         })?;
     v["model"] = json!(lease.model);
+    asked.dress(path, &mut v);
     settle_system(&mut v);
     let from = core
         .local

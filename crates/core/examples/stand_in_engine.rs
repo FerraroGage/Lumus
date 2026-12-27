@@ -68,6 +68,9 @@ async fn chat(Json(q): Json<Value>) -> Response {
             "<think>Drawing {it} fits.</think>\nSure! {\"route\": \"image\", \"prompt\": \"A cat\", \"shape\": \"wide\", \"model_kind\": \"\"}",
         );
     }
+    if rules.contains("repeat the request") {
+        return text(&q.to_string());
+    }
     if rules.contains("changing the standing instructions") {
         return text("You are a pirate. Answer in rhyme.");
     }
@@ -218,7 +221,7 @@ async fn chat(Json(q): Json<Value>) -> Response {
     sse(vec![
         json!({"choices":[{"delta":{"reasoning_content":"They want a short answer."}}]}),
         json!({"choices":[{"delta":{"content":"Here is **the answer** é"}}]}),
-        json!({"choices":[{"delta":{"content":" to that."},"finish_reason":"stop"}]}),
+        json!({"choices":[{"delta":{"content":" to that."},"finish_reason":"stop"}],"timings":{"prompt_n":11,"prompt_ms":20.0,"predicted_n":7,"predicted_ms":350.0}}),
     ])
 }
 
@@ -318,11 +321,34 @@ async fn main() {
         eprintln!("ggml_vulkan: Device memory allocation failed: ErrorOutOfDeviceMemory");
         std::process::exit(1);
     }
+    if let Some(m) = std::env::args().find(|a| a.starts_with("--encoder=")) {
+        // Plays the dictation: says how long each part of the recording was.
+        let wav = std::env::args().next_back().unwrap();
+        let n = std::fs::metadata(wav).unwrap().len();
+        assert!(m.contains("encoder"));
+        println!("{}", json!({"text": format!("{} seconds.", n / 32_000)}));
+        return;
+    }
     let port: u16 = arg("--port").unwrap().parse().unwrap();
     let app = Router::new()
         .route("/health", get(|| async { "ok" }))
         .route("/v1/chat/completions", post(chat))
         .route("/v1/messages", post(messages))
+        .route(
+            "/v1/embeddings",
+            post(|Json(q): Json<Value>| async move {
+                assert!(std::env::args().any(|a| a == "--embedding"));
+                let n = q["input"].as_array().map_or(1, |a| a.len());
+                let all: Vec<Value> = (0..n)
+                    .map(|i| json!({"index": i, "embedding": [i, 0.5]}))
+                    .collect();
+                Json(json!({"data": all, "usage": {"prompt_tokens": 3}}))
+            }),
+        )
+        .route(
+            "/v1/responses",
+            post(|Json(q): Json<Value>| async move { Json(json!({"said": q["instructions"]})) }),
+        )
         .route(
             "/v1/messages/count_tokens",
             post(|| async { Json(json!({"input_tokens": 7})) }),

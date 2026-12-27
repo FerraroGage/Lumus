@@ -1,6 +1,6 @@
 import type { Info, Link, Said } from "./client";
 
-export interface Chat { id: string; title: string; updated: number; messages: Said[]; /** An answer that is still being collected. */ job?: string }
+export interface Chat { id: string; title: string; updated: number; messages: Said[]; /** An answer that is still being collected. */ job?: string; /** Who collects it: "far" for the borrowed graphics card, or a model on the phone. */ on?: string }
 export interface Saved { link: Link; info: Info }
 
 const open = new Promise<IDBDatabase>((ok, no) => {

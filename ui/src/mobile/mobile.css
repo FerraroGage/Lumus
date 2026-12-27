@@ -41,3 +41,18 @@ a { color: var(--link); }
 .hello .light { animation: glow .9s .15s ease-out backwards; }
 .you:nth-last-child(-n+2) { transform-origin: 100% 100%; animation: said .32s var(--ease); } .waiting { animation: rise .3s .1s var(--ease) backwards; } .it .tools, .lost { animation: show .3s; }
 .picked { animation: pop .25s var(--spring); } .note { animation: open .3s var(--spring); }
+/* models on the phone */
+.device { width: 100%; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); padding: 14px 16px; } .device h2 { font-size: 18px; margin: 0 0 8px; }
+.device dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; font-size: 14px; } .device dt { color: var(--muted); } .device dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.picks { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; gap: 14px; } .picks li { display: flex; gap: 12px; } .picks li > div { flex: 1; min-width: 0; } .picks b, .picks small { display: block; } .picks small, .model-phone small { color: var(--muted); }
+.ways { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .used { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; color: var(--clay); }
+.tick-phone { display: flex; gap: 12px; align-items: center; min-height: 44px; } .tick-phone input { width: 20px; height: 20px; accent-color: var(--clay); }
+.progress { width: 100%; display: grid; gap: 4px; margin-top: 6px; } .track { height: 6px; border-radius: 3px; background: var(--sunk); overflow: hidden; } .track i { display: block; height: 100%; background: var(--clay); transform-origin: 0 0; transition: transform 1s linear; }
+.page-phone { flex: 1; min-height: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; } .page-phone > * { flex: none; } .page-phone > h2 { font-size: 19px; margin: 10px 0 0; }
+.model-phone { border: 1px solid var(--line); border-radius: var(--r); background: var(--card); padding: 14px 16px; display: grid; gap: 6px; transition: border-color .2s; } .model-phone.on { border-color: var(--clay); } .model-phone header { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.rate { font-size: 13px; color: var(--muted); text-align: right; } .rate.great { color: var(--clay); } .linklike { color: var(--link); text-decoration: underline; min-height: 32px; }
+.field { display: grid; gap: 8px; } .field textarea { width: 100%; resize: vertical; }
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; } .wall button { aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--sunk); } .wall img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.big-phone { position: fixed; inset: 0; z-index: 4; background: var(--bg); padding: 16px; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; animation: show .18s; } .big-phone img { max-width: 100%; max-height: 70%; border-radius: 10px; } .big-phone p { max-height: 5em; overflow: auto; }
+.it .made { width: min(100%, 512px); aspect-ratio: 1; border-radius: 12px; display: block; background: var(--sunk); animation: open .45s var(--ease); } .run { margin: 8px 0; }
+.drawer footer { gap: 0; padding: 6px 8px; } .drawer footer p { padding: 8px 10px; } .drawer footer button { width: 100%; display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 4px 10px; border-radius: var(--r); text-align: left; } .drawer footer button:active { background: var(--sunk); } .drawer footer span { min-width: 0; } .drawer footer small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

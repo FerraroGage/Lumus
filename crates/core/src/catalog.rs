@@ -11,10 +11,24 @@ pub enum Role {
     Image,
     Video,
     Speech,
+    /// Writes down what someone says.
+    Listen,
+    /// Turns text into numbers that other programs search with.
+    Embed,
 }
 
 impl Role {
-    pub const ALL: [Role; 5] = [
+    pub const ALL: [Role; 7] = [
+        Role::Chat,
+        Role::Code,
+        Role::Image,
+        Role::Video,
+        Role::Speech,
+        Role::Listen,
+        Role::Embed,
+    ];
+    /// What the chat can be asked to do.
+    pub const JOBS: [Role; 5] = [
         Role::Chat,
         Role::Code,
         Role::Image,
@@ -30,7 +44,14 @@ impl Role {
             Role::Image => "picture",
             Role::Video => "video",
             Role::Speech => "voice",
+            Role::Listen => "dictation",
+            Role::Embed => "search",
         }
+    }
+
+    /// Runs on the processor and never needs the graphics card.
+    pub fn is_small(self) -> bool {
+        matches!(self, Role::Speech | Role::Listen | Role::Embed)
     }
 
     /// Chat and coding models run in the text engine and can stand in for each other.
@@ -148,6 +169,10 @@ impl Model {
         self.files.iter().map(|f| f.size).sum()
     }
 
+    fn is_small(&self) -> bool {
+        self.roles.iter().any(|r| r.is_small())
+    }
+
     pub fn has(&self, r: Role) -> bool {
         self.roles.contains(&r)
     }
@@ -159,7 +184,7 @@ impl Model {
     /// Memory needed to run, in MB: weights plus working room.
     pub fn need_mb(&self) -> u64 {
         let mb = |b: u64| b / 1024 / 1024;
-        if self.has(Role::Speech) {
+        if self.is_small() {
             return mb(self.size()) + 300;
         }
         if !self.is_text() {
@@ -187,7 +212,7 @@ impl Model {
         let ram = hw.ram_mb;
         let need = self.need_mb();
         let total = self.size() / 1024 / 1024;
-        if self.has(Role::Speech) {
+        if self.is_small() {
             // Voices run on the processor and are quick there.
             return if need + 2000 <= ram {
                 Fit::Great
@@ -288,6 +313,8 @@ pub struct Starter {
     pub image: Option<String>,
     pub video: Option<String>,
     pub speech: Option<String>,
+    pub listen: Option<String>,
+    pub embed: Option<String>,
 }
 
 /// What to offer when someone asks for something no installed model can do: the best
@@ -306,6 +333,8 @@ pub fn offer<'a>(
         Role::Image => s.image,
         Role::Video => s.video,
         Role::Speech => s.speech,
+        Role::Listen => s.listen,
+        Role::Embed => s.embed,
     };
     let mut v: Vec<&Model> = models
         .iter()
@@ -359,6 +388,8 @@ pub fn recommend(models: &[Model], hw: &Hardware, uncensored: bool) -> Starter {
         image: pick(Role::Image, &|_| true),
         video: pick(Role::Video, &|_| true),
         speech: pick(Role::Speech, &|_| true),
+        listen: pick(Role::Listen, &|_| true),
+        embed: pick(Role::Embed, &|_| true),
     }
 }
 

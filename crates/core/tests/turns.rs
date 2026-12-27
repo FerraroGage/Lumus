@@ -904,3 +904,41 @@ async fn every_download_asks() {
     assert_eq!(std::fs::read_dir(to.path()).unwrap().count(), 1);
     w.core.close_browser().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chats_as_an_own_model() {
+    let mut w = world().await;
+    let mut s = w.core.settings();
+    s.own_models = vec![lumus_core::settings::OwnModel {
+        name: "Parrot".into(),
+        base: s.coder.clone(),
+        prompt: "Please repeat the request.".into(),
+        temperature: Some(0.25),
+        ..Default::default()
+    }];
+    s.own = Some("my-parrot".into());
+    w.core.set_settings(s).await.unwrap();
+    let c = w
+        .core
+        .send(
+            None,
+            "Hello".into(),
+            vec![],
+            None,
+            Some(Route::One(Role::Chat)),
+        )
+        .unwrap();
+    let (m, _) = w.finish(&c, Decision::Allow).await;
+    assert_eq!(m.model.as_deref(), Some("Parrot (maker)"));
+    let q: Value = serde_json::from_str(&m.text()).unwrap();
+    assert_eq!(q["temperature"], 0.25);
+    assert!(q["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("Please repeat the request."));
+    // Without it, plain Lumus is back.
+    let mut s = w.core.settings();
+    s.own_models.clear();
+    w.core.set_settings(s).await.unwrap();
+    assert_eq!(w.core.settings().own, None);
+}

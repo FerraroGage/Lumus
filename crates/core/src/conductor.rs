@@ -85,6 +85,8 @@ pub fn plan_for(r: impl Into<Route>, ask: &str) -> Plan {
             prompt: ask.into(),
             ..plan("speech")
         },
+        // Nothing the chat is asked for.
+        Role::Listen | Role::Embed => plan("chat"),
     }
 }
 
@@ -441,7 +443,7 @@ async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> 
         }
         Role::Speech => speak(t, plan, cancel).await,
         Role::Code => code(t, None, None, cancel).await.map(|_| ()),
-        Role::Chat => answer(t, plan.hard, cancel).await,
+        Role::Chat | Role::Listen | Role::Embed => answer(t, plan.hard, cancel).await,
     }
 }
 
@@ -511,6 +513,7 @@ fn offer(t: &mut Turn, role: Role, plan: Plan) {
         Role::Image => "I can draw that, but there is no picture model on this PC yet. Shall I download one? I'll start drawing as soon as it's here.",
         Role::Video => "I can make that video, but there is no video model on this PC yet. Shall I download one? I'll start as soon as it's here.",
         Role::Speech => "I can say that out loud, but I don't have a voice yet. Shall I download one? You'll hear it as soon as it's here.",
+        Role::Listen | Role::Embed => "There is no model for that on this PC yet. Shall I download one?",
         Role::Code => "I can build that, but there is no coding model on this PC yet. Shall I download one? I'll start as soon as it's here.",
         Role::Chat => "I need a chat model before I can answer. Shall I download one? You'll get your answer as soon as it's here.",
     };
@@ -528,7 +531,7 @@ fn offer(t: &mut Turn, role: Role, plan: Plan) {
 fn about_models(t: &mut Turn, plan: &Plan) {
     let core = t.core.clone();
     let dir = core.settings().models_dir;
-    let role = Role::ALL
+    let role = Role::JOBS
         .into_iter()
         .find(|r| serde_json::to_value(r).is_ok_and(|v| v == plan.model_kind.as_str()));
     let mine: Vec<_> = core
@@ -882,9 +885,20 @@ pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken)
         .thinking
         .budget(if hard { 2048 } else { 0 }, l.context);
     core.status(&t.chat.id, Doing::Read, "Reading the chat");
+    let own = core.own();
+    let rules = match &own {
+        Some(m) if !m.prompt.trim().is_empty() => m.prompt.clone(),
+        _ => own_or(&core.settings().chat_prompt, CHAT_PROMPT).to_string(),
+    };
     let mut body = json!({
-        "messages": history(&t.chat, system(&core, own_or(&core.settings().chat_prompt, CHAT_PROMPT)), l.vision, l.context as usize * 6 / 10),
+        "messages": history(&t.chat, system(&core, &rules), l.vision, l.context as usize * 6 / 10),
     });
+    if let Some(m) = &own {
+        t.msg.model = Some(format!("{} ({})", m.name, l.name));
+        if let Some(n) = m.temperature {
+            body["temperature"] = json!(n);
+        }
+    }
     thinking(&mut body, budget);
     let r = llm::chat(&core.local, &l, body, cancel, |d| match d {
         Delta::Text(s) => t.append(false, s),

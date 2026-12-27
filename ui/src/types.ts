@@ -1,4 +1,6 @@
-export type Role = "chat" | "code" | "image" | "video" | "speech";
+export type Role = "chat" | "code" | "image" | "video" | "speech" | "listen" | "embed";
+/** A model with a character of its own. */
+export interface OwnModel { id: string; name: string; base: string | null; prompt: string; temperature: number | null }
 export type Fit = "great" | "slow" | "no";
 export type Backend = "auto" | "vulkan" | "cuda" | "cpu";
 
@@ -20,9 +22,10 @@ export interface Settings {
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
   context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: Effort; instructions: string; chatPrompt: string; codePrompt: string;
   can: Can; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
+  ownModels: OwnModel[]; own: string | null; network: boolean; ollama: boolean;
   gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; findModels: boolean; setupDone: boolean;
 }
-export interface Picks { conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null }
+export interface Picks { conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; listen: string | null; embed: string | null }
 export interface Download {
   id: string; name: string; status: "queued" | "downloading" | "checking" | "paused" | "failed" | "done";
   done: number; total: number; speed: number; error: string | null;
@@ -33,7 +36,7 @@ export interface Overview {
   settings: Settings; models: Model[];
   engines: { engine: "text" | "image" | "speech"; tag: string; backend: Backend; exe: string }[];
   downloads: Download[]; loaded: string | null; ready: string[]; remote: { model: string; context: number; vision: boolean; gpu: string | null; up: boolean } | null; inUse: Picks; starter: Picks; starterUncensored: Picks;
-  freeSpace: number | null; canSee: boolean; connectors: ConnectorView[]; finds: { checked: number; list: Find[] }; finding: boolean; browsers: { id: string; name: string }[]; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null;
+  freeSpace: number | null; canSee: boolean; connectors: ConnectorView[]; finds: { checked: number; list: Find[] }; finding: boolean; browsers: { id: string; name: string }[]; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null; ollamaError: string | null; networkAddress: string | null;
 }
 export interface ImageInfo { kind: "image" | "video" | "audio"; seconds: number; path: string; prompt: string; negative: string; model: string; width: number; height: number; steps: number; seed: number; created: number }
 export type ToolStatus = "running" | "waiting" | "done" | "failed" | "denied";

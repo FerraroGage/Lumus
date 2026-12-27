@@ -51,9 +51,9 @@ impl Engine {
     }
     pub fn for_role(r: Role) -> Self {
         match r {
-            Role::Chat | Role::Code => Engine::Text,
+            Role::Chat | Role::Code | Role::Embed => Engine::Text,
             Role::Image | Role::Video => Engine::Image,
-            Role::Speech => Engine::Speech,
+            Role::Speech | Role::Listen => Engine::Speech,
         }
     }
     fn exes(self) -> &'static [&'static str] {
@@ -423,6 +423,35 @@ async fn unpack(
         }
     }
     Ok(i)
+}
+
+/// Another program from the same download as the voice engine.
+pub fn sibling(i: &Installed, name: &str) -> Result<PathBuf> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let here = i.exe.with_file_name(&file);
+    if here.is_file() {
+        return Ok(here);
+    }
+    let top = i
+        .exe
+        .ancestors()
+        .find(|d| d.join("sherpa_onnx").is_dir())
+        .context("The voice engine download is incomplete. Update the engines in Settings.")?;
+    let found = walkdir::WalkDir::new(top)
+        .into_iter()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy() == file && e.file_type().is_file())
+        .context("The voice engine download is incomplete. Update the engines in Settings.")?
+        .into_path();
+    if cfg!(windows) {
+        return beside_libraries(found);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&found, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(found)
 }
 
 /// Windows brings its own copy of a library that the voice engine needs in another version,

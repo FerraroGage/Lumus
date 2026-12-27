@@ -416,3 +416,6 @@ dialog[open] { animation: open .24s var(--ease); } dialog[open]::backdrop { anim
 dialog.out { animation: away .14s ease-in forwards; } dialog.out::backdrop { opacity: 0; transition: opacity .14s; }
 .toast { animation: open .3s var(--spring); } .toast.out { animation: away .17s ease-in forwards; }
 .updating { animation: show .2s; }
+.own-models .model-act { flex-wrap: wrap; justify-content: flex-end; } .own-form { display: grid; gap: 14px; } .own-form label { display: grid; gap: 6px; font-size: 14px; } .own-form textarea { resize: vertical; }
+.mic { display: inline-flex; } .mic.on button { color: var(--on-clay); background: var(--clay); animation: glow 1.4s ease-in-out infinite alternate; } .mic.busy { opacity: .5; }
+.own-models .model-act { grid-column: 2 / -1; gap: 6px; } .own-form footer { display: flex; gap: 8px; justify-content: flex-end; }

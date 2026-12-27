@@ -5,14 +5,15 @@ import { act, byId, call, downloadOf, downloads, models, overview, refresh, save
 import { count, gb, left, size } from "./format";
 import { Working } from "./doing";
 import { Icon } from "./icons";
+import { OwnModels } from "./own";
 import { Button, Choice, confirm, Dialog, IconButton, Meter, Switch } from "./ui";
 import type { Download, Find, HubFile, HubRepo, Model, Picks, Role } from "./types";
 
-export const ROLE: Record<Role, string> = { chat: "Chat", code: "Coding", image: "Pictures", video: "Video", speech: "Voice" };
+export const ROLE: Record<Role, string> = { chat: "Chat", code: "Coding", image: "Pictures", video: "Video", speech: "Voice", listen: "Dictation", embed: "Search" };
 export const FIT = { great: "Runs well", slow: "Runs slowly", no: "Too big for this PC" };
-const JOB: Record<Role, keyof Picks> = { chat: "conductor", code: "coder", image: "image", video: "video", speech: "speech" };
+const JOB: Record<Role, keyof Picks> = { chat: "conductor", code: "coder", image: "image", video: "video", speech: "speech", listen: "listen", embed: "embed" };
 const isText = (r: Role) => r === "chat" || r === "code";
-const tab = signal<"all" | "mine" | Role>("all");
+const tab = signal<"all" | "mine" | "more" | Role>("all");
 const uncensoredOnly = signal(false);
 
 export function Progress({ d }: { d: Download }) {
@@ -236,7 +237,7 @@ export function ModelsPage() {
   const order = { great: 0, slow: 1, no: 2 };
   const list = models.value
     .filter((m) => m.id !== "remote")
-    .filter((m) => (t === "all" ? true : t === "mine" ? m.installed || !!downloadOf(m.id) : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
+    .filter((m) => (t === "all" ? true : t === "mine" ? m.installed || !!downloadOf(m.id) : t === "more" ? m.roles.some((r) => r === "listen" || r === "embed") : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
     .map((m, i) => ({ m, i }))
     .sort((a, b) => order[a.m.fit] - order[b.m.fit] || a.i - b.i)
     .map((x) => x.m);
@@ -257,11 +258,12 @@ export function ModelsPage() {
         <Button icon="search" onClick={() => setHub(true)}>Find on Hugging Face</Button>
       </header>
       <Crew />
+      <OwnModels />
       <BetterVideo />
       <Finds />
       {engines.map((d) => <div class="engine-dl"><b>{d.name}</b><Progress d={d} /></div>)}
       <div class="filters">
-        <Choice label="Show" value={t} onChange={(v) => (tab.value = v)} options={[{ value: "all", label: "All" }, { value: "chat", label: "Chat" }, { value: "code", label: "Coding" }, { value: "image", label: "Pictures" }, { value: "video", label: "Video" }, { value: "speech", label: "Voice" }, { value: "mine", label: "On this PC" }]} />
+        <Choice label="Show" value={t} onChange={(v) => (tab.value = v)} options={[{ value: "all", label: "All" }, { value: "chat", label: "Chat" }, { value: "code", label: "Coding" }, { value: "image", label: "Pictures" }, { value: "video", label: "Video" }, { value: "speech", label: "Voice" }, { value: "more", label: "Other" }, { value: "mine", label: "On this PC" }]} />
         <label class="toggle"><Switch label="Uncensored only" on={uncensoredOnly.value} onChange={(v) => (uncensoredOnly.value = v)} />Uncensored only</label>
       </div>
       {uncensoredOnly.value && <p class="hint">These answer things most models refuse. They can also be wrong or offensive with full confidence, so use your own judgment.</p>}

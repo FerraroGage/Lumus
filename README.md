@@ -88,9 +88,24 @@ If a model does not load on both cards, Lumus uses the main one.
 - Colab sessions end by themselves, and each start gives a new link.
 - Have your own Linux computer with an NVIDIA card? Run `python3 remote/lumus_remote.py --model owner/repository/file.gguf` there.
 
-**On your phone.** The Android app in `mobile` chats with the same remote GPU, with the same link. Your PC does not have to be on. Chats stay on the phone.
+**On your phone.** The Android app in `mobile` runs models on the phone itself, without your PC and without the internet after the download. It looks at the phone's memory, chip and free space, suggests what fits and says how well each model will run. It can:
 
-Other programs can use the OpenAI or Anthropic address shown in Settings, under Connections.
+- chat, answer questions about photos and write small games and pages you can run right there
+- draw pictures: write "draw ..." or press Draw. They are kept under Pictures, and you can save or share them
+- read answers aloud and take dictation, with what is built into the phone
+- chat with the same remote GPU as the PC, for bigger models
+
+It needs Android 8 or newer, a 64-bit phone and at least 3 GB of memory, or 6 GB for pictures. Videos, connectors and work on project files need the PC.
+
+**Your own models.** On the Models page, press **Make one** to give a model you have a name and a prompt of its own, such as a tutor or an editor. Chat with it from the menu under the message box, or use it from other programs by its name.
+
+**Dictation.** Press the microphone in the message box, speak, and press it again. The model for it is a 670 MB download, understands 25 European languages and runs on your PC. The recording is not kept.
+
+**Other programs.** In Settings, under Connections:
+
+- Programs that know OpenAI or Anthropic use the address and key shown there. That covers chat, code, pictures, reading aloud, dictation and embeddings. Sound goes in and out as WAV.
+- Programs that only know Ollama work after you switch on **Programs made for Ollama**. Lumus then answers where Ollama would be. Get and delete models in Lumus itself, not from those programs.
+- **Let other devices in** opens the first address to your home network. The key is still needed, but the connection is not encrypted.
 
 ## Good to know
 
@@ -104,7 +119,7 @@ Other programs can use the OpenAI or Anthropic address shown in Settings, under 
 
 ## Privacy
 
-There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to look for new models there, and to get new versions of itself. You can turn the last two off. Connectors go online too, once you connect them: what you ask Claude goes to Anthropic, and requests to a service go to that service. A remote GPU gets what you type, the files it needs to read and the chat so far, through a Cloudflare tunnel to the computer it runs on. Sign-ins are stored encrypted for your Windows account. The local server only accepts connections from your own PC and needs a key.
+There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to look for new models there, and to get new versions of itself. You can turn the last two off. Connectors go online too, once you connect them: what you ask Claude goes to Anthropic, and requests to a service go to that service. A remote GPU gets what you type, the files it needs to read and the chat so far, through a Cloudflare tunnel to the computer it runs on. Sign-ins are stored encrypted for your Windows account. The local server only accepts connections from your own PC and needs a key, unless you let other devices in or switch on the address for Ollama programs, which has no key but turns away websites and other devices. The Android app downloads its models from Hugging Face. Chats and pictures stay on the phone, and only a remote GPU sees what you write to it. Dictation on the phone uses the phone's own service, which may go online.
 
 Everything is kept in `%LOCALAPPDATA%\Lumus`.
 
@@ -123,7 +138,7 @@ cargo test -p lumus-core
 cargo test --manifest-path installer/Cargo.toml
 ```
 
-The Android app needs Java 17 or newer, Gradle 8.13 or newer and the Android SDK:
+The Android app needs Java 25, Gradle 8.14 and the Android SDK:
 
 ```bash
 cd ui && npm ci && npm run build:mobile
@@ -138,6 +153,6 @@ The app also builds and runs on Linux with `cargo run -p lumus` after `npm ci &&
 
 ## Licence and credits
 
-MIT. Text models run on [llama.cpp](https://github.com/ggml-org/llama.cpp), picture and video models on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), and voices on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The app downloads them from their own releases. The window uses [Tauri](https://tauri.app) and the installer uses [egui](https://github.com/emilk/egui). The typefaces are Source Serif 4, Hanken Grotesk and JetBrains Mono, under the Open Font License.
+MIT. Text models run on [llama.cpp](https://github.com/ggml-org/llama.cpp), picture and video models on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), and voices on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). The app downloads them from their own releases. The Android app contains [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) and [ONNX Runtime](https://github.com/microsoft/onnxruntime). The window uses [Tauri](https://tauri.app) and the installer uses [egui](https://github.com/emilk/egui). The typefaces are Source Serif 4, Hanken Grotesk and JetBrains Mono, under the Open Font License.
 
 Lumus is not made by or connected to Anthropic. Claude is a trademark of Anthropic.

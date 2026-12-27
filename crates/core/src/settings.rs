@@ -88,6 +88,21 @@ impl Default for Can {
     }
 }
 
+/// A model with a character of its own: another model with a system prompt that goes before
+/// everything that is said to it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OwnModel {
+    /// What other programs call it.
+    pub id: String,
+    pub name: String,
+    /// The model behind it. Empty means whichever chats.
+    pub base: Option<String>,
+    pub prompt: String,
+    /// None leaves it to the model.
+    pub temperature: Option<f32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -131,8 +146,16 @@ pub struct Settings {
     pub team_helpers: Vec<String>,
     /// Address of a computer whose graphics card does the text work. Its key is with the sign-ins.
     pub remote_url: Option<String>,
+    pub own_models: Vec<OwnModel>,
+    /// The one that answers in the chat instead of plain Lumus.
+    pub own: Option<String>,
     pub idle_minutes: u32,
     pub gateway_port: u16,
+    /// Lets other devices in the same network in, with the key.
+    pub network: bool,
+    /// Answers on the port of Ollama in its language, for programs that only know that. Without
+    /// a key, as Ollama has none, so never beyond this PC.
+    pub ollama: bool,
     pub gateway_token: String,
     pub hf_token: String,
     pub check_updates: bool,
@@ -173,8 +196,12 @@ impl Default for Settings {
             team_lead: None,
             team_helpers: vec![],
             remote_url: None,
+            own_models: vec![],
+            own: None,
             idle_minutes: 15,
             gateway_port: 4517,
+            network: false,
+            ollama: false,
             gateway_token: String::new(),
             hf_token: String::new(),
             check_updates: true,
