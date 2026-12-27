@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.0
+
+Only the Android app is new. The Windows app is the same as 1.4.0.
+
+- Reading aloud and the assistant can use voices from Fish Audio, with a key from a free account. Lumus only uses its free model, which has limits that Fish Audio sets
+- Find a voice in the app by words such as warm or British, hear samples, and use it everywhere or for one profile. A link to any other voice at Fish Audio works too
+
+Not tested yet: speaking with a real Fish Audio key.
+
 ## 1.5.1
 
 - Android: the assistant no longer drops its answer and listens again when the dictation of the phone reports an error late

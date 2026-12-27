@@ -414,63 +414,150 @@ function Assistant() {
   );
 }
 
-/** The phone's own voice, or one from the person's ElevenLabs account. */
-function Voices() {
-  const state = () => JSON.parse(local.phone!.voice()) as { key: boolean; id: string; name: string };
-  const [now, setNow] = useState(state);
-  const list = local.speakers.value;
+/** What to do with the voice that is being looked for. Null when nobody is looking. */
+const finding = signal<((id: string, name: string) => void) | null>(null);
+const FISH_ID = /(?:^|[/=])([0-9a-f]{32})(?:$|[/?&#])/;
+const KINDS = ["Warm", "Soft", "Deep", "Calm", "Raspy", "Energetic", "British", "Dramatic", "Mysterious", "Character"];
+
+/** Looks through the voices of Fish Audio and plays them. */
+function Finder({ pick }: { pick: (id: string, name: string) => void }) {
+  const [words, setWords] = useState("");
+  const [asked, setAsked] = useState("");
+  const [list, setList] = useState<local.Found[]>([]);
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
+  const [wait, setWait] = useState(true);
+  const [err, setErr] = useState("");
+  const ask = useRef("");
+  const look = (w: string, n: number) => {
+    const id = FISH_ID.exec(w.trim())?.[1] ?? "";
+    ask.current = newId();
+    setErr(""); setWait(true); setAsked(w); setPage(n);
+    if (n === 1) setList([]);
+    local.phone!.fishFind(ask.current, w, navigator.language.slice(0, 2), n, id);
+  };
+  useEffect(() => {
+    const f = (e: local.Event) => {
+      if (e.type !== "found" || e.ask !== ask.current) return;
+      setWait(false);
+      setMore(!!e.more);
+      if (e.error) return setErr(e.error);
+      setList((l) => [...l, ...(e.list ?? []).filter((v) => !l.some((x) => x.id === v.id))]);
+    };
+    local.others.add(f);
+    look("", 1);
+    return () => { local.others.delete(f); if (reading.value) local.phone!.hush(); };
+  }, []);
+  const play = (v: local.Found) => {
+    if (reading.value === v.id) return local.phone!.hush();
+    reading.value = v.id;
+    local.phone!.sample(v.sample);
+  };
+  return (
+    <div class="talk-phone over" role="dialog" aria-label="Find a voice">
+      <header class="top"><Button icon="x" label="Close" onClick={() => (finding.value = null)} /><div><b>Find a voice</b></div><span class="round" /></header>
+      <div class="page-phone">
+        <form class="key-phone" onSubmit={(e) => { e.preventDefault(); look(words, 1); }}>
+          <input type="text" aria-label="Search, or paste a link to a voice" placeholder="Search, or paste a voice link" autocapitalize="off" value={words} onInput={(e) => setWords(e.currentTarget.value)} />
+          <button type="submit" class="btn">Search</button>
+        </form>
+        <div class="ways">{KINDS.map((k) => <button type="button" class={`btn small${asked === k ? " primary" : ""}`} key={k} onClick={() => { const w = asked === k ? "" : k; setWords(w); look(w, 1); }}>{k}</button>)}</div>
+        {list.map((v) => (
+          <article class="model-phone voice-found" key={v.id}>
+            <div><b>{v.name}</b><small>{v.tags.join(", ")}</small></div>
+            {v.sample && <Button icon={reading.value === v.id ? "stop" : "speech"} label={reading.value === v.id ? "Stop" : `Hear ${v.name}`} onClick={() => play(v)} />}
+            <button type="button" class="btn small" onClick={() => batch(() => { pick(v.id, v.name); finding.value = null; })}>Use</button>
+          </article>
+        ))}
+        {wait && <p class="hint" role="status">Looking for voices</p>}
+        {err && <p class="err" role="alert">{err}</p>}
+        {!wait && !err && !list.length && <p>No voice fits. Try another word.</p>}
+        {more && !wait && <button type="button" class="btn small" onClick={() => look(asked, page + 1)}>More voices</button>}
+        <p class="hint">These voices were made by Fish Audio. More are shared at <a href="https://fish.audio/discovery/">fish.audio</a>: copy the link of one and paste it above. Only use the voice of a real person with their permission.</p>
+      </div>
+    </div>
+  );
+}
+
+/** Any voice there is, for Settings and for a profile. */
+function VoicePick({ label, first, id, name, pick }: { label: string; first?: string; id: string; name?: string; pick: (id: string, name: string) => void }) {
+  const now = local.voicing.value, list = now.key ? local.speakers.value ?? [] : [];
+  const own = list.filter((v) => v.own), rest = list.filter((v) => !v.own);
+  const phone = first ? "phone" : "";
+  useEffect(() => { if (now.key && !local.speakers.value) local.phone!.voices(""); }, []);
+  return (
+    <>
+      <label class="field">{label}
+        <select value={id} onChange={(e) => { const v = e.currentTarget.value; pick(v, list.find((x) => x.id === v)?.name ?? (v === id ? name ?? "" : "")); }}>
+          {first && <option value="">{first}</option>}
+          <option value={phone}>The phone's own voice</option>
+          {id && id !== phone && !list.some((v) => v.id === id) && <option value={id}>{name || "Chosen voice"}{id.startsWith("fish:") ? ", Fish Audio" : ", ElevenLabs"}</option>}
+          {own.length > 0 && <optgroup label="Your ElevenLabs voices">{own.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</optgroup>}
+          {rest.length > 0 && <optgroup label="Made by ElevenLabs">{rest.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</optgroup>}
+        </select>
+      </label>
+      {id.startsWith("fish:") && !now.fish && <p class="err">This voice needs a Fish Audio key. Add it under Settings, or the phone's own voice reads.</p>}
+    </>
+  );
+}
+
+/** A box for the key of a voice service, or a way to remove it. */
+function Key({ name, have, type, save, forget, children }: { name: string; have: boolean; type: "fish" | "voices"; save: (key: string) => void; forget: () => void; children: preact.ComponentChildren }) {
   const [key, setKey] = useState("");
   const [wait, setWait] = useState(false);
   const [err, setErr] = useState("");
-  const load = (k: string) => { setErr(""); setWait(true); local.phone!.voices(k); };
   useEffect(() => {
     const f = (e: local.Event) => {
-      if (e.type !== "voices") return;
+      if (e.type !== type) return;
       setWait(false);
-      setNow(state());
-      if (e.error) return setErr(e.error);
-      setKey("");
+      local.heard();
+      if (e.error) setErr(e.error);
+      else setKey("");
     };
     local.others.add(f);
-    if (now.key) load("");
     return () => void local.others.delete(f);
   }, []);
-  const use = (id: string) => { local.phone!.voiceUse(id, list?.find((v) => v.id === id)?.name ?? ""); setNow(state()); };
-  const own = list?.filter((v) => v.own) ?? [], rest = list?.filter((v) => !v.own) ?? [];
+  return (
+    <article class="model-phone">
+      <header><b>{name}</b>{have && <span class="rate great">Connected</span>}</header>
+      {children}
+      {have ? (
+        <div class="ways">
+          {type === "voices" && <button type="button" class="btn small" disabled={wait} onClick={() => { setErr(""); setWait(true); save(""); }}>Look for new voices</button>}
+          <button type="button" class="btn small quiet" onClick={() => { if (!confirm(`Remove the ${name} key from this phone?`)) return; forget(); setErr(""); local.heard(); }}>Remove key</button>
+        </div>
+      ) : (
+        <form class="key-phone" onSubmit={(e) => { e.preventDefault(); setErr(""); setWait(true); save(key); }}>
+          <input type="password" aria-label={`${name} API key`} placeholder="API key" autocomplete="off" autocapitalize="off" spellcheck={false} value={key} onInput={(e) => setKey(e.currentTarget.value)} />
+          <button type="submit" class="btn" disabled={wait || !key.trim()}>{wait ? "Checking" : "Save"}</button>
+        </form>
+      )}
+      {err && <p class="err" role="alert">{err}</p>}
+    </article>
+  );
+}
+
+/** The phone's own voice, or one from Fish Audio or ElevenLabs. */
+function Voices() {
+  const now = local.voicing.value;
+  const use = (id: string, name: string) => { local.phone!.voiceUse(id, name); local.heard(); };
   const test = "Hello, this is how I sound when I read your answers.";
   return (
     <>
       <h2>Voice</h2>
-      {now.key ? (
-        <>
-          <label class="field">Voice for reading aloud and for the assistant
-            <select value={now.id} onChange={(e) => use(e.currentTarget.value)}>
-              <option value="">The phone's own voice</option>
-              {now.id && !list?.some((v) => v.id === now.id) && <option value={now.id}>{now.name}</option>}
-              {own.length > 0 && <optgroup label="Your voices">{own.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</optgroup>}
-              {rest.length > 0 && <optgroup label="Made by ElevenLabs">{rest.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</optgroup>}
-            </select>
-          </label>
-          {wait && <p class="hint" role="status">Looking for your voices</p>}
-          <div class="ways">
-            <button type="button" class="btn small" onClick={() => read(test)}>{reading.value === test ? "Stop" : "Hear it"}</button>
-            <button type="button" class="btn small" disabled={wait} onClick={() => load("")}>Look for new voices</button>
-            <button type="button" class="btn small quiet" onClick={() => { if (!confirm("Remove the ElevenLabs key from this phone?")) return; local.phone!.voiceForget(); local.speakers.value = null; setErr(""); setNow(state()); }}>Remove key</button>
-          </div>
-          <p class="hint">Make or clone voices at <a href="https://elevenlabs.io/app/voice-lab">elevenlabs.io</a> and they show up here. Only clone a voice with the permission of the person it belongs to.</p>
-        </>
-      ) : (
-        <>
-          <p>Lumus reads with the phone's own voice. With an ElevenLabs account it can use a voice you made or cloned there.</p>
-          <form class="key-phone" onSubmit={(e) => { e.preventDefault(); load(key); }}>
-            <input type="password" aria-label="ElevenLabs API key" placeholder="ElevenLabs API key" autocomplete="off" autocapitalize="off" spellcheck={false} value={key} onInput={(e) => setKey(e.currentTarget.value)} />
-            <button type="submit" class="btn" disabled={wait || !key.trim()}>{wait ? "Checking" : "Save"}</button>
-          </form>
-          <p class="hint">Make a key under <a href="https://elevenlabs.io/app/settings/api-keys">API keys</a> with access to Text to Speech and to reading Voices. It is stored encrypted on this phone.</p>
-        </>
-      )}
-      {err && <p class="err" role="alert">{err}</p>}
-      <p class="hint">With an ElevenLabs voice, the text that is read aloud goes to ElevenLabs and uses up your credits there. Without internet or credits the phone's own voice reads.</p>
+      <VoicePick label="Voice for reading aloud and for the assistant" id={now.id} name={now.name} pick={use} />
+      <div class="ways">
+        <button type="button" class="btn small primary" onClick={() => (finding.value = use)}>Find a voice</button>
+        <button type="button" class="btn small" onClick={() => read(test)}>{reading.value === test ? "Stop" : "Hear it"}</button>
+      </div>
+      <Key name="Fish Audio" have={now.fish} type="fish" save={(k) => local.phone!.fishKey(k)} forget={() => local.phone!.fishForget()}>
+        <p>Many voices to choose from, free within limits that Fish Audio sets. {now.fish ? "Lumus only uses the free model." : <>Make a free account and a key under <a href="https://fish.audio/app/api-keys/">API keys</a>.</>}</p>
+        {!now.fish && <p class="hint">Lumus only uses the free model. Leave the API credit of the account at zero, and nothing can be charged should Fish Audio change that model.</p>}
+      </Key>
+      <Key name="ElevenLabs" have={now.key} type="voices" save={(k) => local.phone!.voices(k)} forget={() => { local.phone!.voiceForget(); local.speakers.value = null; }}>
+        <p>Voices you made or cloned at ElevenLabs. Its keys need a paid plan or credits. {!now.key && <>Make one under <a href="https://elevenlabs.io/app/settings/api-keys">API keys</a> with access to Text to Speech and to reading Voices.</>}</p>
+      </Key>
+      <p class="hint">With a voice from Fish Audio or ElevenLabs, the text that is read aloud goes to that service, which may keep it. Keys are stored encrypted on this phone. When a service does not answer, the phone's own voice reads.</p>
     </>
   );
 }
@@ -491,7 +578,7 @@ function Settings() {
         </>
       )}
       <h2>Privacy</h2>
-      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and the phone's own voice are built into Android and may go online for some languages. What an ElevenLabs voice reads goes to ElevenLabs.</p>
+      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and the phone's own voice are built into Android and may go online for some languages. What a voice from Fish Audio or ElevenLabs reads goes to that service.</p>
       <h2>Only on a computer</h2>
       <p>Videos, connectors and changing project files need Lumus for Windows. No phone has the memory for the video models.</p>
       <h2>Made with</h2>
@@ -506,9 +593,7 @@ const editing = signal<profiles.Profile | null>(null);
 function Editor({ first }: { first: profiles.Profile }) {
   const [p, setP] = useState(first);
   const old = profiles.all().some((x) => x.id === p.id);
-  const eleven = (JSON.parse(local.phone!.voice()) as { key: boolean }).key;
-  const list = local.speakers.value;
-  useEffect(() => { if (eleven && !local.speakers.value) local.phone!.voices(""); }, []);
+  const pick = (voice: string, voiceName: string) => setP((x) => ({ ...x, voice, voiceName }));
   const ok = p.name.trim() && p.text.trim();
   const sample = `Hello, I am ${p.name.trim() || "here"}. How are you today?`;
   return (
@@ -519,18 +604,13 @@ function Editor({ first }: { first: profiles.Profile }) {
       <label class="field">Who they are and how they talk
         <textarea rows={8} maxLength={2000} placeholder="For example: You are a patient chef who explains one step at a time." value={p.text} onInput={(e) => setP({ ...p, text: e.currentTarget.value })} />
       </label>
-      <label class="field">Voice
-        <select value={p.voice} onChange={(e) => { const id = e.currentTarget.value; setP({ ...p, voice: id, voiceName: list?.find((v) => v.id === id)?.name ?? p.voiceName }); }}>
-          <option value="">The one from Settings</option>
-          <option value="phone">The phone's own voice</option>
-          {p.voice && p.voice !== "phone" && !list?.some((v) => v.id === p.voice) && <option value={p.voice}>{p.voiceName ?? "ElevenLabs voice"}</option>}
-          {eleven && list?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-        </select>
-      </label>
-      {!eleven && <p class="hint">Add an ElevenLabs key under Settings to give each profile its own voice.</p>}
+      <VoicePick label="Voice" first="The one from Settings" id={p.voice} name={p.voiceName} pick={pick} />
+      <div class="ways">
+        <button type="button" class="btn small" onClick={() => (finding.value = pick)}>Find a voice</button>
+        <button type="button" class="btn small" onClick={() => read(sample, p.voice)}>{reading.value === sample ? "Stop" : "Hear voice"}</button>
+      </div>
       <div class="ways">
         <button type="submit" class="btn small primary" disabled={!ok}>Save</button>
-        <button type="button" class="btn small" onClick={() => read(sample, p.voice)}>{reading.value === sample ? "Stop" : "Hear voice"}</button>
         <button type="button" class="btn small quiet" onClick={() => (editing.value = null)}>Cancel</button>
         {old && <button type="button" class="btn small quiet" onClick={() => { if (!confirm(`Delete ${first.name}? Your chats stay.`)) return; profiles.drop(p.id); editing.value = null; }}>Delete</button>}
       </div>
@@ -773,6 +853,7 @@ function App() {
         : v === "profiles" && local.able ? <Profiles />
         : ready ? <Talk />
         : local.able ? <Welcome /> : <Connect given="" />}
+      {finding.value && <Finder pick={finding.value} />}
       {drawer.value && <Drawer />}
       {note.value && <div class="note" role="status">{note.value}</div>}
     </>
@@ -789,7 +870,8 @@ window.lumusTalk = (turns, as) => {
 };
 if (local.able) effect(() => { void graphics.value; local.assist(local.using("chat"), profiles.active(), rules.value); });
 window.lumusBack = () => {
-  if (drawer.value) drawer.value = false;
+  if (finding.value) finding.value = null;
+  else if (drawer.value) drawer.value = false;
   else if (linking.value !== null && (conn.value || local.able)) linking.value = null;
   else if (view.value === "profiles" && editing.value) editing.value = null;
   else if (view.value !== "talk") view.value = "talk";

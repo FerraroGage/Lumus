@@ -38,7 +38,12 @@ final class Voice {
 
     private final Context context;
     private final Ear ear;
+    private interface Maker {
+        void into(File f) throws IOException, JSONException;
+    }
+
     private final Eleven eleven;
+    private final Fish fish;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private final AudioManager audio;
@@ -58,6 +63,7 @@ final class Voice {
         context = c.getApplicationContext();
         ear = e;
         eleven = new Eleven(context);
+        fish = new Fish(context);
         audio = context.getSystemService(AudioManager.class);
     }
 
@@ -67,13 +73,25 @@ final class Voice {
         finish();
     }
 
-    /** With a voice of ElevenLabs, "phone" for the phone's own, or nothing for the one from the settings. */
+    /** Plays the sample of a voice from Fish Audio. */
+    void sample(String url) {
+        silence();
+        open = all = true;
+        voice = null;
+        audio.requestAudioFocus(focus);
+        Piece p = new Piece();
+        queue.add(p);
+        fetch(p, f -> Fish.sample(url, f));
+    }
+
+    /** With a voice of Fish Audio or ElevenLabs, "phone" for the phone's own, or nothing for the one from the settings. */
     void begin(String as) {
         silence();
         open = true;
         all = false;
         before = "";
-        voice = as.isEmpty() ? eleven.voice() : eleven.hasKey() && as.matches("[A-Za-z0-9]{8,64}") ? as : null;
+        String id = as.isEmpty() ? eleven.voice() : as;
+        voice = Fish.is(id) && fish.hasKey() || !"phone".equals(id) && Eleven.is(id) && eleven.hasKey() ? id : null;
         audio.requestAudioFocus(focus);
     }
 
@@ -83,7 +101,10 @@ final class Voice {
         p.text = text;
         queue.add(p);
         if (voice == null) p.byPhone = true;
-        else fetch(p, voice, before);
+        else {
+            String id = voice, earlier = before;
+            fetch(p, Fish.is(id) ? f -> fish.speak(id, text, f) : f -> eleven.speak(id, text, earlier, f));
+        }
         before = text;
         next();
     }
@@ -123,20 +144,21 @@ final class Voice {
         if (p.sound != null && !p.sound.delete()) Log.w("Lumus", "sound stays");
     }
 
-    private void fetch(Piece p, String id, String earlier) {
+    private void fetch(Piece p, Maker maker) {
         int mine = run;
+        String who = Fish.is(voice) || p.text == null ? "Fish Audio" : "ElevenLabs";
         net.execute(() -> {
             if (mine != run || p.byPhone) return;
             File f = null;
             String why = null;
             try {
                 f = File.createTempFile("say", ".mp3", context.getCacheDir());
-                eleven.speak(id, p.text, earlier, f);
+                maker.into(f);
             } catch (Eleven.Refused e) {
                 why = e.getMessage();
             } catch (IOException | JSONException e) {
                 Log.w("Lumus", "voice", e);
-                why = "ElevenLabs cannot be reached.";
+                why = who + " cannot be reached.";
             }
             File got = f;
             String wrong = why;
@@ -144,10 +166,21 @@ final class Voice {
                 if (wrong == null && mine == run) p.sound = got;
                 else if (got != null && !got.delete()) Log.w("Lumus", "sound stays");
                 if (mine != run) return;
+                if (wrong != null && p.text == null) {
+                    broken();
+                    return;
+                }
                 if (wrong != null) byPhone(wrong);
                 next();
             });
         });
+    }
+
+    /** A sample has no words that the phone could read instead. */
+    private void broken() {
+        silence();
+        ear.trouble("This sample cannot be played right now.");
+        ear.quiet(false);
     }
 
     /** The phone's voice says everything that has no sound yet. */
@@ -213,6 +246,10 @@ final class Voice {
     private void unplayable(Piece p, int mine) {
         if (mine != run) return;
         speaking = false;
+        if (p.text == null) {
+            broken();
+            return;
+        }
         p.byPhone = true;
         next();
     }

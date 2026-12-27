@@ -2,9 +2,6 @@ package app.lumus.phone;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
 import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -18,12 +15,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
-import java.security.KeyStore;
-import java.util.Arrays;
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -48,9 +39,9 @@ final class Eleven {
         return prefs.contains("key");
     }
 
-    /** The chosen voice, or null for the phone's own. */
+    /** The voice chosen in the settings, of ElevenLabs or Fish Audio, or null for the phone's own. */
     String voice() {
-        return hasKey() ? prefs.getString("id", null) : null;
+        return prefs.getString("id", null);
     }
 
     String name() {
@@ -59,43 +50,30 @@ final class Eleven {
 
     void use(String id, String name) {
         if (id.isEmpty()) prefs.edit().remove("id").remove("name").apply();
-        else if (id.matches("[A-Za-z0-9]{8,64}")) prefs.edit().putString("id", id).putString("name", name).apply();
+        else if (Fish.is(id) || is(id)) prefs.edit().putString("id", id).putString("name", name).apply();
         else throw new IllegalArgumentException(id);
     }
 
+    static boolean is(String voice) {
+        return voice != null && voice.matches("[A-Za-z0-9]{8,64}");
+    }
+
     void forget() {
-        prefs.edit().clear().apply();
+        prefs.edit().remove("key").apply();
+        if (is(voice())) use("", "");
     }
 
     void setKey(String key) throws GeneralSecurityException, IOException {
-        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.ENCRYPT_MODE, lock());
-        byte[] iv = c.getIV(), shut = c.doFinal(key.getBytes(StandardCharsets.UTF_8));
-        byte[] all = Arrays.copyOf(iv, iv.length + shut.length);
-        System.arraycopy(shut, 0, all, iv.length, shut.length);
-        prefs.edit().putString("key", Base64.encodeToString(all, Base64.NO_WRAP)).apply();
+        Safe.put(prefs, ALIAS, key);
     }
 
     private String key() throws IOException {
         try {
-            byte[] all = Base64.decode(prefs.getString("key", ""), Base64.NO_WRAP);
-            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.DECRYPT_MODE, lock(), new GCMParameterSpec(128, all, 0, 12));
-            return new String(c.doFinal(all, 12, all.length - 12), StandardCharsets.UTF_8);
+            return Safe.get(prefs, ALIAS);
         } catch (GeneralSecurityException | RuntimeException e) {
             Log.w("Lumus", "key unreadable", e);
             throw new Refused("The ElevenLabs key could not be read. Enter it again under Settings.");
         }
-    }
-
-    private static SecretKey lock() throws GeneralSecurityException, IOException {
-        KeyStore s = KeyStore.getInstance("AndroidKeyStore");
-        s.load(null);
-        if (s.getKey(ALIAS, null) instanceof SecretKey k) return k;
-        KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        g.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-        return g.generateKey();
     }
 
     /** All voices of the account, the person's own first. */
@@ -180,7 +158,7 @@ final class Eleven {
         throw new Refused(said.isEmpty() ? "ElevenLabs answered with error " + code + "." : "ElevenLabs: " + said);
     }
 
-    private static String text(InputStream in) throws IOException {
+    static String text(InputStream in) throws IOException {
         try (in) {
             ByteArrayOutputStream o = new ByteArrayOutputStream();
             byte[] b = new byte[16384];

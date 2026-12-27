@@ -49,6 +49,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -71,6 +72,7 @@ public class MainActivity extends Activity {
     private Shelf shelf;
     private Voice voice;
     private Eleven eleven;
+    private Fish fish;
     private final ExecutorService net = Executors.newSingleThreadExecutor();
 
     /** The process with the models. It may end at any time. */
@@ -108,6 +110,7 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         shelf = new Shelf(this);
         eleven = new Eleven(this);
+        fish = new Fish(this);
         voice = new Voice(this, new Voice.Ear() {
             @Override
             public void quiet(boolean ok) {
@@ -385,10 +388,10 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> voice.stop());
         }
 
-        /** Whether ElevenLabs is set up and which voice reads. Never the key itself. */
+        /** Whether ElevenLabs and Fish Audio are set up and which voice reads. Never the key itself. */
         @JavascriptInterface
         public String voice() throws JSONException {
-            return new JSONObject().put("key", eleven.hasKey()).put("id", eleven.voice() == null ? "" : eleven.voice()).put("name", eleven.name()).toString();
+            return new JSONObject().put("key", eleven.hasKey()).put("fish", fish.hasKey()).put("id", eleven.voice() == null ? "" : eleven.voice()).put("name", eleven.name()).toString();
         }
 
         @JavascriptInterface
@@ -426,6 +429,55 @@ public class MainActivity extends Activity {
                     return;
                 }
                 runOnUiThread(() -> tell(e.toString()));
+            });
+        }
+
+        /** Checks and stores a key for Fish Audio. */
+        @JavascriptInterface
+        public void fishKey(String key) {
+            fishing("fish", "", () -> {
+                fish.setKey(key.strip());
+                return new JSONObject();
+            });
+        }
+
+        @JavascriptInterface
+        public void fishForget() {
+            fish.forget();
+            if (Fish.is(eleven.voice())) eleven.use("", "");
+        }
+
+        /** Searches voices, or looks up a single one when an id is given. */
+        @JavascriptInterface
+        public void fishFind(String ask, String words, String language, int page, String id) {
+            fishing("found", ask, () -> id.isEmpty() ? fish.find(words, language, page) : new JSONObject().put("list", new JSONArray().put(fish.look(id))));
+        }
+
+        @JavascriptInterface
+        public void sample(String url) {
+            runOnUiThread(() -> voice.sample(url));
+        }
+
+        private void fishing(String type, String ask, Callable<JSONObject> work) {
+            net.execute(() -> {
+                JSONObject e = new JSONObject();
+                String error = null;
+                try {
+                    e = work.call();
+                } catch (Eleven.Refused x) {
+                    error = x.getMessage();
+                } catch (IOException x) {
+                    error = "Fish Audio cannot be reached. Check the connection and try again.";
+                } catch (Exception x) {
+                    Log.e("Lumus", "fish", x);
+                    error = "That did not work. Please try again.";
+                }
+                try {
+                    String out = e.put("type", type).put("ask", ask).put("error", error).toString();
+                    runOnUiThread(() -> tell(out));
+                } catch (JSONException x) {
+                    Log.e("Lumus", "fish", x);
+                }
             });
         }
 

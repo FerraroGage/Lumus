@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import { newId } from "./store";
 
 /** Someone to talk to: a name, a manner and a voice. */
-export interface Profile { id: string; name: string; text: string; /** "" for the voice from Settings, "phone" for the phone's own, or one from ElevenLabs. */ voice: string; voiceName?: string }
+export interface Profile { id: string; name: string; text: string; /** "" for the voice from Settings, "phone" for the phone's own, fish: and an id for Fish Audio, or an id of ElevenLabs. */ voice: string; voiceName?: string }
 
 /** Always there, and what everything falls back to. */
 export const LUMUS: Profile = { id: "lumus", name: "Lumus", text: "", voice: "" };
