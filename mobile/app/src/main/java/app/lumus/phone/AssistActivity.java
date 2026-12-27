@@ -250,7 +250,7 @@ public class AssistActivity extends Activity implements Voice.Ear {
 
             @Override
             public void onResults(Bundle b) {
-                if (mine != round) return;
+                if (mine != round || state != State.LISTENING) return;
                 String t = first(b);
                 if (t.isEmpty()) show(State.QUIET, R.string.assist_nothing);
                 else heard(t);
@@ -258,7 +258,8 @@ public class AssistActivity extends Activity implements Voice.Ear {
 
             @Override
             public void onError(int code) {
-                if (mine != round) return;
+                // Some services report an error after the result, which must not end the answer.
+                if (mine != round || state != State.LISTENING) return;
                 Log.w("Lumus", "listening " + code);
                 if (code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                     show(State.QUIET, R.string.assist_nothing);

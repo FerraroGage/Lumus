@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Android: the assistant no longer drops its answer and listens again when the dictation of the phone reports an error late
+
 ## 1.5.0
 
 Only the Android app is new. The Windows app is the same as 1.4.0.
