@@ -36,6 +36,7 @@ android {
 dependencies {
     implementation "com.google.ai.edge.litertlm:litertlm-android:0.21.0"
     implementation "com.microsoft.onnxruntime:onnxruntime-android:1.32.0"
+    testImplementation "junit:junit:4.13.2"
 }
 
 tasks.register("page") {

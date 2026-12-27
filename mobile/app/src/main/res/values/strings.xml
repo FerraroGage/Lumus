@@ -1,4 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="working">Lumus is working</string>
+    <string name="assist_tap">Tap the microphone to speak</string>
+    <string name="assist_listening">Listening</string>
+    <string name="assist_thinking">Thinking</string>
+    <string name="assist_waking">Waking the model. The first time takes longer</string>
+    <string name="assist_answering">Answering</string>
+    <string name="assist_speaking">Speaking</string>
+    <string name="assist_nothing">Nothing heard. Tap the microphone to try again</string>
+    <string name="assist_no_mic">Lumus needs the microphone to listen. Tap the button to allow it</string>
+    <string name="assist_no_dictation">Dictation does not work on this phone right now</string>
+    <string name="assist_offline">Dictation needs the internet for this language</string>
+    <string name="assist_no_model">Open Lumus first and download a chat model.</string>
+    <string name="assist_memory">The phone ran out of memory. Close other apps, or use a smaller model.</string>
+    <string name="assist_busy">The model is still busy in the app. Try again in a moment.</string>
+    <string name="assist_full">This talk got too long. Close it and start a new one.</string>
+    <string name="assist_failed">That did not work. Please try again.</string>
+    <string name="assist_stop">Stop</string>
+    <string name="assist_speak">Speak</string>
+    <string name="assist_more">Go on in Lumus</string>
+    <string name="assist_close">Close</string>
 </resources>

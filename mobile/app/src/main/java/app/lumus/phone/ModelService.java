@@ -98,18 +98,24 @@ public class ModelService extends Service {
     }
 
     private boolean take(Message m) {
-        app = m.replyTo;
+        // The app and the assistant both ask. Whoever began the work hears about it.
+        Messenger from = m.replyTo;
         try {
             JSONObject q = new JSONObject(m.getData().getString(DATA, "{}"));
             switch (q.getString("do")) {
-                case "say", "draw" -> begin(q);
+                case "say", "draw" -> begin(q, from);
+                case "warm" -> warm(q.getJSONObject("model"));
                 case "stop" -> {
                     // Only the work that was meant: it may have ended by itself in the meantime.
                     if (q.optString("job").equals(job)) halt();
                 }
                 case "look" -> {
-                    if (last != null && last.optString("job").equals(q.optString("job"))) send(last);
-                    else send(new JSONObject().put("type", "gone").put("job", q.optString("job")));
+                    if (last != null && last.optString("job").equals(q.optString("job"))) {
+                        app = from;
+                        send(last);
+                    } else {
+                        reply(from, new JSONObject().put("type", "gone").put("job", q.optString("job")));
+                    }
                 }
                 case "free" -> work.post(this::free);
                 case "graphics" -> {
@@ -133,12 +139,28 @@ public class ModelService extends Service {
         if (p != null) p.stop = true;
     }
 
-    private void begin(JSONObject q) throws JSONException {
+    /** Loads a model that is about to be needed. When that fails, the question itself says why. */
+    private void warm(JSONObject m) {
+        if (!job.isEmpty()) return;
+        work.removeCallbacksAndMessages(null);
+        work.post(() -> {
+            try {
+                open(m);
+            } catch (Exception | LinkageError | OutOfMemoryError e) {
+                Log.w(TAG, "not warm", e);
+                free();
+            }
+        });
+        work.postDelayed(this::free, IDLE);
+    }
+
+    private void begin(JSONObject q, Messenger from) throws JSONException {
         String id = q.getString("job");
         if (!job.isEmpty()) {
-            send(new JSONObject().put("type", "end").put("job", id).put("error", "BUSY"));
+            reply(from, new JSONObject().put("type", "end").put("job", id).put("error", "BUSY"));
             return;
         }
+        app = from;
         job = id;
         stop = false;
         last = null;
@@ -285,16 +307,20 @@ public class ModelService extends Service {
     }
 
     private void send(JSONObject e) {
-        if (!"gone".equals(e.optString("type"))) last = e;
-        if (app == null) return;
+        last = e;
+        if (app != null && !reply(app, e)) app = null;
+    }
+
+    private static boolean reply(Messenger to, JSONObject e) {
         Message m = Message.obtain();
         Bundle b = new Bundle();
         b.putString(DATA, e.toString());
         m.setData(b);
         try {
-            app.send(m);
+            to.send(m);
+            return true;
         } catch (RemoteException x) {
-            app = null;
+            return false;
         }
     }
 

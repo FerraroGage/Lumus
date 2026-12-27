@@ -2,6 +2,7 @@ package app.lumus.phone;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.role.RoleManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -22,9 +23,8 @@ import android.os.Message;
 import android.os.Messenger;
 import android.os.RemoteException;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.speech.RecognizerIntent;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
 import android.util.Log;
 import android.view.WindowInsets;
@@ -43,12 +43,14 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.security.GeneralSecurityException;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -67,7 +69,9 @@ public class MainActivity extends Activity {
     private String link;
     private ValueCallback<Uri[]> picking;
     private Shelf shelf;
-    private TextToSpeech voice;
+    private Voice voice;
+    private Eleven eleven;
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
 
     /** The process with the models. It may end at any time. */
     private Messenger models;
@@ -103,6 +107,18 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         shelf = new Shelf(this);
+        eleven = new Eleven(this);
+        voice = new Voice(this, new Voice.Ear() {
+            @Override
+            public void quiet(boolean ok) {
+                tell("quiet", "ok", ok);
+            }
+
+            @Override
+            public void trouble(String why) {
+                tell("trouble", "text", why);
+            }
+        });
         bindService(new Intent(this, ModelService.class), line, Context.BIND_AUTO_CREATE);
         web = new WebView(this);
         web.setBackgroundColor(Color.TRANSPARENT);
@@ -153,13 +169,17 @@ public class MainActivity extends Activity {
 
     /** A link only fills in the form. The person decides whether to connect. */
     private void take(Intent i) {
-        if (!Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return;
-        link = i.getData().toString();
+        if (Intent.ACTION_VIEW.equals(i.getAction()) && i.getData() != null) link = i.getData().toString();
         hand();
     }
 
     private void hand() {
-        if (!ready || link == null) return;
+        if (!ready) return;
+        if (AssistActivity.handed != null) {
+            web.evaluateJavascript("lumusTalk(" + AssistActivity.handed + ")", null);
+            AssistActivity.handed = null;
+        }
+        if (link == null) return;
         web.evaluateJavascript("lumusLink(" + JSONObject.quote(link) + ")", null);
         link = null;
     }
@@ -239,7 +259,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (voice != null) voice.shutdown();
+        voice.close();
+        net.shutdownNow();
         unbindService(line);
         web.destroy();
         super.onDestroy();
@@ -264,45 +285,6 @@ public class MainActivity extends Activity {
         File f = new File(d, UUID.nameUUIDFromBytes(b) + ".jpg");
         if (f.length() != b.length) Files.write(f.toPath(), b);
         return f.getPath();
-    }
-
-    private void read(String text) {
-        if (voice == null) {
-            voice = new TextToSpeech(this, ok -> {
-                if (ok == TextToSpeech.SUCCESS) {
-                    read(text);
-                } else {
-                    voice = null;
-                    tell("trouble", "text", "This phone has no voice installed. Add one in Android under Text-to-speech.");
-                    tell("quiet", "ok", false);
-                }
-            });
-            voice.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                @Override
-                public void onStart(String id) {}
-
-                @Override
-                public void onDone(String id) {
-                    if (id.equals("last")) runOnUiThread(() -> tell("quiet", "ok", true));
-                }
-
-                @Override
-                public void onError(String id) {
-                    onDone("last");
-                }
-            });
-            return;
-        }
-        voice.stop();
-        int most = TextToSpeech.getMaxSpeechInputLength() - 1;
-        List<String> parts = new ArrayList<>();
-        for (String t = text; !t.isBlank(); ) {
-            int cut = t.length() <= most ? t.length() : Math.max(t.lastIndexOf(' ', most), 1);
-            parts.add(t.substring(0, cut));
-            t = t.substring(cut);
-        }
-        for (int i = 0; i < parts.size(); i++) voice.speak(parts.get(i), TextToSpeech.QUEUE_ADD, null, i == parts.size() - 1 ? "last" : "part");
-        if (parts.isEmpty()) tell("quiet", "ok", true);
     }
 
     private class Phone {
@@ -395,15 +377,89 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void speak(String text) {
-            runOnUiThread(() -> read(text));
+            runOnUiThread(() -> voice.say(text));
         }
 
         @JavascriptInterface
         public void hush() {
-            runOnUiThread(() -> {
-                if (voice != null) voice.stop();
-                tell("quiet", "ok", true);
+            runOnUiThread(() -> voice.stop());
+        }
+
+        /** Whether ElevenLabs is set up and which voice reads. Never the key itself. */
+        @JavascriptInterface
+        public String voice() throws JSONException {
+            return new JSONObject().put("key", eleven.hasKey()).put("id", eleven.voice() == null ? "" : eleven.voice()).put("name", eleven.name()).toString();
+        }
+
+        @JavascriptInterface
+        public void voiceUse(String id, String name) {
+            eleven.use(id, name);
+        }
+
+        @JavascriptInterface
+        public void voiceForget() {
+            eleven.forget();
+        }
+
+        /** Stores a new key, unless it is empty, and answers with the voices it opens. */
+        @JavascriptInterface
+        public void voices(String key) {
+            net.execute(() -> {
+                JSONObject e = new JSONObject();
+                try {
+                    e.put("type", "voices");
+                    try {
+                        if (!key.isBlank()) eleven.setKey(key.strip());
+                        e.put("list", eleven.voices());
+                    } catch (Eleven.Refused x) {
+                        if (!key.isBlank()) eleven.forget();
+                        e.put("error", x.getMessage());
+                    } catch (IOException x) {
+                        if (!key.isBlank()) eleven.forget();
+                        e.put("error", "ElevenLabs cannot be reached. Check the connection and try again.");
+                    } catch (GeneralSecurityException x) {
+                        Log.e("Lumus", "key", x);
+                        e.put("error", "This phone could not store the key safely.");
+                    }
+                } catch (JSONException x) {
+                    Log.e("Lumus", "voices", x);
+                    return;
+                }
+                runOnUiThread(() -> tell(e.toString()));
             });
+        }
+
+        /** Passes on which model and instructions the assistant should use. */
+        @JavascriptInterface
+        public void assist(String json) throws JSONException {
+            getSharedPreferences("assistant", MODE_PRIVATE).edit().putString("config", new JSONObject(json).toString()).apply();
+        }
+
+        /** Whether Android opens Lumus as its assistant. Older versions do not say. */
+        @JavascriptInterface
+        public boolean assistant() {
+            if (Build.VERSION.SDK_INT < 29) return false;
+            RoleManager r = getSystemService(RoleManager.class);
+            return r != null && r.isRoleHeld(RoleManager.ROLE_ASSISTANT);
+        }
+
+        @JavascriptInterface
+        public void assistantSettings() {
+            runOnUiThread(() -> {
+                for (String a : new String[] {Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_SETTINGS}) {
+                    try {
+                        startActivity(new Intent(a));
+                        return;
+                    } catch (ActivityNotFoundException e) {
+                        Log.w("Lumus", a);
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void assistantTry() {
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, AssistActivity.class)));
         }
 
         /** The phone's own dictation. It asks for the microphone itself. */

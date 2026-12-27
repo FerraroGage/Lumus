@@ -93,7 +93,11 @@ If a model does not load on both cards, Lumus uses the main one.
 - chat, answer questions about photos and write small games and pages you can run right there
 - draw pictures: write "draw ..." or press Draw. They are kept under Pictures, and you can save or share them
 - read answers aloud and take dictation, with what is built into the phone
+- be the assistant of the phone: hold the power button, speak, and hear the answer. It also sets timers and alarms, switches the flashlight and opens apps, in English
+- read with a voice from your own ElevenLabs account
 - chat with the same remote GPU as the PC, for bigger models
+
+To make it the assistant, open Settings in the app, press Make Lumus the assistant, tap Digital assistant app and pick Lumus. It cannot answer to a wake word, and a locked phone has to be unlocked first.
 
 Open the downloaded file on the phone and allow your browser to install apps when Android asks. It needs Android 8 or newer, a 64-bit phone and at least 3 GB of memory, or 6 GB for pictures. Videos, connectors and work on project files need the PC.
 
@@ -119,7 +123,7 @@ Open the downloaded file on the phone and allow your browser to install apps whe
 
 ## Privacy
 
-There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to look for new models there, and to get new versions of itself. You can turn the last two off. Connectors go online too, once you connect them: what you ask Claude goes to Anthropic, and requests to a service go to that service. A remote GPU gets what you type, the files it needs to read and the chat so far, through a Cloudflare tunnel to the computer it runs on. Sign-ins are stored encrypted for your Windows account. The local server only accepts connections from your own PC and needs a key, unless you let other devices in or switch on the address for Ollama programs, which has no key but turns away websites and other devices. The Android app downloads its models from Hugging Face. Chats and pictures stay on the phone, and only a remote GPU sees what you write to it. Dictation on the phone uses the phone's own service, which may go online.
+There is no account and no tracking. Lumus goes online to download models from Hugging Face and engines from GitHub and PyPI, to look for new models there, and to get new versions of itself. You can turn the last two off. Connectors go online too, once you connect them: what you ask Claude goes to Anthropic, and requests to a service go to that service. A remote GPU gets what you type, the files it needs to read and the chat so far, through a Cloudflare tunnel to the computer it runs on. Sign-ins are stored encrypted for your Windows account. The local server only accepts connections from your own PC and needs a key, unless you let other devices in or switch on the address for Ollama programs, which has no key but turns away websites and other devices. The Android app downloads its models from Hugging Face. Chats and pictures stay on the phone, and only a remote GPU sees what you write to it. Dictation on the phone uses the phone's own service, which may go online. With an ElevenLabs voice, the text that is read aloud goes to ElevenLabs. Your key for it is stored encrypted on the phone.
 
 Everything is kept in `%LOCALAPPDATA%\Lumus`.
 

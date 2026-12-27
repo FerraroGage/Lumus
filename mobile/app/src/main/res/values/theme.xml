@@ -1,11 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="back">#faf7f0</color>
+    <color name="card">#fffdf8</color>
+    <color name="text">#2b241c</color>
+    <color name="muted">#6b5f50</color>
+    <color name="clay">#a94e2c</color>
+    <color name="on_clay">#fffaf2</color>
     <bool name="light">true</bool>
     <style name="Lumus" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/back</item>
         <item name="android:statusBarColor">@color/back</item>
         <item name="android:colorAccent">#a94e2c</item>
         <item name="android:windowLightStatusBar">@bool/light</item>
+    </style>
+    <style name="Assist" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
     </style>
 </resources>

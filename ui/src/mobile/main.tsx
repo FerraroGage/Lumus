@@ -1,7 +1,7 @@
 import { NOTEBOOK } from "../notebook";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { batch, computed, signal } from "@preact/signals";
+import { batch, computed, effect, signal } from "@preact/signals";
 import "../style.css";
 import "./mobile.css";
 import { Icon, Mark, type IconName } from "../icons";
@@ -389,6 +389,91 @@ function Pictures() {
   );
 }
 
+/** Lumus as the assistant of the phone, behind the power button. */
+function Assistant() {
+  const [held, setHeld] = useState(() => local.phone!.assistant());
+  useEffect(() => {
+    const f = () => setHeld(local.phone!.assistant());
+    document.addEventListener("visibilitychange", f);
+    return () => document.removeEventListener("visibilitychange", f);
+  }, []);
+  const m = local.using("chat");
+  return (
+    <>
+      <h2>Phone assistant</h2>
+      <p>{held ? "Lumus is the assistant of this phone. Hold the power button or swipe up from a bottom corner, then speak." : "Lumus can take the place of the phone's assistant. It then opens when you hold the power button or swipe up from a bottom corner."}</p>
+      <p>{m ? `${m.name} answers, on this phone.` : "It needs a chat model on this phone. Get one under Models."} Timers, alarms, the flashlight and opening apps work without a model, in English.</p>
+      <div class="ways">
+        <button type="button" class={`btn small${held ? "" : " primary"}`} onClick={() => local.phone!.assistantSettings()}>{held ? "Change assistant" : "Make Lumus the assistant"}</button>
+        <button type="button" class="btn small" onClick={() => local.phone!.assistantTry()}>Try it</button>
+      </div>
+      <p class="hint">Android opens its settings. Tap Digital assistant app there and pick Lumus. If the power button shows the power menu instead, change it in Android under System, Gestures, Press and hold power button. A locked phone has to be unlocked first, and a wake word such as "Hey Google" does not open Lumus.</p>
+    </>
+  );
+}
+
+/** The phone's own voice, or one from the person's ElevenLabs account. */
+function Voices() {
+  const state = () => JSON.parse(local.phone!.voice()) as { key: boolean; id: string; name: string };
+  const [now, setNow] = useState(state);
+  const [list, setList] = useState<local.Speaker[] | null>(null);
+  const [key, setKey] = useState("");
+  const [wait, setWait] = useState(false);
+  const [err, setErr] = useState("");
+  const load = (k: string) => { setErr(""); setWait(true); local.phone!.voices(k); };
+  useEffect(() => {
+    const f = (e: local.Event) => {
+      if (e.type !== "voices") return;
+      setWait(false);
+      setNow(state());
+      if (e.error) return setErr(e.error);
+      setKey("");
+      setList(e.list ?? []);
+    };
+    local.others.add(f);
+    if (now.key) load("");
+    return () => void local.others.delete(f);
+  }, []);
+  const use = (id: string) => { local.phone!.voiceUse(id, list?.find((v) => v.id === id)?.name ?? ""); setNow(state()); };
+  const own = list?.filter((v) => v.own) ?? [], rest = list?.filter((v) => !v.own) ?? [];
+  const test = "Hello, this is how I sound when I read your answers.";
+  return (
+    <>
+      <h2>Voice</h2>
+      {now.key ? (
+        <>
+          <label class="field">Voice for reading aloud and for the assistant
+            <select value={now.id} onChange={(e) => use(e.currentTarget.value)}>
+              <option value="">The phone's own voice</option>
+              {now.id && !list?.some((v) => v.id === now.id) && <option value={now.id}>{now.name}</option>}
+              {own.length > 0 && <optgroup label="Your voices">{own.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</optgroup>}
+              {rest.length > 0 && <optgroup label="Made by ElevenLabs">{rest.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</optgroup>}
+            </select>
+          </label>
+          {wait && <p class="hint" role="status">Looking for your voices</p>}
+          <div class="ways">
+            <button type="button" class="btn small" onClick={() => read(test)}>{reading.value === test ? "Stop" : "Hear it"}</button>
+            <button type="button" class="btn small" disabled={wait} onClick={() => load("")}>Look for new voices</button>
+            <button type="button" class="btn small quiet" onClick={() => { if (!confirm("Remove the ElevenLabs key from this phone?")) return; local.phone!.voiceForget(); setList(null); setErr(""); setNow(state()); }}>Remove key</button>
+          </div>
+          <p class="hint">Make or clone voices at <a href="https://elevenlabs.io/app/voice-lab">elevenlabs.io</a> and they show up here. Only clone a voice with the permission of the person it belongs to.</p>
+        </>
+      ) : (
+        <>
+          <p>Lumus reads with the phone's own voice. With an ElevenLabs account it can use a voice you made or cloned there.</p>
+          <form class="key-phone" onSubmit={(e) => { e.preventDefault(); load(key); }}>
+            <input type="password" aria-label="ElevenLabs API key" placeholder="ElevenLabs API key" autocomplete="off" autocapitalize="off" spellcheck={false} value={key} onInput={(e) => setKey(e.currentTarget.value)} />
+            <button type="submit" class="btn" disabled={wait || !key.trim()}>{wait ? "Checking" : "Save"}</button>
+          </form>
+          <p class="hint">Make a key under <a href="https://elevenlabs.io/app/settings/api-keys">API keys</a> with access to Text to Speech and to reading Voices. It is stored encrypted on this phone.</p>
+        </>
+      )}
+      {err && <p class="err" role="alert">{err}</p>}
+      <p class="hint">With an ElevenLabs voice, the text that is read aloud goes to ElevenLabs and uses up your credits there. Without internet or credits the phone's own voice reads.</p>
+    </>
+  );
+}
+
 function Settings() {
   return (
     <Page title="Settings">
@@ -400,10 +485,12 @@ function Settings() {
           <DataSwitch />
           <label class="tick-phone"><input type="checkbox" checked={graphics.value} onChange={(e) => { graphics.value = e.currentTarget.checked; localStorage.setItem("graphics", graphics.value ? "1" : "0"); local.phone!.run(JSON.stringify({ do: "graphics" })); }} />Use the graphics chip where it works</label>
           <p class="hint">Faster on many phones. If the chip fails with a model, Lumus uses the processor for it from then on. Switch this off and on to try the chip again.</p>
+          <Assistant />
+          <Voices />
         </>
       )}
       <h2>Privacy</h2>
-      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and reading aloud use what is built into Android, which may go online for some languages.</p>
+      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and the phone's own voice are built into Android and may go online for some languages. What an ElevenLabs voice reads goes to ElevenLabs.</p>
       <h2>Only on a computer</h2>
       <p>Videos, connectors and changing project files need Lumus for Windows. No phone has the memory for the video models.</p>
       <h2>Made with</h2>
@@ -581,7 +668,8 @@ function Talk() {
 function App() {
   useEffect(() => {
     void load().then((l) => {
-      chats.value = l;
+      // A talk with the assistant may have come in before the stored chats.
+      chats.value = [...chats.value.filter((c) => !l.some((x) => x.id === c.id)), ...l];
       // Answers go on while the app is closed.
       for (const c of l) if (c.job) void collect({ ...c, messages: c.messages.at(-1)?.role === "assistant" ? c.messages.slice(0, -1) : c.messages }, false);
     }, () => tell("Your chats could not be opened."));
@@ -619,6 +707,14 @@ function App() {
 }
 
 window.lumusLink = (l) => (linking.value = l);
+/** Goes on here with what was said to the assistant. */
+window.lumusTalk = (turns) => {
+  if (!turns.length) return;
+  const c: Chat = { id: newId(), title: turns[0].text.slice(0, 48), updated: Date.now(), messages: turns.map((t) => ({ role: t.user ? "user" : "assistant", text: t.text })) };
+  batch(() => { current.value = c; view.value = "talk"; drawer.value = false; linking.value = null; });
+  put(c);
+};
+if (local.able) effect(() => { void graphics.value; local.assist(local.using("chat"), rules.value); });
 window.lumusBack = () => {
   if (drawer.value) drawer.value = false;
   else if (linking.value !== null && (conn.value || local.able)) linking.value = null;

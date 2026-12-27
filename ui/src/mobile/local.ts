@@ -23,7 +23,10 @@ export type Event =
   | { type: "end"; job: string; error?: string; text?: string; thinking?: string; cut?: boolean; speed?: number; graphics?: boolean; made?: string; millis?: number }
   | { type: "gone"; job: string }
   | { type: "heard" | "trouble"; text: string }
-  | { type: "quiet"; ok: boolean };
+  | { type: "quiet"; ok: boolean }
+  | { type: "voices"; list?: Speaker[]; error?: string };
+/** A voice in the ElevenLabs account of the person. */
+export interface Speaker { id: string; name: string; own: boolean }
 
 declare global {
   interface Window {
@@ -33,9 +36,12 @@ declare global {
       get(name: string, url: string, size: number, sha: string, title: string, anyNetwork: boolean): void;
       drop(name: string): void; run(json: string): void; forget(name: string): void; keep(name: string, share: boolean): boolean;
       speak(text: string): void; hush(): void; listen(): void; preview(html: string): void;
+      voice(): string; voiceUse(id: string, name: string): void; voiceForget(): void; voices(key: string): void;
+      assist(json: string): void; assistant(): boolean; assistantSettings(): void; assistantTry(): void;
     };
     lumusLink?: (link: string) => void;
     lumusBack?: () => boolean;
+    lumusTalk?: (turns: { user: boolean; text: string }[]) => void;
     lumusEvent?: (e: Event) => void;
   }
 }
@@ -217,6 +223,10 @@ export function draw(job: string, m: Model, prompt: string, on: (e: Event) => vo
   const seed = Math.floor(Math.random() * 2 ** 31);
   return follow(job, on, stop, { do: "draw", job, kind: { text, picture, pixels: TINY.name, filling: m.filling, steps: m.steps }, prompt, seed });
 }
+
+/** Tells the assistant which model and instructions to use, as it runs without this page. */
+export const assist = (m: Model | undefined, rules: string) =>
+  phone!.assist(JSON.stringify({ model: m ? { file: m.files[0].name, sees: !!m.sees, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0" } : null, rules }));
 
 /** What to draw, when a message asks for a picture. */
 export function wish(text: string): string | null {
