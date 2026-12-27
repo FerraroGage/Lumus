@@ -8,9 +8,10 @@ import { Icon, Mark, type IconName } from "../icons";
 import { render as markdown } from "../markdown";
 import { cancel, follow, info, messages, parseLink, Refused, start, type Said } from "./client";
 import * as local from "./local";
+import * as profiles from "./profiles";
 import { chats as load, drop, keep, newId, save, saved, type Chat } from "./store";
 
-type View = "talk" | "models" | "pictures" | "settings";
+type View = "talk" | "models" | "pictures" | "settings" | "profiles";
 const conn = signal(saved());
 const up = signal<"yes" | "no" | "looking">("looking");
 const chats = signal<Chat[]>([]);
@@ -103,7 +104,7 @@ async function collect(c: Chat, first: boolean) {
   let problem = "";
   try {
     if (!m) {
-      if (first) await start(g!.link, job, { messages: messages(asked, g!.info, rules.value), chat_template_kwargs: { enable_thinking: think.value } }, stop.signal);
+      if (first) await start(g!.link, job, { messages: messages(asked, g!.info, rules.value, profiles.of(c.as)), chat_template_kwargs: { enable_thinking: think.value } }, stop.signal);
       const r = await follow(g!.link, job, show, stop.signal);
       last = { role: "assistant", text: r.text, thinking: r.thinking };
       if (r.cut) problem = "The answer got too long and was cut off.";
@@ -114,7 +115,7 @@ async function collect(c: Chat, first: boolean) {
       const r = await (first ? local.draw(job, m, prompt, hear, stop.signal) : local.again(job, hear, stop.signal));
       if (r.made) last = { role: "assistant", text: prompt, made: r.made };
     } else {
-      const r = await (first ? local.say(job, m, asked, rules.value, think.value, hear, stop.signal) : local.again(job, hear, stop.signal));
+      const r = await (first ? local.say(job, m, asked, profiles.of(c.as), rules.value, think.value, hear, stop.signal) : local.again(job, hear, stop.signal));
       if (r.text || r.thinking) last = { role: "assistant", text: r.text ?? "", thinking: r.thinking };
       if (r.speed) local.measured(m.id, r.speed);
       if (r.cut) problem = "The answer got too long and was cut off.";
@@ -162,6 +163,7 @@ function send(text: string, image?: string): boolean {
     id: old?.id ?? newId(),
     title: old?.title ?? (text.trim().split("\n")[0].slice(0, 48) || "Picture"),
     updated: Date.now(),
+    as: old ? old.as : profiles.active().id,
     messages: [...(old?.messages ?? []), { role: "user", text: text.trim(), image }],
     job: newId(),
     on,
@@ -416,7 +418,7 @@ function Assistant() {
 function Voices() {
   const state = () => JSON.parse(local.phone!.voice()) as { key: boolean; id: string; name: string };
   const [now, setNow] = useState(state);
-  const [list, setList] = useState<local.Speaker[] | null>(null);
+  const list = local.speakers.value;
   const [key, setKey] = useState("");
   const [wait, setWait] = useState(false);
   const [err, setErr] = useState("");
@@ -428,7 +430,6 @@ function Voices() {
       setNow(state());
       if (e.error) return setErr(e.error);
       setKey("");
-      setList(e.list ?? []);
     };
     local.others.add(f);
     if (now.key) load("");
@@ -454,7 +455,7 @@ function Voices() {
           <div class="ways">
             <button type="button" class="btn small" onClick={() => read(test)}>{reading.value === test ? "Stop" : "Hear it"}</button>
             <button type="button" class="btn small" disabled={wait} onClick={() => load("")}>Look for new voices</button>
-            <button type="button" class="btn small quiet" onClick={() => { if (!confirm("Remove the ElevenLabs key from this phone?")) return; local.phone!.voiceForget(); setList(null); setErr(""); setNow(state()); }}>Remove key</button>
+            <button type="button" class="btn small quiet" onClick={() => { if (!confirm("Remove the ElevenLabs key from this phone?")) return; local.phone!.voiceForget(); local.speakers.value = null; setErr(""); setNow(state()); }}>Remove key</button>
           </div>
           <p class="hint">Make or clone voices at <a href="https://elevenlabs.io/app/voice-lab">elevenlabs.io</a> and they show up here. Only clone a voice with the permission of the person it belongs to.</p>
         </>
@@ -499,9 +500,76 @@ function Settings() {
   );
 }
 
+/** Who is being made or changed. */
+const editing = signal<profiles.Profile | null>(null);
+
+function Editor({ first }: { first: profiles.Profile }) {
+  const [p, setP] = useState(first);
+  const old = profiles.all().some((x) => x.id === p.id);
+  const eleven = (JSON.parse(local.phone!.voice()) as { key: boolean }).key;
+  const list = local.speakers.value;
+  useEffect(() => { if (eleven && !local.speakers.value) local.phone!.voices(""); }, []);
+  const ok = p.name.trim() && p.text.trim();
+  const sample = `Hello, I am ${p.name.trim() || "here"}. How are you today?`;
+  return (
+    <form class="profile-edit" onSubmit={(e) => { e.preventDefault(); if (!ok) return; profiles.put({ ...p, name: p.name.trim(), text: p.text.trim() }); editing.value = null; }}>
+      <label class="field">Name
+        <input type="text" maxLength={40} value={p.name} onInput={(e) => setP({ ...p, name: e.currentTarget.value })} />
+      </label>
+      <label class="field">Who they are and how they talk
+        <textarea rows={8} maxLength={2000} placeholder="For example: You are a patient chef who explains one step at a time." value={p.text} onInput={(e) => setP({ ...p, text: e.currentTarget.value })} />
+      </label>
+      <label class="field">Voice
+        <select value={p.voice} onChange={(e) => { const id = e.currentTarget.value; setP({ ...p, voice: id, voiceName: list?.find((v) => v.id === id)?.name ?? p.voiceName }); }}>
+          <option value="">The one from Settings</option>
+          <option value="phone">The phone's own voice</option>
+          {p.voice && p.voice !== "phone" && !list?.some((v) => v.id === p.voice) && <option value={p.voice}>{p.voiceName ?? "ElevenLabs voice"}</option>}
+          {eleven && list?.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+        </select>
+      </label>
+      {!eleven && <p class="hint">Add an ElevenLabs key under Settings to give each profile its own voice.</p>}
+      <div class="ways">
+        <button type="submit" class="btn small primary" disabled={!ok}>Save</button>
+        <button type="button" class="btn small" onClick={() => read(sample, p.voice)}>{reading.value === sample ? "Stop" : "Hear voice"}</button>
+        <button type="button" class="btn small quiet" onClick={() => (editing.value = null)}>Cancel</button>
+        {old && <button type="button" class="btn small quiet" onClick={() => { if (!confirm(`Delete ${first.name}? Your chats stay.`)) return; profiles.drop(p.id); editing.value = null; }}>Delete</button>}
+      </div>
+    </form>
+  );
+}
+
+function Profiles() {
+  const e = editing.value;
+  if (e) return <Page title={e.name || "New profile"}><Editor key={e.id} first={e} /></Page>;
+  const now = profiles.active();
+  return (
+    <Page title="Profiles">
+      <p>Pick who you talk to. New chats and the phone assistant use the same one, and older chats stay with whoever they began with.</p>
+      {profiles.all().map((p) => (
+        <article class={`model-phone${p.id === now.id ? " on" : ""}`} key={p.id}>
+          <header><b>{p.name}</b></header>
+          <p class="about">{p.text || "The usual helper, without a role."}</p>
+          <div class="ways">
+            {p.id === now.id ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => profiles.use(p.id)}>Use</button>}
+            {p.id === now.id && <button type="button" class="btn small" onClick={() => batch(() => { current.value = null; view.value = "talk"; })}>New chat</button>}
+            {p.id !== profiles.LUMUS.id && <button type="button" class="btn small quiet" onClick={() => (editing.value = p)}>Edit</button>}
+          </div>
+        </article>
+      ))}
+      <h2>Make a profile</h2>
+      <p>Start from one of these and change what you like, or start with an empty one.</p>
+      <div class="ways">
+        {profiles.PRESETS.map((x) => <button type="button" class="btn small" key={x.label} onClick={() => (editing.value = profiles.blank(x))}>{x.label}</button>)}
+        <button type="button" class="btn small primary" onClick={() => (editing.value = profiles.blank())}>Empty profile</button>
+      </div>
+      <p class="hint">Profiles stay on this phone. They play a role and are always an AI. Small models forget their role sooner than big ones.</p>
+    </Page>
+  );
+}
+
 function Drawer() {
   const w = who.value;
-  const go = (v: View) => batch(() => { view.value = v; drawer.value = false; });
+  const go = (v: View) => batch(() => { view.value = v; drawer.value = false; editing.value = null; });
   return (
     <div class="drawer-back" onClick={(e) => e.target === e.currentTarget && (drawer.value = false)}>
       <aside class="drawer" aria-label="Chats">
@@ -529,6 +597,7 @@ function Drawer() {
               <button type="button" onClick={() => { save(null); batch(() => { conn.value = null; drawer.value = false; }); }}><Icon name="x" /><span>Disconnect</span></button>
             </>
           )}
+          {local.able && <button type="button" onClick={() => go("profiles")}><Icon name="chat" /><span>Profiles<small>{profiles.active().name}</small></span></button>}
           <button type="button" onClick={() => go("settings")}><Icon name="settings" /><span>Settings</span></button>
         </footer>
       </aside>
@@ -541,13 +610,13 @@ function Saving({ name }: { name: string }) {
   return <><Button icon="down" label="Save to gallery" onClick={() => put(false)} /><Button icon="share" label="Share" onClick={() => put(true)} /></>;
 }
 
-function read(text: string) {
+function read(text: string, voice = "") {
   if (reading.value === text) return local.phone!.hush();
   reading.value = text;
-  local.phone!.speak(local.spoken(text));
+  local.phone!.speak(local.spoken(text), voice);
 }
 
-function Bubble({ m, busy, retry }: { m: Said; busy: boolean; retry?: () => void }) {
+function Bubble({ m, busy, retry, voice }: { m: Said; busy: boolean; retry?: () => void; voice: string }) {
   const html = useMemo(() => (m.role === "assistant" && !m.made ? markdown(m.text) : ""), [m.text, m.made]);
   const page = useMemo(() => (busy || m.role === "user" || !local.able ? null : local.pageIn(m.text)), [busy, m.text]);
   if (m.role === "user") return <div class="you">{m.image && <img src={m.image} alt="Attached picture" />}{m.text && <p class="selectable">{m.text}</p>}</div>;
@@ -565,7 +634,7 @@ function Bubble({ m, busy, retry }: { m: Said; busy: boolean; retry?: () => void
       {!busy && (
         <div class="tools">
           <Button icon="copy" label="Copy answer" onClick={() => copy(m.text)} />
-          {local.able && m.text && <Button icon={reading.value === m.text ? "stop" : "speech"} label={reading.value === m.text ? "Stop reading" : "Read aloud"} onClick={() => read(m.text)} />}
+          {local.able && m.text && <Button icon={reading.value === m.text ? "stop" : "speech"} label={reading.value === m.text ? "Stop reading" : "Read aloud"} onClick={() => read(m.text, voice)} />}
           {retry && <Button icon="retry" label="Try again" onClick={retry} />}
         </div>
       )}
@@ -645,18 +714,20 @@ function Talk() {
   const last = c?.messages.at(-1);
   const w = who.value;
   const lost = !!w?.far && up.value === "no";
+  const as = c ? profiles.of(c.as) : profiles.active();
+  const role = as.id !== profiles.LUMUS.id;
   return (
     <div class="talk-phone">
       <header class="top">
         <Button icon="menu" label="Menu" onClick={() => (drawer.value = true)} />
-        <div><b>{c?.title ?? "New chat"}</b><small>{lost ? "Not connected" : w ? `${w.name}${w.here ? ", on this phone" : ""}` : painter.value?.name}</small></div>
+        <div><b>{c?.title ?? "New chat"}</b><small>{role && `${as.name}, `}{lost ? "Not connected" : w ? `${w.name}${w.here ? ", on this phone" : ""}` : painter.value?.name}</small></div>
         <Button icon="plus" label="New chat" onClick={() => (current.value = null)} />
       </header>
       {lost && <button type="button" class="lost" onClick={() => (linking.value = "")}>The GPU does not answer. Tap to connect with a new link{local.mine.value.some((m) => m.job === "chat") ? ", or pick a model on this phone under Models" : ""}.</button>}
       <div class="list-phone" ref={list} onScroll={(e) => { const l = e.currentTarget; stick.current = l.scrollHeight - l.scrollTop - l.clientHeight < 60; }}
         onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-copy]"); if (b) copy(b.closest(".code")?.querySelector("code")?.textContent ?? ""); }}>
-        {!c && <div class="hello"><Mark size={96} /><h1>What do you need?</h1></div>}
-        {c?.messages.map((m, i) => <Bubble key={i} m={m} busy={busy && i === c.messages.length - 1} retry={i === c.messages.length - 1 && m.role === "assistant" ? () => again(c) : undefined} />)}
+        {!c && <div class="hello"><Mark size={96} /><h1>{role ? `Talk to ${as.name}` : "What do you need?"}</h1></div>}
+        {c?.messages.map((m, i) => <Bubble key={i} m={m} voice={as.voice} busy={busy && i === c.messages.length - 1} retry={i === c.messages.length - 1 && m.role === "assistant" ? () => again(c) : undefined} />)}
         {busy && last?.role === "user" && <p class="waiting" role="status"><Mark size={26} lit /> {steps.value[c.id] ?? "Waiting for the first words"}</p>}
         {c && !busy && last?.role === "user" && <button type="button" class="btn" onClick={() => again(c)}><Icon name="retry" />Try again</button>}
       </div>
@@ -678,6 +749,7 @@ function App() {
     const hear = (e: local.Event) => {
       if (e.type === "trouble") tell(e.text);
       if (e.type === "quiet") reading.value = null;
+      if (e.type === "voices" && e.list) local.speakers.value = e.list;
     };
     local.others.add(hear);
     const back = () => {
@@ -698,6 +770,7 @@ function App() {
         : v === "models" && local.able ? <Models />
         : v === "pictures" ? <Pictures />
         : v === "settings" ? <Settings />
+        : v === "profiles" && local.able ? <Profiles />
         : ready ? <Talk />
         : local.able ? <Welcome /> : <Connect given="" />}
       {drawer.value && <Drawer />}
@@ -708,16 +781,17 @@ function App() {
 
 window.lumusLink = (l) => (linking.value = l);
 /** Goes on here with what was said to the assistant. */
-window.lumusTalk = (turns) => {
+window.lumusTalk = (turns, as) => {
   if (!turns.length) return;
-  const c: Chat = { id: newId(), title: turns[0].text.slice(0, 48), updated: Date.now(), messages: turns.map((t) => ({ role: t.user ? "user" : "assistant", text: t.text })) };
+  const c: Chat = { id: newId(), title: turns[0].text.slice(0, 48), updated: Date.now(), as, messages: turns.map((t) => ({ role: t.user ? "user" : "assistant", text: t.text })) };
   batch(() => { current.value = c; view.value = "talk"; drawer.value = false; linking.value = null; });
   put(c);
 };
-if (local.able) effect(() => { void graphics.value; local.assist(local.using("chat"), rules.value); });
+if (local.able) effect(() => { void graphics.value; local.assist(local.using("chat"), profiles.active(), rules.value); });
 window.lumusBack = () => {
   if (drawer.value) drawer.value = false;
   else if (linking.value !== null && (conn.value || local.able)) linking.value = null;
+  else if (view.value === "profiles" && editing.value) editing.value = null;
   else if (view.value !== "talk") view.value = "talk";
   else if (current.value) current.value = null;
   else return false;

@@ -94,6 +94,7 @@ If a model does not load on both cards, Lumus uses the main one.
 - draw pictures: write "draw ..." or press Draw. They are kept under Pictures, and you can save or share them
 - read answers aloud and take dictation, with what is built into the phone
 - be the assistant of the phone: hold the power button, speak, and hear the answer. It also sets timers and alarms, switches the flashlight and opens apps, in English
+- keep profiles, such as a butler or a coach, each with its own manner and voice
 - read with a voice from your own ElevenLabs account
 - chat with the same remote GPU as the PC, for bigger models
 

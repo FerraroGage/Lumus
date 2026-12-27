@@ -176,7 +176,7 @@ public class MainActivity extends Activity {
     private void hand() {
         if (!ready) return;
         if (AssistActivity.handed != null) {
-            web.evaluateJavascript("lumusTalk(" + AssistActivity.handed + ")", null);
+            web.evaluateJavascript("lumusTalk(" + AssistActivity.handed + "," + JSONObject.quote(AssistActivity.with) + ")", null);
             AssistActivity.handed = null;
         }
         if (link == null) return;
@@ -376,8 +376,8 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void speak(String text) {
-            runOnUiThread(() -> voice.say(text));
+        public void speak(String text, String as) {
+            runOnUiThread(() -> voice.say(text, as));
         }
 
         @JavascriptInterface

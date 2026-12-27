@@ -1,3 +1,4 @@
+import { LUMUS, system, type Profile } from "./profiles";
 /** Talks to remote/lumus_remote.py. An answer is collected in pieces, because the tunnel in
  *  between does not pass on streams and a phone drops its connection when the screen goes off. */
 
@@ -132,7 +133,7 @@ export const drawn = (m: Said) => (m.made ? `(You drew this picture: ${m.text})`
 const SYSTEM = "You are Lumus, a helpful assistant in a phone app. Answer clearly and to the point, in the language of the user. Use Markdown where it helps.";
 
 /** The newest messages that fit in what the model can read, leaving a quarter for the answer. */
-export function messages(all: Said[], i: Info, rules = "") {
+export function messages(all: Said[], i: Info, rules = "", as: Profile = LUMUS) {
   let room = i.context * 0.75 - 200;
   const out: object[] = [];
   for (let n = all.length - 1; n >= 0; n--) {
@@ -145,5 +146,5 @@ export function messages(all: Said[], i: Info, rules = "") {
   }
   // Chat templates expect the user to speak first.
   while (out.length > 1 && (out[0] as Said).role !== "user") out.shift();
-  return [{ role: "system", content: rules ? `${SYSTEM}\n\n${rules}` : SYSTEM }, ...out];
+  return [{ role: "system", content: system(SYSTEM, as, rules) }, ...out];
 }

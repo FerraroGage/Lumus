@@ -54,11 +54,11 @@ import org.json.JSONObject;
 
 /** The sheet Android opens for the assistant: it listens, asks the chat model on this phone and answers aloud. */
 public class AssistActivity extends Activity implements Voice.Ear {
-    private static final String SYSTEM = "You are Lumus, the voice assistant on a phone. Your answers are read aloud, so use one to three short sentences in plain words, without lists, Markdown, code or emoji. "
+    private static final String SYSTEM = "the voice assistant on a phone. Your answers are read aloud, so use one to three short sentences in plain words, without lists, Markdown, code or emoji. "
             + "Answer in the language of the user. You have no internet and cannot see the screen. You cannot send messages, make calls or change anything on the phone, so never say that you did. "
             + "Say so when you do not know something.";
     /** What was said here, for the app to go on with. Only this process can fill it. */
-    static String handed;
+    static String handed, with;
 
     private enum State { QUIET, LISTENING, THINKING, SPEAKING }
 
@@ -68,7 +68,7 @@ public class AssistActivity extends Activity implements Voice.Ear {
     private State state = State.QUIET;
     private Voice voice;
     private Shelf shelf;
-    private String now = "";
+    private String now = "", as = "";
     private final JSONArray turns = new JSONArray();
     private SpeechRecognizer recognizer;
     /** Goes up with every new question, so that late news about older ones is ignored. */
@@ -108,6 +108,7 @@ public class AssistActivity extends Activity implements Voice.Ear {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         shelf = new Shelf(this);
+        as = config().optString("voice");
         voice = new Voice(this, this);
         // Stays the same while the sheet is open: a new one would make the model read everything again.
         now = new SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(new Date());
@@ -313,7 +314,7 @@ public class AssistActivity extends Activity implements Voice.Ear {
     private void speak(String text) {
         answer.setText(text);
         show(State.SPEAKING, R.string.assist_speaking);
-        voice.say(text);
+        voice.say(text, as);
     }
 
     // What the phone does itself
@@ -437,9 +438,9 @@ public class AssistActivity extends Activity implements Voice.Ear {
                 speak(none);
                 return;
             }
-            String rules = config.optString("rules");
+            String rules = config.optString("rules"), persona = config.optString("persona");
             asked = new JSONObject().put("do", "say").put("model", m).put("think", false)
-                    .put("system", SYSTEM + " It is " + now + "." + (rules.isEmpty() ? "" : "\n\n" + rules))
+                    .put("system", "You are " + config.optString("name", "Lumus") + ", " + SYSTEM + " It is " + now + "." + (persona.isEmpty() ? "" : "\n\n" + persona) + (rules.isEmpty() ? "" : "\n\n" + rules))
                     .put("turns", latest());
         } catch (JSONException e) {
             throw new IllegalStateException(e);
@@ -464,7 +465,7 @@ public class AssistActivity extends Activity implements Voice.Ear {
         job = UUID.randomUUID().toString();
         said = "";
         sentences = new Sentences();
-        voice.begin();
+        voice.begin(as);
         try {
             pass(new JSONObject(asked.toString()).put("job", job));
         } catch (JSONException e) {
@@ -622,6 +623,7 @@ public class AssistActivity extends Activity implements Voice.Ear {
         more = round(R.drawable.ic_chat, R.string.assist_more, 48, R.color.card, R.color.muted, v -> {
             halt();
             handed = turns.toString();
+            with = config().optString("as");
             startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             finish();
         });

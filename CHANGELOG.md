@@ -7,6 +7,7 @@ Only the Android app is new. The Windows app is the same as 1.4.0.
 - Lumus can be the assistant of your Android phone. Hold the power button or swipe up from a corner, speak, and the chat model on the phone answers aloud. Pick it in Settings, under Phone assistant
 - The assistant sets timers and alarms, switches the flashlight and opens apps, when asked in English
 - Keep talking, or go on with the same chat in the app
+- Profiles: talk to a butler, a coach, a study helper or anyone you make up. Each has a name, a manner and a voice, and the assistant uses the one you pick
 - Reading aloud can use a voice from your own ElevenLabs account, one you cloned too. The text it reads then goes to ElevenLabs. Without internet or credits the phone's own voice reads
 
 Not tested yet: all of this on a real phone, and ElevenLabs with a real account.

@@ -1,3 +1,4 @@
+import { persona, system, type Profile } from "./profiles";
 import { computed, signal } from "@preact/signals";
 import { drawn, type Said } from "./client";
 
@@ -35,13 +36,13 @@ declare global {
       specs(): string; shelf(): string;
       get(name: string, url: string, size: number, sha: string, title: string, anyNetwork: boolean): void;
       drop(name: string): void; run(json: string): void; forget(name: string): void; keep(name: string, share: boolean): boolean;
-      speak(text: string): void; hush(): void; listen(): void; preview(html: string): void;
+      speak(text: string, voice: string): void; hush(): void; listen(): void; preview(html: string): void;
       voice(): string; voiceUse(id: string, name: string): void; voiceForget(): void; voices(key: string): void;
       assist(json: string): void; assistant(): boolean; assistantSettings(): void; assistantTry(): void;
     };
     lumusLink?: (link: string) => void;
     lumusBack?: () => boolean;
-    lumusTalk?: (turns: { user: boolean; text: string }[]) => void;
+    lumusTalk?: (turns: { user: boolean; text: string }[], as: string) => void;
     lumusEvent?: (e: Event) => void;
   }
 }
@@ -214,8 +215,8 @@ export function turns(all: Said[], sees: boolean) {
   return out;
 }
 
-export const say = (job: string, m: Model, all: Said[], rules: string, think: boolean, on: (e: Event) => void, stop: AbortSignal) =>
-  follow(job, on, stop, { do: "say", job, model: { file: m.files[0].name, sees: !!m.sees, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0" }, system: rules ? `${SYSTEM}\n\n${rules}` : SYSTEM, turns: turns(all, !!m.sees), think: think && !!m.thinks });
+export const say = (job: string, m: Model, all: Said[], as: Profile, rules: string, think: boolean, on: (e: Event) => void, stop: AbortSignal) =>
+  follow(job, on, stop, { do: "say", job, model: { file: m.files[0].name, sees: !!m.sees, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0" }, system: system(SYSTEM, as, rules), turns: turns(all, !!m.sees), think: think && !!m.thinks });
 /** Goes on listening to work that was begun before the page was opened anew. */
 export const again = (job: string, on: (e: Event) => void, stop: AbortSignal) => follow(job, on, stop, { do: "look", job });
 export function draw(job: string, m: Model, prompt: string, on: (e: Event) => void, stop: AbortSignal) {
@@ -224,9 +225,12 @@ export function draw(job: string, m: Model, prompt: string, on: (e: Event) => vo
   return follow(job, on, stop, { do: "draw", job, kind: { text, picture, pixels: TINY.name, filling: m.filling, steps: m.steps }, prompt, seed });
 }
 
+/** The voices of the ElevenLabs account, once they were asked for. */
+export const speakers = signal<Speaker[] | null>(null);
+
 /** Tells the assistant which model and instructions to use, as it runs without this page. */
-export const assist = (m: Model | undefined, rules: string) =>
-  phone!.assist(JSON.stringify({ model: m ? { file: m.files[0].name, sees: !!m.sees, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0" } : null, rules }));
+export const assist = (m: Model | undefined, as: Profile, rules: string) =>
+  phone!.assist(JSON.stringify({ model: m ? { file: m.files[0].name, sees: !!m.sees, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0" } : null, as: as.id, name: as.name, persona: persona(as), voice: as.voice, rules }));
 
 /** What to draw, when a message asks for a picture. */
 export function wish(text: string): string | null {

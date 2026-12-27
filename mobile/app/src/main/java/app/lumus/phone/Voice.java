@@ -61,18 +61,19 @@ final class Voice {
         audio = context.getSystemService(AudioManager.class);
     }
 
-    void say(String text) {
-        begin();
+    void say(String text, String as) {
+        begin(as);
         for (String s : Sentences.pieces(text)) add(s);
         finish();
     }
 
-    void begin() {
+    /** With a voice of ElevenLabs, "phone" for the phone's own, or nothing for the one from the settings. */
+    void begin(String as) {
         silence();
         open = true;
         all = false;
         before = "";
-        voice = eleven.voice();
+        voice = as.isEmpty() ? eleven.voice() : eleven.hasKey() && as.matches("[A-Za-z0-9]{8,64}") ? as : null;
         audio.requestAudioFocus(focus);
     }
 
