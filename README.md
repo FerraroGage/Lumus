@@ -138,7 +138,7 @@ cargo test -p lumus-core
 cargo test --manifest-path installer/Cargo.toml
 ```
 
-The Android app needs Java 25, Gradle 8.14 and the Android SDK:
+The Android app needs Java 25, Gradle 8.14.9 and the Android SDK:
 
 ```bash
 cd ui && npm ci && npm run build:mobile

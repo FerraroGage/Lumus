@@ -92,7 +92,7 @@ jobs:
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.14.3
+          gradle-version: 8.14.9
       - run: python3 scripts/notebook.py --check
       - run: npm ci && npm run build:mobile
         working-directory: ui
