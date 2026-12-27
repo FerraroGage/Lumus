@@ -283,6 +283,7 @@ public class ModelService extends Service {
             if (!safe && !mark.delete()) Log.w(TAG, "mark stays");
             chip = w.chip;
             loaded = file;
+            Log.i(TAG, "ready: " + w);
             return true;
         } catch (Exception e) {
             free();

@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
@@ -170,6 +171,8 @@ final class Voice {
                 why = e.getMessage();
             } catch (SocketTimeoutException e) {
                 why = "Fish Audio took too long to answer.";
+            } catch (EOFException e) {
+                why = "Fish Audio broke off in the middle.";
             } catch (IOException | JSONException e) {
                 if (mine == run) Log.w("Lumus", "voice", e);
                 why = "Fish Audio cannot be reached (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ").";
