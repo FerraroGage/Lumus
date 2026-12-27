@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.GeneralSecurityException;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -24,7 +26,7 @@ final class Fish {
     static final String MODEL = "s3-pro-free";
     /** Voices from here are written as fish: and their id. */
     static final String MARK = "fish:";
-    private static final String HOST = "https://api.fish.audio", ALIAS = "fishaudio", OFFICIAL = "d8b0991f96b44e489422ca2ddf0bd31d";
+    private static final String HOST = "https://api.fish.audio", ALIAS = "fishaudio", OFFICIAL = "d8b0991f96b44e489422ca2ddf0bd31d", SARAH = "933563129e564b19a115bedd57b7406a";
     private final SharedPreferences prefs;
 
     Fish(Context c) {
@@ -33,6 +35,12 @@ final class Fish {
 
     static boolean is(String voice) {
         return voice != null && voice.matches("fish:[0-9a-f]{32}");
+    }
+
+    /** The id in a link or a shared text, or null when there is none. */
+    static String id(String words) {
+        Matcher m = Pattern.compile("(?<![0-9A-Za-z])[0-9a-f]{32}(?![0-9A-Za-z])").matcher(words);
+        return m.find() ? m.group() : null;
     }
 
     /** Whether a sound may be fetched from this address. */
@@ -48,8 +56,8 @@ final class Fish {
         prefs.edit().clear().apply();
     }
 
-    /** Stores the key once Fish Audio has accepted it. */
-    void setKey(String key) throws IOException, GeneralSecurityException {
+    /** Stores the key once Fish Audio has accepted it, and has a word spoken to see whether that works. */
+    void setKey(String key, File trial) throws IOException, GeneralSecurityException, JSONException {
         HttpURLConnection c = open("/model?self=true&page_size=1", key);
         try {
             // A key without the right to list voices can still be allowed to speak.
@@ -58,6 +66,11 @@ final class Fish {
             c.disconnect();
         }
         Safe.put(prefs, ALIAS, key);
+        try {
+            speak(MARK + SARAH, "Hello.", trial);
+        } finally {
+            if (!trial.delete()) Log.w("Lumus", "trial stays");
+        }
     }
 
     private String key() throws IOException {
@@ -69,10 +82,10 @@ final class Fish {
         }
     }
 
-    /** Searches the voices that Fish Audio made itself. This needs no key. */
-    JSONObject find(String words, String language, int page) throws IOException, JSONException {
-        String q = "/model?author_id=" + OFFICIAL + "&page_size=20&sort_by=task_count&page_number=" + page
-                + (language.isEmpty() ? "" : "&language=" + URLEncoder.encode(language, "UTF-8"))
+    /** Searches the voices of the person's own account, or those that Fish Audio made itself. The latter need no key. */
+    JSONObject find(String words, String language, int page, boolean own) throws IOException, JSONException {
+        String q = "/model?" + (own ? "self=true&sort_by=created_at" : "author_id=" + OFFICIAL + "&sort_by=task_count") + "&page_size=20&page_number=" + page
+                + (own || language.isEmpty() ? "" : "&language=" + URLEncoder.encode(language, "UTF-8"))
                 + (words.isBlank() ? "" : "&title=" + URLEncoder.encode(words.strip(), "UTF-8"));
         JSONObject r = ask(q);
         JSONArray items = r.getJSONArray("items"), list = new JSONArray();
@@ -158,7 +171,7 @@ final class Fish {
     private static HttpURLConnection open(String path, String key) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(HOST + path).openConnection();
         c.setConnectTimeout(6000);
-        c.setReadTimeout(20000);
+        c.setReadTimeout(30000);
         c.setInstanceFollowRedirects(false);
         if (key != null) c.setRequestProperty("Authorization", "Bearer " + key);
         return c;
@@ -179,10 +192,14 @@ final class Fish {
         Log.w("Lumus", "Fish Audio answered " + code + " " + said);
         throw new Eleven.Refused(switch (code) {
             case 401 -> "Fish Audio does not accept this key.";
-            case 402 -> "Fish Audio does not offer its free model to this account right now.";
-            case 403 -> "This Fish Audio key may not do that. Give it access to text to speech.";
+            case 402 -> "Fish Audio does not offer its free model to this account right now." + quoted(said);
+            case 403 -> "This Fish Audio key may not do that. Give it access to text to speech." + quoted(said);
             case 429 -> "The free limit of Fish Audio is reached for now.";
-            default -> code == 400 && said.contains("Reference") ? "Fish Audio does not have this voice any more." : "Fish Audio answered with error " + code + ".";
+            default -> code == 400 && said.contains("Reference") ? "Fish Audio does not have this voice any more." : "Fish Audio answered with error " + code + "." + quoted(said);
         });
+    }
+
+    private static String quoted(String said) {
+        return said.isBlank() ? "" : " It says: " + (said.length() > 200 ? said.substring(0, 200) : said);
     }
 }

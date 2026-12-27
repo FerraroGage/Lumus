@@ -59,3 +59,4 @@ a { color: var(--link); }
 .field select { width: 100%; min-height: 48px; padding: 8px 12px; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line-2); border-radius: var(--r); } .key-phone { display: flex; gap: 8px; } .key-phone input { flex: 1; }
 .profile-edit { display: grid; gap: 16px; } .field input[type="text"] { width: 100%; } .about { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .over { position: fixed; inset: 0; z-index: 3; background: var(--bg); } .voice-found { grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; } .voice-found b, .voice-found small { display: block; overflow-wrap: anywhere; } .key-phone input { min-width: 0; }
+.fresh { background: var(--card, var(--bg)); color: inherit; border-bottom: 1px solid currentColor; padding: 12px 16px; width: 100%; }

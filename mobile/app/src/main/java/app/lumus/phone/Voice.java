@@ -12,6 +12,7 @@ import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 import java.io.File;
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.ExecutorService;
@@ -42,6 +43,7 @@ final class Voice {
         void into(File f) throws IOException, JSONException;
     }
 
+    private static final String INSTEAD = " The phone's own voice reads instead.";
     private final Eleven eleven;
     private final Fish fish;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -93,6 +95,7 @@ final class Voice {
         String id = as.isEmpty() ? eleven.voice() : as;
         voice = Fish.is(id) && fish.hasKey() || !"phone".equals(id) && Eleven.is(id) && eleven.hasKey() ? id : null;
         audio.requestAudioFocus(focus);
+        if (voice == null && (Fish.is(id) || !"phone".equals(id) && Eleven.is(id))) ear.trouble("This voice needs a " + (Fish.is(id) ? "Fish Audio" : "ElevenLabs") + " key. Add it in Lumus under Settings." + INSTEAD);
     }
 
     void add(String text) {
@@ -156,6 +159,8 @@ final class Voice {
                 maker.into(f);
             } catch (Eleven.Refused e) {
                 why = e.getMessage();
+            } catch (SocketTimeoutException e) {
+                why = who + " took too long to answer.";
             } catch (IOException | JSONException e) {
                 Log.w("Lumus", "voice", e);
                 why = who + " cannot be reached.";
@@ -188,7 +193,7 @@ final class Voice {
         for (Piece p : queue) if (p.sound == null) p.byPhone = true;
         if (voice == null) return;
         voice = null;
-        ear.trouble(why + " The phone's own voice reads instead.");
+        ear.trouble(why + INSTEAD);
     }
 
     private void next() {
@@ -251,6 +256,7 @@ final class Voice {
             return;
         }
         p.byPhone = true;
+        byPhone("The sound that came back could not be played.");
         next();
     }
 

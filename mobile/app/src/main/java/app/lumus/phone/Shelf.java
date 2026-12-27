@@ -148,14 +148,18 @@ final class Shelf {
         });
     }
 
-    private static String sum(File f) throws IOException, NoSuchAlgorithmException {
+    static String sum(File f) throws IOException, NoSuchAlgorithmException {
         MessageDigest d = MessageDigest.getInstance("SHA-256");
         try (InputStream in = new FileInputStream(f)) {
             byte[] b = new byte[1 << 20];
             for (int n; (n = in.read(b)) > 0; ) d.update(b, 0, n);
         }
+        return hex(d.digest());
+    }
+
+    static String hex(byte[] all) {
         StringBuilder s = new StringBuilder();
-        for (byte b : d.digest()) s.append(String.format("%02x", b));
+        for (byte b : all) s.append(String.format("%02x", b));
         return s.toString();
     }
 }

@@ -33,4 +33,13 @@ public class FishTest {
         assertFalse(Fish.trusted("https://example.com/https://fish.audio/a.mp3"));
         assertFalse(Fish.trusted("https://evilfish.audio/a.mp3"));
     }
+
+    @Test
+    public void linksAreFoundInWhatIsPasted() {
+        String id = "933563129e564b19a115bedd57b7406a";
+        for (String s : new String[] {id, "https://fish.audio/m/" + id + "/", "https://fish.audio/app/text-to-speech/?modelId=" + id, "Listen to Sarah https://fish.audio/m/" + id + " on Fish Audio", " fish:" + id + "\n"})
+            assertEquals(s, id, Fish.id(s));
+        assertEquals(null, Fish.id("warm british"));
+        assertEquals(null, Fish.id(id + "0"));
+    }
 }

@@ -414,9 +414,39 @@ function Assistant() {
   );
 }
 
+/** New versions of the app. */
+function Updates() {
+  const [now, setNow] = useState(() => JSON.parse(local.phone!.update()) as { version: string; auto: boolean; allowed: boolean });
+  const [wait, setWait] = useState(false);
+  const u = local.update.value;
+  useEffect(() => setWait(false), [u]);
+  const busy = u?.state === "loading" || u?.state === "installing";
+  return (
+    <>
+      <h2>Updates</h2>
+      <p>This is Lumus {now.version}.</p>
+      <label class="tick-phone"><input type="checkbox" checked={now.auto} onChange={(e) => { const auto = e.currentTarget.checked; local.phone!.updateAuto(auto); setNow({ ...now, auto }); }} />Update by itself</label>
+      <p class="hint">Looks for a new version on Wi-Fi and installs it while you are not using Lumus. Android asks you to confirm the first one.</p>
+      <div class="ways">
+        {u?.state === "found" || u?.state === "allow" || busy
+          ? <button type="button" class="btn small primary" disabled={busy} onClick={() => local.phone!.updateLook(true)}>{busy ? "Updating" : "Update now"}</button>
+          : <button type="button" class="btn small" disabled={wait} onClick={() => { setWait(true); local.phone!.updateLook(false); }}>{wait ? "Looking" : "Look for an update"}</button>}
+      </div>
+      {u && <p class={u.state === "failed" ? "err" : "hint"} role="status">{news(u)}</p>}
+    </>
+  );
+}
+
+const news = (u: NonNullable<typeof local.update.value>) =>
+  u.state === "none" ? "You have the newest version."
+    : u.state === "found" ? `Lumus ${u.text} is here.`
+    : u.state === "allow" ? "Allow Lumus to install apps, come back and tap Update again."
+    : u.state === "loading" ? `Loading Lumus ${u.text}, ${u.percent}%`
+    : u.state === "installing" ? "Android installs the update. Lumus closes for that."
+    : u.text;
+
 /** What to do with the voice that is being looked for. Null when nobody is looking. */
 const finding = signal<((id: string, name: string) => void) | null>(null);
-const FISH_ID = /(?:^|[/=])([0-9a-f]{32})(?:$|[/?&#])/;
 const KINDS = ["Warm", "Soft", "Deep", "Calm", "Raspy", "Energetic", "British", "Dramatic", "Mysterious", "Character"];
 
 /** Looks through the voices of Fish Audio and plays them. */
@@ -427,14 +457,14 @@ function Finder({ pick }: { pick: (id: string, name: string) => void }) {
   const [page, setPage] = useState(1);
   const [more, setMore] = useState(false);
   const [wait, setWait] = useState(true);
+  const [own, setOwn] = useState(false);
   const [err, setErr] = useState("");
   const ask = useRef("");
-  const look = (w: string, n: number) => {
-    const id = FISH_ID.exec(w.trim())?.[1] ?? "";
+  const look = (w: string, n: number, mine = own) => {
     ask.current = newId();
     setErr(""); setWait(true); setAsked(w); setPage(n);
     if (n === 1) setList([]);
-    local.phone!.fishFind(ask.current, w, navigator.language.slice(0, 2), n, id);
+    local.phone!.fishFind(ask.current, w, navigator.language.slice(0, 2), n, mine);
   };
   useEffect(() => {
     const f = (e: local.Event) => {
@@ -461,7 +491,9 @@ function Finder({ pick }: { pick: (id: string, name: string) => void }) {
           <input type="text" aria-label="Search, or paste a link to a voice" placeholder="Search, or paste a voice link" autocapitalize="off" value={words} onInput={(e) => setWords(e.currentTarget.value)} />
           <button type="submit" class="btn">Search</button>
         </form>
-        <div class="ways">{KINDS.map((k) => <button type="button" class={`btn small${asked === k ? " primary" : ""}`} key={k} onClick={() => { const w = asked === k ? "" : k; setWords(w); look(w, 1); }}>{k}</button>)}</div>
+        {!local.voicing.value.fish && <p class="err">You can listen to samples here. To have answers read with one of these voices, add a Fish Audio key under Settings first.</p>}
+        {local.voicing.value.fish && <div class="ways">{[false, true].map((o) => <button type="button" class={`btn small${own === o ? " primary" : ""}`} key={String(o)} onClick={() => { setOwn(o); setWords(""); look("", 1, o); }}>{o ? "My own voices" : "By Fish Audio"}</button>)}</div>}
+        {!own && <div class="ways">{KINDS.map((k) => <button type="button" class={`btn small${asked === k ? " primary" : ""}`} key={k} onClick={() => { const w = asked === k ? "" : k; setWords(w); look(w, 1); }}>{k}</button>)}</div>}
         {list.map((v) => (
           <article class="model-phone voice-found" key={v.id}>
             <div><b>{v.name}</b><small>{v.tags.join(", ")}</small></div>
@@ -471,9 +503,9 @@ function Finder({ pick }: { pick: (id: string, name: string) => void }) {
         ))}
         {wait && <p class="hint" role="status">Looking for voices</p>}
         {err && <p class="err" role="alert">{err}</p>}
-        {!wait && !err && !list.length && <p>No voice fits. Try another word.</p>}
+        {!wait && !err && !list.length && <p>{own && !asked ? "Your Fish Audio account has no voices of its own yet." : "No voice fits. Try another word."}</p>}
         {more && !wait && <button type="button" class="btn small" onClick={() => look(asked, page + 1)}>More voices</button>}
-        <p class="hint">These voices were made by Fish Audio. More are shared at <a href="https://fish.audio/discovery/">fish.audio</a>: copy the link of one and paste it above. Only use the voice of a real person with their permission.</p>
+        <p class="hint">{!own && "These voices were made by Fish Audio. "}More are shared at <a href="https://fish.audio/discovery/">fish.audio</a>: copy the link of one and paste it above. Only use the voice of a real person with their permission.</p>
       </div>
     </div>
   );
@@ -550,6 +582,8 @@ function Voices() {
         <button type="button" class="btn small primary" onClick={() => (finding.value = use)}>Find a voice</button>
         <button type="button" class="btn small" onClick={() => read(test)}>{reading.value === test ? "Stop" : "Hear it"}</button>
       </div>
+      {local.mute.value && <p class="err" role="alert">{local.mute.value}</p>}
+      {now.fish && !now.id && <p class="hint">Your Fish Audio key is saved. Tap Find a voice and pick one.</p>}
       <Key name="Fish Audio" have={now.fish} type="fish" save={(k) => local.phone!.fishKey(k)} forget={() => local.phone!.fishForget()}>
         <p>Many voices to choose from, free within limits that Fish Audio sets. {now.fish ? "Lumus only uses the free model." : <>Make a free account and a key under <a href="https://fish.audio/app/api-keys/">API keys</a>.</>}</p>
         {!now.fish && <p class="hint">Lumus only uses the free model. Leave the API credit of the account at zero, and nothing can be charged should Fish Audio change that model.</p>}
@@ -575,10 +609,11 @@ function Settings() {
           <p class="hint">Faster on many phones. If the chip fails with a model, Lumus uses the processor for it from then on. Switch this off and on to try the chip again.</p>
           <Assistant />
           <Voices />
+          <Updates />
         </>
       )}
       <h2>Privacy</h2>
-      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and the phone's own voice are built into Android and may go online for some languages. What a voice from Fish Audio or ElevenLabs reads goes to that service.</p>
+      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and the phone's own voice are built into Android and may go online for some languages. What a voice from Fish Audio or ElevenLabs reads goes to that service. New versions of Lumus come from GitHub.</p>
       <h2>Only on a computer</h2>
       <p>Videos, connectors and changing project files need Lumus for Windows. No phone has the memory for the video models.</p>
       <h2>Made with</h2>
@@ -693,6 +728,7 @@ function Saving({ name }: { name: string }) {
 function read(text: string, voice = "") {
   if (reading.value === text) return local.phone!.hush();
   reading.value = text;
+  local.mute.value = "";
   local.phone!.speak(local.spoken(text), voice);
 }
 
@@ -804,6 +840,7 @@ function Talk() {
         <Button icon="plus" label="New chat" onClick={() => (current.value = null)} />
       </header>
       {lost && <button type="button" class="lost" onClick={() => (linking.value = "")}>The GPU does not answer. Tap to connect with a new link{local.mine.value.some((m) => m.job === "chat") ? ", or pick a model on this phone under Models" : ""}.</button>}
+      {local.update.value && local.update.value.state !== "none" && <button type="button" class="fresh" onClick={() => local.phone!.updateLook(true)}>{news(local.update.value)}{local.update.value.state === "found" && " Tap to update."}</button>}
       <div class="list-phone" ref={list} onScroll={(e) => { const l = e.currentTarget; stick.current = l.scrollHeight - l.scrollTop - l.clientHeight < 60; }}
         onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-copy]"); if (b) copy(b.closest(".code")?.querySelector("code")?.textContent ?? ""); }}>
         {!c && <div class="hello"><Mark size={96} /><h1>{role ? `Talk to ${as.name}` : "What do you need?"}</h1></div>}
@@ -826,8 +863,10 @@ function App() {
     }, () => tell("Your chats could not be opened."));
     void look();
     local.look();
+    if (local.able && (JSON.parse(local.phone!.update()) as { auto: boolean }).auto) queueMicrotask(() => local.phone!.updateLook(false));
     const hear = (e: local.Event) => {
-      if (e.type === "trouble") tell(e.text);
+      if (e.type === "trouble") { tell(e.text); local.mute.value = e.text; }
+      if (e.type === "update") local.update.value = e;
       if (e.type === "quiet") reading.value = null;
       if (e.type === "voices" && e.list) local.speakers.value = e.list;
     };

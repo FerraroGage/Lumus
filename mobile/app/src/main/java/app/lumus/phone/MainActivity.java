@@ -44,6 +44,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.security.GeneralSecurityException;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
@@ -73,7 +74,7 @@ public class MainActivity extends Activity {
     private Voice voice;
     private Eleven eleven;
     private Fish fish;
-    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private final ExecutorService net = Executors.newSingleThreadExecutor(), updates = Executors.newSingleThreadExecutor();
 
     /** The process with the models. It may end at any time. */
     private Messenger models;
@@ -111,6 +112,8 @@ public class MainActivity extends Activity {
         shelf = new Shelf(this);
         eleven = new Eleven(this);
         fish = new Fish(this);
+        Update.plan(this);
+        Update.ear = why -> updating("failed", why, 0);
         voice = new Voice(this, new Voice.Ear() {
             @Override
             public void quiet(boolean ok) {
@@ -199,6 +202,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void updating(String state, String text, int percent) {
+        try {
+            String e = new JSONObject().put("type", "update").put("state", state).put("text", text).put("percent", percent).toString();
+            runOnUiThread(() -> tell(e));
+        } catch (JSONException e) {
+            Log.e("Lumus", "update", e);
+        }
+    }
+
     private void pass(JSONObject q) {
         String kind = q.optString("do");
         if (models == null) {
@@ -261,9 +273,23 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        Update.shown();
+    }
+
+    @Override
+    protected void onStop() {
+        Update.hidden();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         voice.close();
         net.shutdownNow();
+        updates.shutdownNow();
+        Update.ear = null;
         unbindService(line);
         web.destroy();
         super.onDestroy();
@@ -436,7 +462,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void fishKey(String key) {
             fishing("fish", "", () -> {
-                fish.setKey(key.strip());
+                fish.setKey(key.strip(), new File(getCacheDir(), "trial.mp3"));
                 return new JSONObject();
             });
         }
@@ -447,10 +473,11 @@ public class MainActivity extends Activity {
             if (Fish.is(eleven.voice())) eleven.use("", "");
         }
 
-        /** Searches voices, or looks up a single one when an id is given. */
+        /** Searches voices, or looks up a single one when the words hold a link. */
         @JavascriptInterface
-        public void fishFind(String ask, String words, String language, int page, String id) {
-            fishing("found", ask, () -> id.isEmpty() ? fish.find(words, language, page) : new JSONObject().put("list", new JSONArray().put(fish.look(id))));
+        public void fishFind(String ask, String words, String language, int page, boolean own) {
+            String id = Fish.id(words);
+            fishing("found", ask, () -> id == null ? fish.find(words, language, page, own) : new JSONObject().put("list", new JSONArray().put(fish.look(id))));
         }
 
         @JavascriptInterface
@@ -477,6 +504,44 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> tell(out));
                 } catch (JSONException x) {
                     Log.e("Lumus", "fish", x);
+                }
+            });
+        }
+
+        /** Which version this is, whether it updates by itself, and whether Android lets it. */
+        @JavascriptInterface
+        public String update() throws JSONException {
+            return new JSONObject().put("version", Update.me(MainActivity.this).versionName).put("auto", Update.auto(MainActivity.this))
+                    .put("allowed", getPackageManager().canRequestPackageInstalls()).toString();
+        }
+
+        @JavascriptInterface
+        public void updateAuto(boolean on) {
+            Update.auto(MainActivity.this, on);
+        }
+
+        /** Looks for a new version, and with now also gets and installs it. */
+        @JavascriptInterface
+        public void updateLook(boolean now) {
+            if (now && !getPackageManager().canRequestPackageInstalls()) {
+                updating("allow", "", 0);
+                runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))));
+                return;
+            }
+            updates.execute(() -> {
+                try {
+                    Update.Found v = Update.find(MainActivity.this);
+                    if (v == null || !now) {
+                        updating(v == null ? "none" : "found", v == null ? "" : v.version(), 0);
+                        return;
+                    }
+                    updating("loading", v.version(), 0);
+                    File apk = Update.fetch(MainActivity.this, v, n -> updating("loading", v.version(), n));
+                    updating("installing", v.version(), 100);
+                    Update.install(MainActivity.this, apk, true);
+                } catch (IOException | JSONException | NoSuchAlgorithmException | RuntimeException e) {
+                    Log.w("Lumus", "update", e);
+                    updating("failed", "The update could not be " + (now ? "loaded" : "looked for") + ". Check the connection and try again.", 0);
                 }
             });
         }

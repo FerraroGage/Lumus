@@ -27,6 +27,7 @@ export type Event =
   | { type: "quiet"; ok: boolean }
   | { type: "voices"; list?: Speaker[]; error?: string }
   | { type: "fish"; error?: string }
+  | { type: "update"; state: "none" | "found" | "allow" | "loading" | "installing" | "failed"; text: string; percent: number }
   | { type: "found"; ask: string; list?: Found[]; more?: boolean; error?: string };
 /** A voice of Fish Audio. */
 export interface Found { id: string; name: string; tags: string[]; sample: string }
@@ -42,7 +43,8 @@ declare global {
       drop(name: string): void; run(json: string): void; forget(name: string): void; keep(name: string, share: boolean): boolean;
       speak(text: string, voice: string): void; hush(): void; listen(): void; preview(html: string): void;
       voice(): string; voiceUse(id: string, name: string): void; voiceForget(): void; voices(key: string): void;
-      fishKey(key: string): void; fishForget(): void; fishFind(ask: string, words: string, language: string, page: number, id: string): void; sample(url: string): void;
+      fishKey(key: string): void; fishForget(): void; fishFind(ask: string, words: string, language: string, page: number, own: boolean): void; sample(url: string): void;
+      update(): string; updateAuto(on: boolean): void; updateLook(now: boolean): void;
       assist(json: string): void; assistant(): boolean; assistantSettings(): void; assistantTry(): void;
     };
     lumusLink?: (link: string) => void;
@@ -234,6 +236,11 @@ export function draw(job: string, m: Model, prompt: string, on: (e: Event) => vo
 export interface Voicing { key: boolean; fish: boolean; id: string; name: string }
 export const voicing = signal<Voicing>(phone && "voice" in phone ? JSON.parse(phone.voice()) : { key: false, fish: false, id: "", name: "" });
 export const heard = () => (voicing.value = JSON.parse(phone!.voice()));
+
+/** What is known about a new version of the app. */
+export const update = signal<(Event & { type: "update" }) | null>(null);
+/** Why a chosen voice did not read, until one does. */
+export const mute = signal("");
 
 /** The voices of the ElevenLabs account, once they were asked for. */
 export const speakers = signal<Speaker[] | null>(null);

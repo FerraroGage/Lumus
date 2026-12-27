@@ -125,6 +125,12 @@ public class AssistActivity extends Activity implements Voice.Ear {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        Update.shown();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         away = false;
@@ -133,6 +139,7 @@ public class AssistActivity extends Activity implements Voice.Ear {
     @Override
     protected void onStop() {
         super.onStop();
+        Update.hidden();
         // The clock may cover the sheet for a moment while it sets a timer.
         if (!away) finish();
     }
