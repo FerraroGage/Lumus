@@ -21,6 +21,17 @@ public class SentencesTest {
     }
 
     @Test
+    public void aLongStartBeginsAtAPause() {
+        String all = "The lighthouse at the end of the old harbour wall, which is 1,200 years old, still works. It does, as far as anybody in this town can really tell, shine.";
+        Sentences s = new Sentences();
+        List<String> out = new ArrayList<>();
+        for (int i = 1; i <= all.length(); i++) out.addAll(s.take(all.substring(0, i), false));
+        out.addAll(s.take(all, true));
+        assertEquals(List.of("The lighthouse at the end of the old harbour wall,", "which is 1,200 years old, still works.", "It does, as far as anybody in this town can really tell, shine."), out);
+        assertEquals(List.of("Yes, of course."), new Sentences().take("Yes, of course.", true));
+    }
+
+    @Test
     public void signsAreNotRead() {
         assertEquals(List.of("Title", "One and link"), Sentences.pieces("# Title\n- One and [link](https://example.com)\n```js\nx()\n```\n***"));
     }

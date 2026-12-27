@@ -23,8 +23,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -36,17 +39,20 @@ import org.json.JSONObject;
 public class ModelService extends Service {
     static final String DATA = "json";
     private static final String TAG = "LumusModels", CHANNEL = "work";
-    private static final long IDLE = 5 * 60_000, PAUSE = 60;
+    private static final long IDLE = 10 * 60_000, PAUSE = 60;
 
-    private final HandlerThread thread = new HandlerThread("models");
-    private Handler work;
+    /**
+     * The model outlives this service, so the assistant does not load it anew each time it opens. Nothing
+     * else keeps the process then, and Android ends it first when it needs the memory.
+     */
+    private static Handler work;
     private final Handler main = new Handler(Looper.getMainLooper(), this::take);
     private final Messenger door = new Messenger(main);
     private Messenger app;
 
-    private volatile Talker talker;
-    private String loaded = "";
-    private boolean graphics;
+    private static volatile Talker talker;
+    private static String loaded = "";
+    private static Talker.Chip chip = Talker.Chip.PROCESSOR;
     private volatile Painter painter;
     private volatile String job = "";
     private volatile boolean stop;
@@ -58,8 +64,11 @@ public class ModelService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        thread.start();
-        work = new Handler(thread.getLooper());
+        if (work == null) {
+            HandlerThread thread = new HandlerThread("models");
+            thread.start();
+            work = new Handler(thread.getLooper());
+        }
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, getString(R.string.working), NotificationManager.IMPORTANCE_LOW));
     }
@@ -104,7 +113,7 @@ public class ModelService extends Service {
             JSONObject q = new JSONObject(m.getData().getString(DATA, "{}"));
             switch (q.getString("do")) {
                 case "say", "draw" -> begin(q, from);
-                case "warm" -> warm(q.getJSONObject("model"));
+                case "warm" -> warm(q);
                 case "stop" -> {
                     // Only the work that was meant: it may have ended by itself in the meantime.
                     if (q.optString("job").equals(job)) halt();
@@ -117,11 +126,11 @@ public class ModelService extends Service {
                         reply(from, new JSONObject().put("type", "gone").put("job", q.optString("job")));
                     }
                 }
-                case "free" -> work.post(this::free);
+                case "free" -> work.post(ModelService::free);
                 case "graphics" -> {
-                    File[] marks = getFilesDir().listFiles((d, n) -> n.startsWith("graphics-"));
+                    File[] marks = getFilesDir().listFiles((d, n) -> n.startsWith("graphics-") || n.startsWith("try-") || n.startsWith("fine-"));
                     if (marks != null) for (File f : marks) if (!f.delete()) Log.w(TAG, "stays: " + f);
-                    work.post(this::free);
+                    work.post(ModelService::free);
                 }
                 default -> Log.w(TAG, "unknown: " + q);
             }
@@ -140,18 +149,19 @@ public class ModelService extends Service {
     }
 
     /** Loads a model that is about to be needed. When that fails, the question itself says why. */
-    private void warm(JSONObject m) {
+    private void warm(JSONObject q) {
         if (!job.isEmpty()) return;
         work.removeCallbacksAndMessages(null);
         work.post(() -> {
             try {
-                open(m);
+                open(q.getJSONObject("model"));
+                if (q.has("system")) talker.ready(q.getString("system"), turns(q), q.optBoolean("think"));
             } catch (Exception | LinkageError | OutOfMemoryError e) {
                 Log.w(TAG, "not warm", e);
                 free();
             }
         });
-        work.postDelayed(this::free, IDLE);
+        work.postDelayed(ModelService::free, IDLE);
     }
 
     private void begin(JSONObject q, Messenger from) throws JSONException {
@@ -184,11 +194,11 @@ public class ModelService extends Service {
                 send(end);
                 rest();
             });
-            work.postDelayed(this::free, IDLE);
+            work.postDelayed(ModelService::free, IDLE);
         });
     }
 
-    private void free() {
+    private static void free() {
         if (talker != null) talker.close();
         talker = null;
         loaded = "";
@@ -199,34 +209,73 @@ public class ModelService extends Service {
         return Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
     }
 
+    /** A way to run a model. */
+    private record Way(Talker.Chip chip, boolean guess) {}
+
     private void open(JSONObject m) throws Exception {
         String file = m.getString("file");
-        boolean sees = m.optBoolean("sees");
         if (talker != null && loaded.equals(file)) return;
         free();
         File cache = new File(getCacheDir(), "engine");
         cache.mkdirs();
-        // Some graphics drivers crash instead of failing. The mark is still there afterwards.
-        File mark = new File(getFilesDir(), "graphics-" + new File(file).getName());
-        graphics = m.optBoolean("graphics") && !mark.exists();
-        if (graphics) {
+        Talker.Facts facts = Talker.Facts.of(file);
+        boolean sees = m.optBoolean("sees") && facts.sees();
+        List<Way> ways = new ArrayList<>();
+        if (m.optBoolean("ai")) {
+            // Such a file has nothing in it for the other chips.
+            ways.add(new Way(Talker.Chip.AI, false));
+        } else {
+            if (m.optBoolean("graphics")) {
+                if (facts.guesses()) ways.add(new Way(Talker.Chip.GRAPHICS, true));
+                ways.add(new Way(Talker.Chip.GRAPHICS, false));
+            }
+            ways.add(new Way(Talker.Chip.PROCESSOR, false));
+        }
+        for (Way w : ways) {
+            boolean safe = w.chip == Talker.Chip.PROCESSOR;
+            String name = w.chip.name().toLowerCase(Locale.ROOT) + (w.guess ? "-guess-" : "-") + new File(file).getName();
+            // Some drivers crash instead of failing. The mark is still there afterwards.
+            File mark = new File(getFilesDir(), "try-" + name), fine = new File(getFilesDir(), "fine-" + name);
+            boolean proven = !safe && fine.exists() && new String(Files.readAllBytes(fine.toPath()), StandardCharsets.UTF_8).equals(build());
+            // Android may also have ended this process for its memory, which says little about a way that has worked.
+            if (!safe && mark.length() >= (proven ? 3 : 1)) continue;
             try {
-                if (!mark.createNewFile()) Log.w(TAG, "mark was there");
-                talker = new Talker(file, true, sees, cache.getPath(), threads());
-                // Some only fail when the first word is made.
-                talker.say("", List.of(new Talker.Turn(true, "Hi", null)), false, (t, h) -> talker.stop = true);
-                if (!mark.delete()) Log.w(TAG, "mark stays");
+                if (!safe) try (OutputStream o = new FileOutputStream(mark, true)) {
+                    o.write('x');
+                }
+                talker = new Talker(file, w.chip, w.guess, sees, facts.context(), cache.getPath(), threads(), getApplicationInfo().nativeLibraryDir);
+                if (!safe && !proven) {
+                    // Some only fail when the first word is made.
+                    talker.say("", List.of(new Talker.Turn(true, "Hi", null)), false, (t, h) -> talker.stop = true);
+                    Files.write(fine.toPath(), build().getBytes(StandardCharsets.UTF_8));
+                }
+                if (!safe && !mark.delete()) Log.w(TAG, "mark stays");
+                chip = w.chip;
                 loaded = file;
                 return;
             } catch (Exception e) {
-                Log.w(TAG, "not on the graphics chip", e);
+                if (safe) throw e;
+                Log.w(TAG, "not this way: " + w, e);
                 if (talker != null) talker.close();
                 talker = null;
-                graphics = false;
             }
         }
-        talker = new Talker(file, false, sees, cache.getPath(), threads());
-        loaded = file;
+        throw new Exception("CHIP");
+    }
+
+    /** What a way was tried with. It is tried again after an update of Lumus or Android. */
+    private static String build() {
+        return BuildConfig.VERSION_CODE + " " + Build.FINGERPRINT;
+    }
+
+    private static List<Talker.Turn> turns(JSONObject q) throws JSONException {
+        List<Talker.Turn> turns = new ArrayList<>();
+        JSONArray a = q.optJSONArray("turns");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject t = a.getJSONObject(i);
+            turns.add(new Talker.Turn(t.getBoolean("user"), t.getString("text"), t.isNull("image") ? null : t.getString("image")));
+        }
+        return turns;
     }
 
     private void say(JSONObject q, JSONObject end) throws Exception {
@@ -235,12 +284,7 @@ public class ModelService extends Service {
         if (!loaded.equals(m.getString("file"))) tell(new JSONObject().put("type", "step").put("job", id).put("part", "wake"));
         open(m);
         if (stop) return;
-        List<Talker.Turn> turns = new ArrayList<>();
-        JSONArray a = q.getJSONArray("turns");
-        for (int i = 0; i < a.length(); i++) {
-            JSONObject t = a.getJSONObject(i);
-            turns.add(new Talker.Turn(t.getBoolean("user"), t.getString("text"), t.isNull("image") ? null : t.getString("image")));
-        }
+        List<Talker.Turn> turns = turns(q);
         tell(new JSONObject().put("type", "step").put("job", id).put("part", "read"));
         told = 0;
         Talker.Answer r = talker.say(q.getString("system"), turns, q.optBoolean("think"), (text, thinking) -> {
@@ -255,7 +299,7 @@ public class ModelService extends Service {
             put(e, "thinking", thinking);
             tell(e);
         });
-        end.put("text", r.text()).put("thinking", r.thinking()).put("cut", r.cut()).put("graphics", graphics)
+        end.put("text", r.text()).put("thinking", r.thinking()).put("cut", r.cut()).put("chip", chip.name().toLowerCase(Locale.ROOT)).put("wait", r.first())
                 .put("speed", r.millis() > 500 ? r.pieces() * 1000.0 / r.millis() : 0);
     }
 
@@ -335,8 +379,6 @@ public class ModelService extends Service {
     @Override
     public void onDestroy() {
         halt();
-        work.post(this::free);
-        thread.quitSafely();
         super.onDestroy();
     }
 }

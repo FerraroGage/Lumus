@@ -3,7 +3,9 @@ package app.lumus.phone;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
@@ -34,6 +36,8 @@ final class Voice {
     private static final class Piece {
         String text;
         File sound;
+        /** Used in place of the file when the sound is played while it arrives. */
+        Flow flow;
         volatile boolean byPhone;
     }
 
@@ -48,6 +52,9 @@ final class Voice {
     private final Fish fish;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService net = Executors.newSingleThreadExecutor();
+    /** Two at a time, so the next sentence is there when this one ends. Free accounts may have five. */
+    private final ExecutorService ahead = Executors.newFixedThreadPool(2);
+    private final ExecutorService out = Executors.newCachedThreadPool();
     private final AudioManager audio;
     private final AudioAttributes speech = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
     private final AudioFocusRequest focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(speech).build();
@@ -106,7 +113,8 @@ final class Voice {
         if (voice == null) p.byPhone = true;
         else {
             String id = voice, earlier = before;
-            fetch(p, Fish.is(id) ? f -> fish.speak(id, text, f) : f -> eleven.speak(id, text, earlier, f));
+            if (Fish.is(id)) stream(p, id);
+            else fetch(p, f -> eleven.speak(id, text, earlier, f));
         }
         before = text;
         next();
@@ -127,6 +135,8 @@ final class Voice {
     void close() {
         silence();
         net.shutdownNow();
+        ahead.shutdownNow();
+        out.shutdownNow();
         if (phone != null) phone.shutdown();
         phone = null;
     }
@@ -144,12 +154,43 @@ final class Voice {
     }
 
     private static void drop(Piece p) {
+        if (p.flow != null) p.flow.close();
         if (p.sound != null && !p.sound.delete()) Log.w("Lumus", "sound stays");
+    }
+
+    private void stream(Piece p, String id) {
+        int mine = run;
+        Flow f = p.flow = new Flow(() -> main.post(() -> { if (mine == run) next(); }));
+        ahead.execute(() -> {
+            if (mine != run || p.byPhone) return;
+            String why = null;
+            try {
+                fish.stream(id, p.text, f);
+            } catch (Eleven.Refused e) {
+                why = e.getMessage();
+            } catch (SocketTimeoutException e) {
+                why = "Fish Audio took too long to answer.";
+            } catch (IOException | JSONException e) {
+                if (mine == run) Log.w("Lumus", "voice", e);
+                why = "Fish Audio cannot be reached (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ").";
+            }
+            boolean some = f.playable();
+            f.end();
+            if (why == null && !f.playable()) why = "Fish Audio sent no sound.";
+            String wrong = why;
+            main.post(() -> {
+                if (mine != run) return;
+                // Too little to be worth hearing: the phone reads all of it.
+                if (wrong != null && !some) p.flow = null;
+                if (wrong != null) byPhone(wrong);
+                next();
+            });
+        });
     }
 
     private void fetch(Piece p, Maker maker) {
         int mine = run;
-        String who = Fish.is(voice) || p.text == null ? "Fish Audio" : "ElevenLabs";
+        String who = p.text == null ? "Fish Audio" : "ElevenLabs";
         net.execute(() -> {
             if (mine != run || p.byPhone) return;
             File f = null;
@@ -190,7 +231,7 @@ final class Voice {
 
     /** The phone's voice says everything that has no sound yet. */
     private void byPhone(String why) {
-        for (Piece p : queue) if (p.sound == null) p.byPhone = true;
+        for (Piece p : queue) if (p.sound == null && (p.flow == null || !p.flow.playable())) p.byPhone = true;
         if (voice == null) return;
         voice = null;
         ear.trouble(why + INSTEAD);
@@ -209,6 +250,7 @@ final class Voice {
         // Sound that arrives after the phone took over is not needed any more.
         if (p.byPhone) sayByPhone(p);
         else if (p.sound != null) play(p);
+        else if (p.flow != null && p.flow.playable()) play(p.flow);
     }
 
     private void done(int mine) {
@@ -217,6 +259,37 @@ final class Voice {
         Piece p = queue.poll();
         if (p != null) drop(p);
         next();
+    }
+
+    /** Plays what has arrived and goes on as more comes. */
+    private void play(Flow f) {
+        int mine = run;
+        speaking = true;
+        out.execute(() -> {
+            AudioTrack t = null;
+            try {
+                AudioFormat kind = new AudioFormat.Builder().setSampleRate(Flow.RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build();
+                int least = AudioTrack.getMinBufferSize(Flow.RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                t = new AudioTrack.Builder().setAudioAttributes(speech).setAudioFormat(kind).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(least, Flow.RATE / 5 * 2)).build();
+                t.play();
+                byte[] some = new byte[4096];
+                int at = 0;
+                for (int n; mine == run && (n = f.read(at, some)) > 0; at += n) {
+                    if (t.write(some, 0, n) < 0) throw new IllegalStateException("sound was not taken");
+                }
+                // The end is still on its way to the speaker.
+                long left = (at / 2 - (t.getPlaybackHeadPosition() & 0xffffffffL)) * 1000 / Flow.RATE + 60;
+                t.stop();
+                for (; left > 0 && mine == run; left -= 40) Thread.sleep(Math.min(left, 40));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IllegalStateException | UnsupportedOperationException | IllegalArgumentException e) {
+                Log.w("Lumus", "sound", e);
+            } finally {
+                if (t != null) t.release();
+            }
+            main.post(() -> done(mine));
+        });
     }
 
     private void play(Piece p) {

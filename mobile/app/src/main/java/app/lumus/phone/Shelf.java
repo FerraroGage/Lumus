@@ -73,6 +73,8 @@ final class Shelf {
         open.edit().remove(name).apply();
         bad.remove(name);
         for (File f : new File[] {file(name), new File(dir, name + ".part")}) if (f.exists() && !f.delete()) Log.w("Lumus", "stays: " + f);
+        File[] marks = context.getFilesDir().listFiles((d, n) -> (n.startsWith("try-") || n.startsWith("fine-")) && n.endsWith("-" + name));
+        if (marks != null) for (File f : marks) if (!f.delete()) Log.w("Lumus", "stays: " + f);
         // The engine keeps a prepared copy of a model, which is about half as big again.
         File[] ready = new File(context.getCacheDir(), "engine").listFiles((d, n) -> n.startsWith(name));
         if (ready != null) for (File f : ready) if (!f.delete()) Log.w("Lumus", "stays: " + f);

@@ -430,11 +430,20 @@ public class AssistActivity extends Activity implements Voice.Ear {
     /** Gets the model into memory while the person is still speaking. */
     private void warm() {
         try {
-            JSONObject m = model(config());
-            if (m != null) pass(new JSONObject().put("do", "warm").put("model", m));
+            JSONObject config = config(), m = model(config);
+            if (m == null) return;
+            JSONObject q = new JSONObject().put("do", "warm").put("model", m);
+            // Later on, the model has the talk so far in its head already.
+            if (turns.length() == 0) q.put("system", system(config));
+            pass(q);
         } catch (JSONException e) {
             Log.w("Lumus", "warm", e);
         }
+    }
+
+    private String system(JSONObject config) {
+        String rules = config.optString("rules"), persona = config.optString("persona");
+        return "You are " + config.optString("name", "Lumus") + ", " + SYSTEM + " It is " + now + "." + (persona.isEmpty() ? "" : "\n\n" + persona) + (rules.isEmpty() ? "" : "\n\n" + rules);
     }
 
     private void ask() {
@@ -446,10 +455,8 @@ public class AssistActivity extends Activity implements Voice.Ear {
                 speak(none);
                 return;
             }
-            String rules = config.optString("rules"), persona = config.optString("persona");
             asked = new JSONObject().put("do", "say").put("model", m).put("think", false)
-                    .put("system", "You are " + config.optString("name", "Lumus") + ", " + SYSTEM + " It is " + now + "." + (persona.isEmpty() ? "" : "\n\n" + persona) + (rules.isEmpty() ? "" : "\n\n" + rules))
-                    .put("turns", latest());
+                    .put("system", system(config)).put("turns", latest(m.optInt("room", Talker.CONTEXT)));
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -459,8 +466,8 @@ public class AssistActivity extends Activity implements Voice.Ear {
     }
 
     /** The newest turns, which have to fit in what the model can read. */
-    private JSONArray latest() throws JSONException {
-        int room = 6000, from = turns.length();
+    private JSONArray latest(int context) throws JSONException {
+        int room = context * 3 / 2, from = turns.length();
         while (from > 0 && (room -= turns.getJSONObject(from - 1).getString("text").length()) > 0) from--;
         if (from == turns.length()) from--;
         while (from < turns.length() - 1 && !turns.getJSONObject(from).getBoolean("user")) from++;

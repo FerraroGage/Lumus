@@ -7,9 +7,12 @@ import com.google.ai.edge.litertlm.Conversation;
 import com.google.ai.edge.litertlm.ConversationConfig;
 import com.google.ai.edge.litertlm.Engine;
 import com.google.ai.edge.litertlm.EngineConfig;
+import com.google.ai.edge.litertlm.ExperimentalFlags;
 import com.google.ai.edge.litertlm.Message;
 import com.google.ai.edge.litertlm.MessageCallback;
+import com.google.ai.edge.litertlm.ModelInfo;
 import com.google.ai.edge.litertlm.ThinkingConfig;
+import android.util.Log;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -22,7 +25,23 @@ import java.util.regex.Pattern;
 final class Talker implements AutoCloseable {
     record Turn(boolean user, String text, String image) {}
 
-    record Answer(String text, String thinking, boolean cut, int pieces, long millis) {}
+    /** The last two are the time from the first piece to the end, and the time until the first piece. */
+    record Answer(String text, String thinking, boolean cut, int pieces, long millis, long first) {}
+
+    enum Chip { PROCESSOR, GRAPHICS, AI }
+
+    /** What a file says about itself. Not every file does. */
+    record Facts(boolean sees, boolean guesses, int context) {
+        static Facts of(String model) {
+            try (ModelInfo i = ModelInfo.from(model)) {
+                int most = i.maxContextTokens();
+                return new Facts(i.inputModalities().getVision(), i instanceof ModelInfo.Llm l && l.hasSpeculativeDecodingSupport(), most > 0 ? Math.min(CONTEXT, most) : CONTEXT);
+            } catch (Exception | LinkageError e) {
+                Log.w("LumusModels", "the file says nothing about itself", e);
+                return new Facts(true, false, CONTEXT);
+            }
+        }
+    }
 
     interface Hears {
         void now(String text, String thinking);
@@ -40,24 +59,47 @@ final class Talker implements AutoCloseable {
     private boolean thinks;
     volatile boolean stop;
 
-    Talker(String model, boolean graphics, boolean sees, String cache, int threads) {
-        Backend cpu = new Backend.CPU(threads, null), fast = graphics ? new Backend.GPU() : cpu;
-        engine = new Engine(new EngineConfig(model, fast, sees ? fast : null, null, CONTEXT, sees ? 1 : null, cache));
-        engine.initialize();
+    /** With guess, a small part of the model writes ahead and the rest only checks. That needs a model made for it. */
+    Talker(String model, Chip chip, boolean guess, boolean sees, int context, String cache, int threads, String libraries) {
+        Backend on = switch (chip) {
+            case PROCESSOR -> new Backend.CPU(threads, null);
+            case GRAPHICS -> new Backend.GPU();
+            case AI -> new Backend.NPU(libraries);
+        };
+        engine = new Engine(new EngineConfig(model, on, sees ? on : null, null, context, sees ? 1 : null, cache));
+        ExperimentalFlags.INSTANCE.setEnableSpeculativeDecoding(guess);
+        try {
+            engine.initialize();
+        } finally {
+            ExperimentalFlags.INSTANCE.setEnableSpeculativeDecoding(false);
+        }
+    }
+
+    /** Reads the instructions and what was said before, so that only the question is left to read. */
+    void ready(String system, List<Turn> before, boolean think) {
+        if (!open(system, before, think)) join(system, before, think, true);
+    }
+
+    private boolean open(String system, List<Turn> before, boolean think) {
+        return talk != null && talk.isAlive() && rules.equals(system) && thinks == think && read.equals(before);
+    }
+
+    private void join(String system, List<Turn> before, boolean think, boolean now) {
+        forget();
+        List<Message> old = new ArrayList<>();
+        for (Turn t : before) old.add(t.user ? Message.Companion.user(contents(t)) : Message.Companion.model(t.text));
+        talk = engine.createConversation(new ConversationConfig(Contents.Companion.of(system), old, List.of(), null, false, null, Map.of("enable_thinking", think), null, now));
+        rules = system;
+        thinks = think;
+        read = new ArrayList<>(before);
     }
 
     Answer say(String system, List<Turn> turns, boolean think, Hears on) throws Exception {
         stop = false;
         List<Turn> before = turns.subList(0, turns.size() - 1);
         Turn last = turns.get(turns.size() - 1);
-        if (talk == null || !talk.isAlive() || !rules.equals(system) || thinks != think || !read.equals(before)) {
-            forget();
-            List<Message> old = new ArrayList<>();
-            for (Turn t : before) old.add(t.user ? Message.Companion.user(contents(t)) : Message.Companion.model(t.text));
-            talk = engine.createConversation(new ConversationConfig(Contents.Companion.of(system), old, List.of(), null, false, null, Map.of("enable_thinking", think)));
-            rules = system;
-            thinks = think;
-        }
+        long asked = System.nanoTime();
+        if (!open(system, before, think)) join(system, before, think, false);
         read = List.of();
 
         StringBuilder raw = new StringBuilder(), thought = new StringBuilder();
@@ -105,7 +147,8 @@ final class Talker implements AutoCloseable {
             read = new ArrayList<>(turns);
             read.add(new Turn(false, now[0], null));
         }
-        return new Answer(now[0], now[1], "max_tokens".equals(end[0]), pieces[0], first[0] == 0 ? 0 : (System.nanoTime() - first[0]) / 1_000_000);
+        return new Answer(now[0], now[1], "max_tokens".equals(end[0]), pieces[0],
+                first[0] == 0 ? 0 : (System.nanoTime() - first[0]) / 1_000_000, first[0] == 0 ? 0 : (first[0] - asked) / 1_000_000);
     }
 
     private static Contents contents(Turn t) {

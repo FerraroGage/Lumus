@@ -27,6 +27,9 @@ android {
     buildTypes {
         release { signingConfig signingConfigs.findByName("own") ?: signingConfigs.debug }
     }
+    // The engine finds the library for the AI chip only as a file of its own.
+    packaging { jniLibs { useLegacyPackaging = true; excludes += "**/libLiteRtCompilerPlugin_*.so" } }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -35,6 +38,8 @@ android {
 
 dependencies {
     implementation "com.google.ai.edge.litertlm:litertlm-android:0.21.0"
+    // Runs models on the AI chip of Pixel phones.
+    implementation "com.google.ai.edge.litert:litert-npu-runtime-google-tensor:2.5.0"
     implementation "com.microsoft.onnxruntime:onnxruntime-android:1.32.0"
     testImplementation "junit:junit:4.13.2"
 }

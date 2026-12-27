@@ -8,8 +8,12 @@ import java.util.regex.Pattern;
 /** Cuts an answer into sentences while it is still being written, so reading aloud can start early. */
 final class Sentences {
     private static final Pattern END = Pattern.compile("[.!?\u2026]+[\"')\\]\u201d\u2019]*\\s+|[\u3002\uff01\uff1f]|\\n+");
+    private static final Pattern PAUSE = Pattern.compile("[,;:\u2013\u2014]\\s+|[\u3001\uff0c]");
+    /** The first piece may end at a pause after this many letters. */
+    private static final int SHORT = 40;
     private static final int LONG = 300;
     private int at;
+    private boolean begun;
 
     /** The sentences that are finished since the last time, or everything left when the answer has ended. */
     List<String> take(String soFar, boolean ended) {
@@ -17,6 +21,15 @@ final class Sentences {
         List<String> out = new ArrayList<>();
         if (at > t.length()) at = t.length();
         Matcher m = END.matcher(t);
+        if (!begun) {
+            // Whoever waits for the first word should not have to wait for a whole long sentence.
+            int end = m.find(at) ? m.end() : t.length();
+            Matcher p = PAUSE.matcher(t);
+            if (p.find(Math.min(at + SHORT, end)) && p.end() < end) {
+                add(out, t.substring(at, p.end()));
+                at = p.end();
+            }
+        }
         while (m.find(at)) {
             add(out, t.substring(at, m.end()));
             at = m.end();
@@ -25,6 +38,7 @@ final class Sentences {
             add(out, t.substring(at));
             at = t.length();
         }
+        begun |= !out.isEmpty();
         return out;
     }
 

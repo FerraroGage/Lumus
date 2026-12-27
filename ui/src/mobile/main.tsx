@@ -7,6 +7,7 @@ import "./mobile.css";
 import { Icon, Mark, type IconName } from "../icons";
 import { render as markdown } from "../markdown";
 import { cancel, follow, info, messages, parseLink, Refused, start, type Said } from "./client";
+import * as hub from "./hub";
 import * as local from "./local";
 import * as profiles from "./profiles";
 import { chats as load, drop, keep, newId, save, saved, type Chat } from "./store";
@@ -84,7 +85,7 @@ async function collect(c: Chat, first: boolean) {
   if (!c.job || running.value[c.id]) return;
   const on = c.on ?? "far";
   const g = conn.value;
-  const m = local.MODELS.find((x) => x.id === on);
+  const m = local.all.value.find((x) => x.id === on);
   if (on === "far" ? !g : !m || !local.able) return;
   const stop = new AbortController();
   running.value = { ...running.value, [c.id]: stop };
@@ -118,6 +119,7 @@ async function collect(c: Chat, first: boolean) {
       const r = await (first ? local.say(job, m, asked, profiles.of(c.as), rules.value, think.value, hear, stop.signal) : local.again(job, hear, stop.signal));
       if (r.text || r.thinking) last = { role: "assistant", text: r.text ?? "", thinking: r.thinking };
       if (r.speed) local.measured(m.id, r.speed);
+      if (r.chip && r.wait) local.ran(m.id, r.chip, r.wait);
       if (r.cut) problem = "The answer got too long and was cut off.";
     }
   } catch (e) {
@@ -325,15 +327,105 @@ const Page = ({ title, children }: { title: string; children: preact.ComponentCh
   </div>
 );
 
+const CHIPS: Record<local.Chip, string> = { processor: "processor", graphics: "graphics chip", ai: "AI chip" };
+const hunting = signal(false);
+
+/** Looks for chat models on Hugging Face, or opens one from a link. */
+function Hunt() {
+  const [words, setWords] = useState("");
+  const [asked, setAsked] = useState("");
+  const [list, setList] = useState<hub.Hit[]>([]);
+  const [only, setOnly] = useState<"quick" | "all" | "sees">("quick");
+  const [shown, setShown] = useState(20);
+  const [wait, setWait] = useState(true);
+  const [err, setErr] = useState("");
+  const [one, setOne] = useState<{ name: string; files: local.Model[] } | null>(null);
+  const stop = useRef<AbortController | null>(null);
+  const run = async (f: (s: AbortSignal) => Promise<void>) => {
+    stop.current?.abort();
+    const mine = (stop.current = new AbortController());
+    setErr(""); setWait(true);
+    try {
+      await f(mine.signal);
+    } catch (e) {
+      if (!mine.signal.aborted) setErr(e instanceof hub.Refused ? e.message : "Hugging Face sent something that Lumus could not read.");
+    }
+    if (!mine.signal.aborted) setWait(false);
+  };
+  const look = (w: string) => run(async (s) => {
+    setOne(null); setList([]); setAsked(w); setShown(20);
+    const l = await hub.search(w, s);
+    if (!s.aborted) setList(l);
+  });
+  const instead = (l: hub.Hit[], w: string) => { setOne(null); setAsked(w); setShown(20); setOnly("all"); setList(l); };
+  const open = (repo: string, path?: string) => run(async (s) => {
+    setOne({ name: repo, files: [] });
+    try {
+      const files = await hub.open(repo, path);
+      if (!s.aborted) setOne({ name: repo, files });
+    } catch (e) {
+      if (s.aborted || !(e instanceof hub.Refused) || !e.instead) throw e;
+      const l = await hub.search(e.instead, s);
+      if (s.aborted) return;
+      instead(l, e.instead);
+      setErr(`${e.message}${l.length ? " These versions do run here." : ""}`);
+    }
+  });
+  const go = (text: string) => {
+    const p = hub.pointed(text);
+    if (p) void open(p.repo, p.path);
+    else if (/https?:|\.(co|com)\//i.test(text)) { stop.current?.abort(); setOne(null); setWait(false); setErr("That is not a link to a model on Hugging Face."); }
+    else { if (text.trim()) setOnly("all"); void look(text); }
+  };
+  useEffect(() => { void look(""); return () => stop.current?.abort(); }, []);
+  const fits = list.filter((h) => (only === "quick" ? h.size !== null && h.size <= hub.QUICK : only === "sees" ? h.sees : true));
+  return (
+    <div class="talk-phone over" role="dialog" aria-label="Find a model">
+      <header class="top"><Button icon="x" label="Close" onClick={() => (hunting.value = false)} /><div><b>Find a model</b></div><span class="round" /></header>
+      <div class="page-phone">
+        <form class="key-phone" onSubmit={(e) => { e.preventDefault(); go(words); }}>
+          <input type="text" aria-label="Search, or paste a Hugging Face link" placeholder="Search, or paste a link" autocapitalize="off" autocorrect="off" spellcheck={false} value={words} onInput={(e) => setWords(e.currentTarget.value)} />
+          <button type="submit" class="btn">{hub.pointed(words) ? "Open" : "Search"}</button>
+        </form>
+        {err && <p class="err" role="alert">{err}</p>}
+        {one ? (
+          <>
+            <div class="ways"><button type="button" class="btn small" onClick={() => { setOne(null); setErr(""); if (!list.length) void look(asked); }}>Back to the list</button></div>
+            <h2>{one.name}</h2>
+            {one.files.length > 1 && <p>The first one suits this phone best. Smaller files are quicker and make more mistakes.</p>}
+            {one.files.slice(0, 8).map((m) => <Card key={m.id} m={m} />)}
+            {one.files.length > 0 && <p class="hint">Lumus has not tried this model. Its makers are responsible for what it says. <a href={`https://huggingface.co/${one.name}`}>Read about it</a></p>}
+          </>
+        ) : (
+          <>
+            <div class="ways">{([["quick", "Quick ones"], ["all", "All"], ["sees", "See pictures"]] as const).map(([k, t]) => <button type="button" class={`btn small${only === k ? " primary" : ""}`} aria-pressed={only === k} key={k} onClick={() => { setOnly(k); setShown(20); }}>{t}</button>)}</div>
+            {fits.slice(0, shown).map((h) => (
+              <article class="model-phone model-found" key={h.repo}>
+                <div><b>{h.name}</b><small>{hub.about(h)}</small></div>
+                <button type="button" class="btn small" aria-label={`Open ${h.name}`} onClick={() => void open(h.repo)}>Open</button>
+              </article>
+            ))}
+            {!wait && !err && !fits.length && <p>{list.length ? "None of these fit. Try All." : "Nothing found that runs on a phone. Try another word."}</p>}
+            {fits.length > shown && <button type="button" class="btn small" onClick={() => setShown(shown + 20)}>More models</button>}
+          </>
+        )}
+        {wait && <p class="hint" role="status">Looking on Hugging Face</p>}
+        {!one && <p class="hint">Only models in the .litertlm format run on a phone, and only those that fit in the memory of this one are listed.</p>}
+      </div>
+    </div>
+  );
+}
+
 function Card({ m }: { m: local.Model }) {
   const fit = local.fit(m, local.specs!);
-  const have = local.have(m), on = local.coming(m), speed = local.speeds.value[m.id];
+  const have = local.have(m), on = local.coming(m), speed = local.speeds.value[m.id], ran = local.runs.value[m.id];
   const used = have && (m.job === "chat" ? who.value?.here === m : painter.value === m);
   return (
     <article class={`model-phone${used ? " on" : ""}`}>
       <header><b>{m.name}</b><span class={`rate ${fit}`}>{speed ? `${speed} words a second` : FIT[fit]}</span></header>
       <p>{m.text}</p>
       <small>{m.maker}, {local.gb(local.size(m))}, {m.license}{m.sees ? ", sees pictures" : ""}</small>
+      {have && ran && <small>Last time on the {CHIPS[ran.chip]}, first word after {ran.wait} s</small>}
       <Progress m={m} />
       <div class="ways">
         {have && (used ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => local.choose(m.job, m.id)}>Use</button>)}
@@ -346,13 +438,17 @@ function Card({ m }: { m: local.Model }) {
 }
 
 function Models() {
-  const list = (job: local.Job) => local.MODELS.filter((m) => m.job === job).map((m) => <Card key={m.id} m={m} />);
+  const list = (f: (m: local.Model) => boolean | undefined) => local.all.value.filter(f).map((m) => <Card key={m.id} m={m} />);
   const far = conn.value;
   return (
     <Page title="Models">
       <Device />
-      <h2>Chat</h2>{list("chat")}
-      <h2>Pictures</h2>{list("picture")}
+      <h2>Quick chat models</h2>{list((m) => m.job === "chat" && m.quick)}
+      <h2>Slower chat models</h2>{list((m) => m.job === "chat" && !m.quick && !m.own)}
+      <h2>From Hugging Face</h2>{list((m) => m.own)}
+      <p>Search for more, or paste the link of a model.</p>
+      <div class="ways"><button type="button" class="btn small" onClick={() => (hunting.value = true)}>Find a model</button></div>
+      <h2>Pictures</h2>{list((m) => m.job === "picture")}
       <h2>Borrowed graphics card</h2>
       <article class={`model-phone${who.value?.far ? " on" : ""}`}>
         {far ? (
@@ -613,7 +709,7 @@ function Settings() {
         </>
       )}
       <h2>Privacy</h2>
-      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and the phone's own voice are built into Android and may go online for some languages. What a voice from Fish Audio or ElevenLabs reads goes to that service. New versions of Lumus come from GitHub.</p>
+      <p>Chats, pictures and instructions are kept on this phone. Models that run here send nothing anywhere. With a borrowed graphics card, that chat goes to that computer. The microphone and the phone's own voice are built into Android and may go online for some languages. What a voice from Fish Audio or ElevenLabs reads goes to that service. Models come from Hugging Face, which sees what you search for there. New versions of Lumus come from GitHub.</p>
       <h2>Only on a computer</h2>
       <p>Videos, connectors and changing project files need Lumus for Windows. No phone has the memory for the video models.</p>
       <h2>Made with</h2>
@@ -805,7 +901,8 @@ function Composer({ busy }: { busy: boolean }) {
   return (
     <div class="write">
       {image && <div class="picked"><img src={image} alt="Picture to send" /><Button icon="x" label="Remove picture" onClick={() => setImage(undefined)} /></div>}
-      <textarea ref={box} rows={1} placeholder={draw ? "Describe a picture" : "Message"} aria-label="Message" value={text} onInput={(e) => setText(e.currentTarget.value)} />
+      <textarea ref={box} rows={1} placeholder={draw ? "Describe a picture" : "Message"} aria-label="Message" value={text} onInput={(e) => setText(e.currentTarget.value)}
+        onFocus={() => { if (w?.here && !draw && !Object.keys(running.value).length) local.warm(w.here, current.value?.messages ?? [], current.value ? profiles.of(current.value.as) : profiles.active(), rules.value, think.value); }} />
       <div class="write-row">
         {w?.sees && !draw && <Button icon="images" label="Add a picture" onClick={() => file.current?.click()} />}
         <input ref={file} type="file" accept="image/*" hidden onChange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (f) shrink(f).then(setImage, () => tell("This picture could not be opened.")); }} />
@@ -892,6 +989,7 @@ function App() {
         : v === "profiles" && local.able ? <Profiles />
         : ready ? <Talk />
         : local.able ? <Welcome /> : <Connect given="" />}
+      {hunting.value && <Hunt />}
       {finding.value && <Finder pick={finding.value} />}
       {drawer.value && <Drawer />}
       {note.value && <div class="note" role="status">{note.value}</div>}
@@ -910,6 +1008,7 @@ window.lumusTalk = (turns, as) => {
 if (local.able) effect(() => { void graphics.value; local.assist(local.using("chat"), profiles.active(), rules.value); });
 window.lumusBack = () => {
   if (finding.value) finding.value = null;
+  else if (hunting.value) hunting.value = false;
   else if (drawer.value) drawer.value = false;
   else if (linking.value !== null && (conn.value || local.able)) linking.value = null;
   else if (view.value === "profiles" && editing.value) editing.value = null;

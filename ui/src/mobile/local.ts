@@ -7,7 +7,7 @@ import { drawn, type Said } from "./client";
 export interface Specs { name: string; android: string; chip: string; graphics: string; cores: number; mhz: number; ram: number; ramFree: number; bits64: boolean; quick: boolean }
 export type Coming = { name: string; state: "loading" | "waiting" | "wifi" | "checking" | "failed"; done: number; total: number; why?: string };
 interface Shelf { files: Record<string, number>; coming: Coming[]; free: number }
-interface File { name: string; repo: string; at: string; path: string; size: number; sha: string }
+export interface File { name: string; repo: string; at: string; path: string; size: number; sha: string }
 export type Job = "chat" | "picture";
 export interface Model {
   id: string; name: string; maker: string; job: Job; text: string; license: string; files: File[];
@@ -15,13 +15,22 @@ export interface Model {
   well: number; least: number;
   sees?: boolean; thinks?: boolean; graphics?: boolean; coder?: boolean;
   filling?: number; steps?: number;
+  /** Small or made for speed. */
+  quick?: boolean;
+  /** Only for the AI chip of a phone, and of which. */
+  ai?: boolean; chip?: string;
+  /** How much it can read at once, when that is less than usual. */
+  room?: number;
+  /** Found on Hugging Face by the person. */
+  own?: boolean;
 }
+export type Chip = "processor" | "graphics" | "ai";
 export type Fit = "great" | "slow" | "no";
 
 export type Event =
   | { type: "step"; job: string; part: "wake" | "read" | "load" | "draw" | "finish"; step?: number; of?: number }
   | { type: "text"; job: string; text: string; thinking: string }
-  | { type: "end"; job: string; error?: string; text?: string; thinking?: string; cut?: boolean; speed?: number; graphics?: boolean; made?: string; millis?: number }
+  | { type: "end"; job: string; error?: string; text?: string; thinking?: string; cut?: boolean; speed?: number; chip?: Chip; wait?: number; made?: string; millis?: number }
   | { type: "gone"; job: string }
   | { type: "heard" | "trouble"; text: string }
   | { type: "quiet"; ok: boolean }
@@ -65,7 +74,12 @@ export const MODELS: Model[] = [
     files: [file("gemma-4-E4B-it.litertlm", "litert-community/gemma-4-E4B-it-litert-lm", "b36a48015f01c40eb6f973fc4dd3b7e67d1f734e", "gemma-4-E4B-it.litertlm", 3486040064, "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d")],
   },
   {
-    id: "gemma-4-e2b", name: "Gemma 4 E2B", maker: "Google", job: "chat", license: "Apache 2.0", well: 8, least: 6, sees: true, thinks: true, graphics: true,
+    id: "gemma-4-e2b-g5", name: "Gemma 4 E2B for Tensor G5", maker: "Google", job: "chat", license: "Apache 2.0", well: 8, least: 8, thinks: true, ai: true, chip: "Tensor G5", quick: true,
+    text: "Runs on the AI chip of this phone, so it starts to answer sooner. Text only. New here and not tested by us on a real phone.",
+    files: [file("gemma-4-E2B-it_Google_Tensor_G5.litertlm", "litert-community/gemma-4-E2B-it-litert-lm", "c6a1202a829ddd234650c1adaebfa7215c935c8b", "gemma-4-E2B-it_Google_Tensor_G5.litertlm", 3206299658, "72d056066f34362adcecf6b76995de67ad899f6f33dfe9079593c1acd2984191")],
+  },
+  {
+    id: "gemma-4-e2b", name: "Gemma 4 E2B", maker: "Google", job: "chat", license: "Apache 2.0", well: 8, least: 6, sees: true, thinks: true, graphics: true, quick: true,
     text: "The one to start with. Quick answers, and it understands photos.",
     files: [file("gemma-4-E2B-it.litertlm", "litert-community/gemma-4-E2B-it-litert-lm", "c6a1202a829ddd234650c1adaebfa7215c935c8b", "gemma-4-E2B-it.litertlm", 2481831936, "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415")],
   },
@@ -73,6 +87,21 @@ export const MODELS: Model[] = [
     id: "qwen3.5-4b", name: "Qwen3.5 4B", maker: "Alibaba", job: "chat", license: "Apache 2.0", well: 12, least: 8, thinks: true, coder: true,
     text: "Stronger at code and small games, and slower. Text only.",
     files: [file("Qwen3.5-4B_mixed_int4.litertlm", "litert-community/Qwen3.5-4B", "598393e9548d831df216fe6b528be305769f1119", "Qwen3.5-4B_mixed_int4.litertlm", 2754166784, "878e5d1926ecc4930e24c62de43a7038edeeb0c57446231086b139892984a5fd")],
+  },
+  {
+    id: "lfm3-1.7b", name: "LFM3 1.7B", maker: "Liquid AI", job: "chat", license: "LFM Open License", well: 6, least: 4, graphics: true, quick: true, room: 2048,
+    text: "Good answers for its size. Text only, and it forgets the start of long chats sooner.",
+    files: [file("LFM3-1.7B_int4_gpu_ekv2048.litertlm", "litert-community/LFM3-1.7B-LiteRT", "610c5b95ad26cdb0ffbc3de020f9abb16f754f07", "LFM3-1.7B_int4_gpu_ekv2048.litertlm", 989282304, "b78c1171786072fe6a820df196392b7823822ab6206bb8df4113051642ecf7a0")],
+  },
+  {
+    id: "lfm2.5-1.2b", name: "LFM2.5 1.2B", maker: "Liquid AI", job: "chat", license: "LFM Open License", well: 4, least: 3, graphics: true, quick: true,
+    text: "Quicker still, for everyday questions. Text only.",
+    files: [file("LFM2.5-1.2B-Instruct_int4_gpu.litertlm", "litert-community/LFM2.5-1.2B-Instruct", "67763498b4299e912a83984906c3a7f54e5256ef", "LFM2.5-1.2B-Instruct_int4_gpu.litertlm", 736220768, "8d3a4d73e121166ad377e9c51148d38ee383c223661f4219e01f22a0fe1d4a1a")],
+  },
+  {
+    id: "lfm2.5-350m", name: "LFM2.5 350M", maker: "Liquid AI", job: "chat", license: "LFM Open License", well: 3, least: 2, graphics: true, quick: true,
+    text: "The quickest one. Fine for short and simple things, and often wrong about facts.",
+    files: [file("LFM2.5-350M_int8_v0200.litertlm", "litert-community/LFM2.5-350M", "3eddf61cdbeec9a2a22776039e52e86f7c637b61", "LFM2.5-350M_int8_v0200.litertlm", 406388736, "86ec4d2d36b3a3b982fc90ff7a95b673f85444d6cfc70d926320d9e460b66d53")],
   },
   {
     id: "qwen3.5-0.8b", name: "Qwen3.5 0.8B", maker: "Alibaba", job: "chat", license: "Apache 2.0", well: 4, least: 3, sees: true,
@@ -111,13 +140,13 @@ export const size = (m: Model) => m.files.reduce((n, f) => n + f.size, 0);
 export const ramOf = (s: Specs) => [2, 3, 4, 6, 8, 12, 16, 18, 24, 32].find((g) => s.ram / 2 ** 30 <= g) ?? Math.round(s.ram / 2 ** 30);
 export function fit(m: Model, s: Specs): Fit {
   const ram = ramOf(s);
-  if (!s.bits64 || ram < m.least) return "no";
+  if (!s.bits64 || ram < m.least || (m.chip && !s.chip.includes(m.chip))) return "no";
   return ram >= m.well && s.quick ? "great" : "slow";
 }
 /** The best model for each job that runs well, or else the smallest that runs at all. */
 export function advise(s: Specs): Model[] {
   return (["chat", "picture"] as Job[]).flatMap((job) => {
-    const all = MODELS.filter((m) => m.job === job && !m.coder);
+    const all = MODELS.filter((m) => m.job === job && !m.coder && !m.ai);
     const pick = all.find((m) => fit(m, s) === "great") ?? all.filter((m) => fit(m, s) === "slow").sort((a, b) => size(a) - size(b))[0];
     return pick ? [pick] : [];
   });
@@ -132,7 +161,15 @@ export function look() {
   if (shelf.value.coming.some((c) => c.state !== "failed")) timer = window.setTimeout(look, 1000);
 }
 export const have = (m: Model) => m.files.every((f) => f.name in shelf.value.files);
-export const mine = computed(() => MODELS.filter(have));
+/** Models the person found on Hugging Face. */
+export const added = signal<Model[]>(JSON.parse(localStorage.getItem("added") ?? "[]"));
+function keepAdded(all: Model[]) {
+  added.value = all;
+  localStorage.setItem("added", JSON.stringify(all));
+}
+/** Without those made for the chip of another phone. */
+export const all = computed(() => [...MODELS.filter((m) => !m.chip || !!specs?.chip.includes(m.chip)), ...added.value]);
+export const mine = computed(() => all.value.filter(have));
 /** One line for all files of a model. */
 export function coming(m: Model): Coming | null {
   const c = shelf.value.coming.filter((x) => m.files.some((f) => f.name === x.name));
@@ -142,13 +179,15 @@ export function coming(m: Model): Coming | null {
   return { ...worst, name: m.name, done, total: size(m) };
 }
 export function get(m: Model, anyNetwork: boolean) {
-  for (const f of m.files) phone!.get(f.name, `https://huggingface.co/${f.repo}/resolve/${f.at}/${f.path}`, f.size, f.sha, m.name, anyNetwork);
+  if (m.own && !added.value.some((x) => x.id === m.id)) keepAdded([...added.value, m]);
+  for (const f of m.files) phone!.get(f.name, `https://huggingface.co/${f.repo}/resolve/${f.at}/${f.path.split("/").map(encodeURIComponent).join("/")}`, f.size, f.sha, m.name, anyNetwork);
   look();
 }
 export function drop(m: Model) {
   // Another model may still need a part they share.
-  const others = MODELS.filter((x) => x !== m && (have(x) || coming(x)));
+  const others = all.value.filter((x) => x.id !== m.id && (have(x) || coming(x)));
   for (const f of m.files) if (!others.some((x) => x.files.some((y) => y.name === f.name))) phone!.drop(f.name);
+  if (m.own) keepAdded(added.value.filter((x) => x.id !== m.id));
   look();
 }
 
@@ -171,6 +210,13 @@ export function measured(id: string, pieces: number) {
   localStorage.setItem("speeds", JSON.stringify(speeds.value));
 }
 
+/** Which chip a model ran on the last time, and the seconds until its first word. */
+export const runs = signal<Record<string, { chip: Chip; wait: number }>>(JSON.parse(stored("runs") ?? "{}"));
+export function ran(id: string, chip: Chip, wait: number) {
+  runs.value = { ...runs.value, [id]: { chip, wait: Math.round(wait / 100) / 10 } };
+  localStorage.setItem("runs", JSON.stringify(runs.value));
+}
+
 const listeners = new Map<string, (e: Event) => void>();
 /** What a chat model takes up in the end: the engine keeps a prepared copy beside it. */
 export const room = (m: Model) => size(m) * (m.job === "chat" ? 1.6 : 1.02);
@@ -184,6 +230,7 @@ export class Trouble extends Error {}
 const WHY: Record<string, string> = {
   MEMORY: "The phone ran out of memory. Close other apps and try again, or use a smaller model.",
   FULL: "This chat has got too long for the model. Start a new one.",
+  CHIP: "This model does not start on the AI chip of this phone. Pick another one under Models.",
   BUSY: "The model is still working on something else. Wait for it or stop it first.",
 };
 type End = Extract<Event, { type: "end" }>;
@@ -206,8 +253,8 @@ function follow(job: string, on: (e: Event) => void, stop: AbortSignal, begin: o
 const SYSTEM = "You are Lumus, a helpful assistant in a phone app. Answer clearly and to the point, in the language of the user. Use Markdown where it helps. When asked for a game, a tool or a web page, write one complete HTML file with its styles and scripts inside, made for touch, without anything from the internet.";
 const ROOM = 4096;
 /** The newest messages that leave the model space for an answer. */
-export function turns(all: Said[], sees: boolean) {
-  let room = ROOM * 0.6;
+export function turns(all: Said[], sees: boolean, most = ROOM) {
+  let room = most * 0.6;
   const out: { user: boolean; text: string; image: string | null }[] = [];
   for (let n = all.length - 1; n >= 0; n--) {
     const m = all[n];
@@ -222,8 +269,13 @@ export function turns(all: Said[], sees: boolean) {
   return out;
 }
 
+/** What the Android side has to know about a model. */
+const kind = (m: Model) => ({ file: m.files[0].name, sees: !!m.sees, ai: !!m.ai, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0", room: m.room ?? ROOM });
+/** Gets a model into memory and has it read what was said so far, while the person still writes. */
+export const warm = (m: Model, all: Said[], as: Profile, rules: string, think: boolean) =>
+  phone!.run(JSON.stringify({ do: "warm", model: kind(m), system: system(SYSTEM, as, rules), turns: all.length ? turns(all, !!m.sees, m.room) : [], think: think && !!m.thinks }));
 export const say = (job: string, m: Model, all: Said[], as: Profile, rules: string, think: boolean, on: (e: Event) => void, stop: AbortSignal) =>
-  follow(job, on, stop, { do: "say", job, model: { file: m.files[0].name, sees: !!m.sees, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0" }, system: system(SYSTEM, as, rules), turns: turns(all, !!m.sees), think: think && !!m.thinks });
+  follow(job, on, stop, { do: "say", job, model: kind(m), system: system(SYSTEM, as, rules), turns: turns(all, !!m.sees, m.room), think: think && !!m.thinks });
 /** Goes on listening to work that was begun before the page was opened anew. */
 export const again = (job: string, on: (e: Event) => void, stop: AbortSignal) => follow(job, on, stop, { do: "look", job });
 export function draw(job: string, m: Model, prompt: string, on: (e: Event) => void, stop: AbortSignal) {
@@ -247,7 +299,7 @@ export const speakers = signal<Speaker[] | null>(null);
 
 /** Tells the assistant which model and instructions to use, as it runs without this page. */
 export const assist = (m: Model | undefined, as: Profile, rules: string) =>
-  phone!.assist(JSON.stringify({ model: m ? { file: m.files[0].name, sees: !!m.sees, graphics: !!m.graphics && localStorage.getItem("graphics") !== "0" } : null, as: as.id, name: as.name, persona: persona(as), voice: as.voice, rules }));
+  phone!.assist(JSON.stringify({ model: m ? kind(m) : null, as: as.id, name: as.name, persona: persona(as), voice: as.voice, rules }));
 
 /** What to draw, when a message asks for a picture. */
 export function wish(text: string): string | null {

@@ -132,7 +132,27 @@ final class Fish {
         }
     }
 
+    /** Has a text spoken into a sound that can be played while it still arrives. */
+    void stream(String voice, String text, Flow out) throws IOException, JSONException {
+        try {
+            once(voice, text, "pcm", out);
+        } catch (Eleven.Refused | SocketTimeoutException e) {
+            throw e;
+        } catch (IOException e) {
+            // What was heard already must not come twice.
+            if (out.begun()) throw e;
+            Log.w("Lumus", "Fish Audio broke off, trying again", e);
+            once(voice, text, "pcm", out);
+        }
+    }
+
     private void once(String voice, String text, File out) throws IOException, JSONException {
+        try (OutputStream o = Files.newOutputStream(out.toPath())) {
+            once(voice, text, "mp3", o);
+        }
+    }
+
+    private void once(String voice, String text, String format, OutputStream out) throws IOException, JSONException {
         for (int again = 0; ; again++) {
             HttpURLConnection c = open("/v1/tts", key());
             try {
@@ -145,7 +165,7 @@ final class Fish {
                 c.setRequestProperty("Content-Type", "application/json");
                 c.setRequestProperty("model", MODEL);
                 try (OutputStream o = c.getOutputStream()) {
-                    o.write(new JSONObject().put("text", text).put("reference_id", voice.substring(MARK.length())).put("format", "mp3").put("latency", "balanced")
+                    o.write(new JSONObject().put("text", text).put("reference_id", voice.substring(MARK.length())).put("format", format).put("sample_rate", Flow.RATE).put("latency", "balanced")
                             .toString().getBytes(StandardCharsets.UTF_8));
                 }
                 // The sentence before may still count as running for a moment.
@@ -154,8 +174,11 @@ final class Fish {
                     continue;
                 }
                 check(c);
+                // Anything else would be played as noise.
+                if (format.equals("pcm") && !raw(c.getContentType())) throw new Eleven.Refused("Fish Audio sent something that cannot be played (" + c.getContentType() + ").");
                 try (InputStream in = c.getInputStream()) {
-                    Files.copy(in, out.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    byte[] some = new byte[8192];
+                    for (int n; (n = in.read(some)) > 0; ) out.write(some, 0, n);
                 }
                 return;
             } catch (InterruptedException e) {
@@ -165,6 +188,10 @@ final class Fish {
                 c.disconnect();
             }
         }
+    }
+
+    static boolean raw(String type) {
+        return type == null || type.matches("(?i)(audio/(x-)?(pcm|l16|raw)|application/octet-stream)\\b.*");
     }
 
     /** Fetches the sample of a voice. The key is not sent along. */
