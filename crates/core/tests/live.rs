@@ -184,7 +184,10 @@ async fn speaks_with_a_real_voice() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn serves_other_programs_for_real() {
-    let dir = std::env::var_os("LIVE_DIR").expect("LIVE_DIR");
+    let Some(dir) = std::env::var_os("LIVE_DIR") else {
+        println!("skipped: LIVE_DIR is not set");
+        return;
+    };
     let core = Core::new(dir.into(), |_| {}).unwrap();
     let mut s = core.settings();
     s.backend = Backend::Cpu;
