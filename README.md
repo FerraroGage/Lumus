@@ -93,6 +93,7 @@ If a model does not load on both cards, Lumus uses the main one.
 - chat, answer questions about photos and write small games and pages you can run right there
 - draw pictures: write "draw ..." or press Draw. They are kept under Pictures, and you can save or share them
 - find more chat models on Hugging Face, or take one from a link you paste, if it comes as a .litertlm file
+- time a model in every way the phone can run it and keep the quickest
 - read answers aloud and take dictation, with what is built into the phone
 - be the assistant of the phone: hold the power button, speak, and hear the answer. It also sets timers and alarms, switches the flashlight and opens apps, in English
 - keep profiles, such as a butler or a coach, each with its own manner and voice

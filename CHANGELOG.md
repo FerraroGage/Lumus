@@ -6,6 +6,8 @@ Only the Android app is new. The Windows app is the same as 1.4.0.
 
 - More quick chat models: LFM3 1.7B, LFM2.5 1.2B and LFM2.5 350M. The list now has the quick ones first
 - Find a model searches Hugging Face for chat models that fit the phone, or opens one from a link you paste. It has to be a .litertlm file, and not one that asks you to accept terms first
+- Uncensored models have a switch of their own in that search. It is off at first
+- Optimize, on each chat model you have, times it on the graphics chip and with different numbers of processor cores, and keeps the quickest
 - Phones with the Tensor G5, such as the Pixel 10, can run Gemma 4 E2B on their AI chip. It is a separate download under Models
 - The assistant keeps its model ready for a while instead of loading it each time it opens, and reads its instructions while you still speak. Chats get the model ready when you tap the message box
 - Gemma 4 writes faster on the graphics chip: a small part of it writes ahead and the rest checks

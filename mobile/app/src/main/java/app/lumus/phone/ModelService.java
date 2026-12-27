@@ -112,7 +112,7 @@ public class ModelService extends Service {
         try {
             JSONObject q = new JSONObject(m.getData().getString(DATA, "{}"));
             switch (q.getString("do")) {
-                case "say", "draw" -> begin(q, from);
+                case "say", "draw", "tune" -> begin(q, from);
                 case "warm" -> warm(q);
                 case "stop" -> {
                     // Only the work that was meant: it may have ended by itself in the meantime.
@@ -128,7 +128,7 @@ public class ModelService extends Service {
                 }
                 case "free" -> work.post(ModelService::free);
                 case "graphics" -> {
-                    File[] marks = getFilesDir().listFiles((d, n) -> n.startsWith("graphics-") || n.startsWith("try-") || n.startsWith("fine-"));
+                    File[] marks = getFilesDir().listFiles((d, n) -> n.startsWith("graphics-") || n.startsWith("try-") || n.startsWith("fine-") || n.startsWith("best-"));
                     if (marks != null) for (File f : marks) if (!f.delete()) Log.w(TAG, "stays: " + f);
                     work.post(ModelService::free);
                 }
@@ -178,8 +178,11 @@ public class ModelService extends Service {
         work.post(() -> {
             JSONObject end = new JSONObject();
             try {
-                if (q.getString("do").equals("say")) say(q, end);
-                else draw(q, end);
+                switch (q.getString("do")) {
+                    case "say" -> say(q, end);
+                    case "tune" -> tune(q, end);
+                    default -> draw(q, end);
+                }
             } catch (OutOfMemoryError e) {
                 free();
                 put(end, "error", "MEMORY");
@@ -209,63 +212,142 @@ public class ModelService extends Service {
         return Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
     }
 
-    /** A way to run a model. */
-    private record Way(Talker.Chip chip, boolean guess) {}
+    /** A way to run a model. The threads only matter on the processor. */
+    private record Way(Talker.Chip chip, boolean guess, int threads) {
+        String name() {
+            return chip.name().toLowerCase(Locale.ROOT) + (guess ? "-guess" : "");
+        }
+
+        @Override
+        public String toString() {
+            return name() + " " + threads;
+        }
+    }
+
+    /** All ways that a model may run here, the one that is usually best first. */
+    private static List<Way> ways(JSONObject m, Talker.Facts facts) {
+        List<Way> ways = new ArrayList<>();
+        // Such a file has nothing in it for the other chips.
+        if (m.optBoolean("ai")) return List.of(new Way(Talker.Chip.AI, false, threads()));
+        if (m.optBoolean("graphics")) {
+            if (facts.guesses()) ways.add(new Way(Talker.Chip.GRAPHICS, true, threads()));
+            ways.add(new Way(Talker.Chip.GRAPHICS, false, threads()));
+        }
+        ways.add(new Way(Talker.Chip.PROCESSOR, false, threads()));
+        return ways;
+    }
 
     private void open(JSONObject m) throws Exception {
         String file = m.getString("file");
         if (talker != null && loaded.equals(file)) return;
         free();
+        Talker.Facts facts = Talker.Facts.of(file);
+        List<Way> ways = new ArrayList<>(ways(m, facts));
+        String best = content(best(file));
+        // What was measured to be the quickest here goes first. The others are still there if it fails.
+        for (Way w : timed(m, facts)) {
+            if (!best.equals(build() + w)) continue;
+            ways.remove(w);
+            ways.add(0, w);
+        }
+        for (Way w : ways) if (start(m, w, facts)) return;
+        throw new Exception("CHIP");
+    }
+
+    private File best(String file) {
+        return new File(getFilesDir(), "best-" + new File(file).getName());
+    }
+
+    /** Loads a model in one way. False when that does not work on this phone. */
+    private boolean start(JSONObject m, Way w, Talker.Facts facts) throws Exception {
+        String file = m.getString("file");
+        free();
         File cache = new File(getCacheDir(), "engine");
         cache.mkdirs();
+        boolean safe = w.chip == Talker.Chip.PROCESSOR;
+        String name = w.name() + "-" + new File(file).getName();
+        // Some drivers crash instead of failing. The mark is still there afterwards.
+        File mark = new File(getFilesDir(), "try-" + name), fine = new File(getFilesDir(), "fine-" + name);
+        boolean proven = !safe && content(fine).equals(build());
+        int tried = content(mark).startsWith(build()) ? content(mark).length() - build().length() : 0;
+        // Android may also have ended this process for its memory, which says little about a way that has worked.
+        if (!safe && tried >= (proven ? 3 : 1)) return false;
+        try {
+            if (!safe) Files.write(mark.toPath(), (build() + "xxx".substring(0, tried + 1)).getBytes(StandardCharsets.UTF_8));
+            talker = new Talker(file, w.chip, w.guess, m.optBoolean("sees") && facts.sees(), facts.context(), cache.getPath(), w.threads, getApplicationInfo().nativeLibraryDir);
+            if (!safe && !proven) {
+                // Some only fail when the first word is made.
+                talker.say("", List.of(new Talker.Turn(true, "Hi", null)), false, (t, h) -> talker.stop = true);
+                Files.write(fine.toPath(), build().getBytes(StandardCharsets.UTF_8));
+            }
+            if (!safe && !mark.delete()) Log.w(TAG, "mark stays");
+            chip = w.chip;
+            loaded = file;
+            return true;
+        } catch (Exception e) {
+            free();
+            if (safe) throw e;
+            Log.w(TAG, "not this way: " + w, e);
+            return false;
+        }
+    }
+
+    /** The ways worth timing: also with fewer and more cores than usual. */
+    private static List<Way> timed(JSONObject m, Talker.Facts facts) {
+        List<Way> ways = new ArrayList<>(ways(m, facts));
+        if (m.optBoolean("ai")) return ways;
+        int cores = Runtime.getRuntime().availableProcessors();
+        for (int n : new int[] {2, 3, 6}) if (n < cores && n != threads()) ways.add(new Way(Talker.Chip.PROCESSOR, false, n));
+        return ways;
+    }
+
+    private static final int ENOUGH = 300;
+
+    /** Has the model answer the same question in every way it can run, and keeps the quickest. */
+    private void tune(JSONObject q, JSONObject end) throws Exception {
+        String id = q.getString("job"), file = q.getJSONObject("model").getString("file");
+        JSONObject m = q.getJSONObject("model");
         Talker.Facts facts = Talker.Facts.of(file);
-        boolean sees = m.optBoolean("sees") && facts.sees();
-        List<Way> ways = new ArrayList<>();
-        if (m.optBoolean("ai")) {
-            // Such a file has nothing in it for the other chips.
-            ways.add(new Way(Talker.Chip.AI, false));
-        } else {
-            if (m.optBoolean("graphics")) {
-                if (facts.guesses()) ways.add(new Way(Talker.Chip.GRAPHICS, true));
-                ways.add(new Way(Talker.Chip.GRAPHICS, false));
-            }
-            ways.add(new Way(Talker.Chip.PROCESSOR, false));
+        List<Way> ways = timed(m, facts);
+        Way best = null;
+        double least = Double.MAX_VALUE;
+        for (int i = 0; i < ways.size() && !stop; i++) {
+            Way w = ways.get(i);
+            tell(new JSONObject().put("type", "step").put("job", id).put("part", "tune").put("step", i + 1).put("of", ways.size()));
+            if (!start(m, w, facts)) continue;
+            Talker.Answer r = talker.say("You are a helpful assistant. Answer in plain words.", List.of(new Talker.Turn(true, "Tell me about the sea in about a hundred words.", null)), false, (text, thinking) -> {
+                if (stop || text.length() + thinking.length() >= ENOUGH) talker.stop = true;
+            });
+            int length = r.text().length() + r.thinking().length();
+            // Too little to go by.
+            if (stop || length < 40) continue;
+            // The time until this much of an answer is there.
+            double time = r.first() + (double) r.millis() * ENOUGH / length;
+            Log.i(TAG, "timed " + w + ": " + Math.round(time) + " ms, first word after " + r.first());
+            if (time >= least) continue;
+            least = time;
+            best = w;
+            end.put("chip", w.chip.name().toLowerCase(Locale.ROOT)).put("cores", w.threads).put("speed", speed(r)).put("wait", r.first());
         }
-        for (Way w : ways) {
-            boolean safe = w.chip == Talker.Chip.PROCESSOR;
-            String name = w.chip.name().toLowerCase(Locale.ROOT) + (w.guess ? "-guess-" : "-") + new File(file).getName();
-            // Some drivers crash instead of failing. The mark is still there afterwards.
-            File mark = new File(getFilesDir(), "try-" + name), fine = new File(getFilesDir(), "fine-" + name);
-            boolean proven = !safe && fine.exists() && new String(Files.readAllBytes(fine.toPath()), StandardCharsets.UTF_8).equals(build());
-            // Android may also have ended this process for its memory, which says little about a way that has worked.
-            if (!safe && mark.length() >= (proven ? 3 : 1)) continue;
-            try {
-                if (!safe) try (OutputStream o = new FileOutputStream(mark, true)) {
-                    o.write('x');
-                }
-                talker = new Talker(file, w.chip, w.guess, sees, facts.context(), cache.getPath(), threads(), getApplicationInfo().nativeLibraryDir);
-                if (!safe && !proven) {
-                    // Some only fail when the first word is made.
-                    talker.say("", List.of(new Talker.Turn(true, "Hi", null)), false, (t, h) -> talker.stop = true);
-                    Files.write(fine.toPath(), build().getBytes(StandardCharsets.UTF_8));
-                }
-                if (!safe && !mark.delete()) Log.w(TAG, "mark stays");
-                chip = w.chip;
-                loaded = file;
-                return;
-            } catch (Exception e) {
-                if (safe) throw e;
-                Log.w(TAG, "not this way: " + w, e);
-                if (talker != null) talker.close();
-                talker = null;
-            }
-        }
-        throw new Exception("CHIP");
+        free();
+        if (stop) return;
+        if (best == null) throw new Exception("TUNE");
+        Files.write(best(file).toPath(), (build() + best).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Words a second. One piece is about three quarters of a word, but several may come at once. */
+    private static double speed(Talker.Answer r) {
+        double words = Math.max(r.pieces() * 0.75, (r.text() + " " + r.thinking()).strip().split("\\s+").length);
+        return r.millis() > 500 ? words * 1000 / r.millis() : 0;
     }
 
     /** What a way was tried with. It is tried again after an update of Lumus or Android. */
     private static String build() {
-        return BuildConfig.VERSION_CODE + " " + Build.FINGERPRINT;
+        return BuildConfig.VERSION_CODE + " " + Build.FINGERPRINT + " ";
+    }
+
+    private static String content(File f) throws IOException {
+        return f.exists() ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8) : "";
     }
 
     private static List<Talker.Turn> turns(JSONObject q) throws JSONException {
@@ -300,7 +382,7 @@ public class ModelService extends Service {
             tell(e);
         });
         end.put("text", r.text()).put("thinking", r.thinking()).put("cut", r.cut()).put("chip", chip.name().toLowerCase(Locale.ROOT)).put("wait", r.first())
-                .put("speed", r.millis() > 500 ? r.pieces() * 1000.0 / r.millis() : 0);
+                .put("speed", speed(r));
     }
 
     private void draw(JSONObject q, JSONObject end) throws Exception {

@@ -218,8 +218,8 @@ public class MainActivity extends Activity {
             waiting.add(q);
             return;
         }
-        if (kind.matches("say|draw|look") && running.isEmpty()) running = q.optString("job");
-        if (kind.matches("say|draw")) {
+        if (kind.matches("say|draw|tune|look") && running.isEmpty()) running = q.optString("job");
+        if (kind.matches("say|draw|tune")) {
             startForegroundService(new Intent(this, ModelService.class));
         }
         Message m = Message.obtain();
@@ -357,7 +357,7 @@ public class MainActivity extends Activity {
         public void run(String json) throws JSONException, IOException {
             JSONObject q = new JSONObject(json);
             switch (q.getString("do")) {
-                case "say", "warm" -> {
+                case "say", "warm", "tune" -> {
                     JSONObject m = q.getJSONObject("model");
                     m.put("file", shelf.file(m.getString("file")).getPath());
                     JSONArray turns = q.getJSONArray("turns");

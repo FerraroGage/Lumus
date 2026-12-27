@@ -78,7 +78,7 @@ function put(c: Chat, store = true) {
   if (store) void keep(c).catch(() => tell("This chat could not be saved. The phone may be full."));
 }
 
-const PARTS = { wake: "Waking the model. The first time takes longer", read: "Reading", load: "Getting the paints ready", draw: "Drawing", finish: "Finishing" };
+const PARTS = { wake: "Waking the model. The first time takes longer", read: "Reading", load: "Getting the paints ready", draw: "Drawing", finish: "Finishing", tune: "Timing" };
 
 /** Collects the answer to the last message of a chat. */
 async function collect(c: Chat, first: boolean) {
@@ -329,6 +329,27 @@ const Page = ({ title, children }: { title: string; children: preact.ComponentCh
 
 const CHIPS: Record<local.Chip, string> = { processor: "processor", graphics: "graphics chip", ai: "AI chip" };
 const hunting = signal(false);
+/** Whether the search looks for models that refuse less. */
+const free = signal(localStorage.getItem("uncensored") === "1");
+/** The model that is being timed, and how far that is. */
+const timing = signal<{ id: string; text: string; stop: AbortController } | null>(null);
+
+async function quicken(m: local.Model) {
+  if (timing.value || Object.keys(running.value).length) return tell("Wait until the model is done with its answer.");
+  const stop = new AbortController();
+  timing.value = { id: m.id, text: "Getting ready", stop };
+  try {
+    const r = await local.tune(m, (e) => { if (e.type === "step" && e.part === "tune") timing.value = { id: m.id, text: `Trying way ${e.step} of ${e.of}`, stop }; }, stop.signal);
+    if (!stop.signal.aborted && r.chip) {
+      if (r.speed) local.measured(m.id, r.speed);
+      local.ran(m.id, r.chip, r.wait ?? 0);
+      tell(`${m.name} is quickest on the ${CHIPS[r.chip]}${r.chip === "processor" ? ` with ${r.cores} cores` : ""}. Lumus uses that from now on.`);
+    }
+  } catch (e) {
+    if (!stop.signal.aborted) tell(e instanceof local.Trouble ? e.message : "The model could not be timed.");
+  }
+  timing.value = null;
+}
 
 /** Looks for chat models on Hugging Face, or opens one from a link. */
 function Hunt() {
@@ -354,7 +375,7 @@ function Hunt() {
   };
   const look = (w: string) => run(async (s) => {
     setOne(null); setList([]); setAsked(w); setShown(20);
-    const l = await hub.search(w, s);
+    const l = await hub.search(w, free.value, s);
     if (!s.aborted) setList(l);
   });
   const instead = (l: hub.Hit[], w: string) => { setOne(null); setAsked(w); setShown(20); setOnly("all"); setList(l); };
@@ -365,7 +386,7 @@ function Hunt() {
       if (!s.aborted) setOne({ name: repo, files });
     } catch (e) {
       if (s.aborted || !(e instanceof hub.Refused) || !e.instead) throw e;
-      const l = await hub.search(e.instead, s);
+      const l = await hub.search(e.instead, false, s);
       if (s.aborted) return;
       instead(l, e.instead);
       setErr(`${e.message}${l.length ? " These versions do run here." : ""}`);
@@ -388,6 +409,8 @@ function Hunt() {
           <button type="submit" class="btn">{hub.pointed(words) ? "Open" : "Search"}</button>
         </form>
         {err && <p class="err" role="alert">{err}</p>}
+        <label class="tick-phone"><input type="checkbox" checked={free.value} onChange={(e) => { free.value = e.currentTarget.checked; localStorage.setItem("uncensored", free.value ? "1" : "0"); setOnly(free.value ? "all" : "quick"); void look(hub.pointed(words) ? "" : words); }} />Uncensored models</label>
+        {free.value && <p class="hint">People have changed these so that they refuse less. They also make more mistakes and can say harmful things. You are responsible for what you do with them.</p>}
         {one ? (
           <>
             <div class="ways"><button type="button" class="btn small" onClick={() => { setOne(null); setErr(""); if (!list.length) void look(asked); }}>Back to the list</button></div>
@@ -424,13 +447,16 @@ function Card({ m }: { m: local.Model }) {
     <article class={`model-phone${used ? " on" : ""}`}>
       <header><b>{m.name}</b><span class={`rate ${fit}`}>{speed ? `${speed} words a second` : FIT[fit]}</span></header>
       <p>{m.text}</p>
-      <small>{m.maker}, {local.gb(local.size(m))}, {m.license}{m.sees ? ", sees pictures" : ""}</small>
+      <small>{m.maker}, {local.gb(local.size(m))}, {m.license}{m.sees ? ", sees pictures" : ""}{hub.uncensored(m.id) ? ", uncensored" : ""}</small>
       {have && ran && <small>Last time on the {CHIPS[ran.chip]}, first word after {ran.wait} s</small>}
       <Progress m={m} />
       <div class="ways">
         {have && (used ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => local.choose(m.job, m.id)}>Use</button>)}
         {!have && !on && fit !== "no" && <button type="button" class="btn small primary" onClick={() => fetchAll([m])}>Download</button>}
         {on && on.state !== "failed" && <button type="button" class="btn small" onClick={() => local.drop(m)}>Stop</button>}
+        {have && m.job === "chat" && !m.ai && (timing.value?.id === m.id
+          ? <button type="button" class="btn small" onClick={() => timing.value?.stop.abort()}>{timing.value.text}. Stop</button>
+          : <button type="button" class="btn small" disabled={!!timing.value} onClick={() => void quicken(m)}>Optimize</button>)}
         {have && <button type="button" class="btn small quiet" onClick={() => confirm(`Delete ${m.name} from this phone?`) && (local.phone!.run(JSON.stringify({ do: "free" })), local.drop(m))}>Delete</button>}
       </div>
     </article>
@@ -464,7 +490,7 @@ function Models() {
         ) : <><p>For bigger models than a phone can hold. What you write then leaves the phone.</p><div class="ways"><button type="button" class="btn small" onClick={() => (linking.value = "")}>Connect a GPU</button></div></>}
       </article>
       <DataSwitch />
-      <p class="hint">Models come from Hugging Face. Lumus checks each file after the download. A chat model takes about half its size again once it is in use.</p>
+      <p class="hint">Models come from Hugging Face. Lumus checks each file after the download. A chat model takes about half its size again once it is in use. Optimize times a model in every way this phone can run it and keeps the quickest. That takes a few minutes and does not change its answers.</p>
     </Page>
   );
 }

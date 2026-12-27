@@ -28,9 +28,9 @@ export type Chip = "processor" | "graphics" | "ai";
 export type Fit = "great" | "slow" | "no";
 
 export type Event =
-  | { type: "step"; job: string; part: "wake" | "read" | "load" | "draw" | "finish"; step?: number; of?: number }
+  | { type: "step"; job: string; part: "wake" | "read" | "load" | "draw" | "finish" | "tune"; step?: number; of?: number }
   | { type: "text"; job: string; text: string; thinking: string }
-  | { type: "end"; job: string; error?: string; text?: string; thinking?: string; cut?: boolean; speed?: number; chip?: Chip; wait?: number; made?: string; millis?: number }
+  | { type: "end"; job: string; error?: string; text?: string; thinking?: string; cut?: boolean; speed?: number; chip?: Chip; cores?: number; wait?: number; made?: string; millis?: number }
   | { type: "gone"; job: string }
   | { type: "heard" | "trouble"; text: string }
   | { type: "quiet"; ok: boolean }
@@ -204,9 +204,8 @@ export const using = (job: Job) => {
 };
 /** Words a second, measured on this phone. */
 export const speeds = signal<Record<string, number>>(JSON.parse(stored("speeds") ?? "{}"));
-export function measured(id: string, pieces: number) {
-  // A piece is about three quarters of a word.
-  speeds.value = { ...speeds.value, [id]: Math.round(pieces * 7.5) / 10 };
+export function measured(id: string, words: number) {
+  speeds.value = { ...speeds.value, [id]: Math.round(words * 10) / 10 };
   localStorage.setItem("speeds", JSON.stringify(speeds.value));
 }
 
@@ -230,6 +229,7 @@ export class Trouble extends Error {}
 const WHY: Record<string, string> = {
   MEMORY: "The phone ran out of memory. Close other apps and try again, or use a smaller model.",
   FULL: "This chat has got too long for the model. Start a new one.",
+  TUNE: "The model gave no answer that could be timed.",
   CHIP: "This model does not start on the AI chip of this phone. Pick another one under Models.",
   BUSY: "The model is still working on something else. Wait for it or stop it first.",
 };
@@ -276,6 +276,11 @@ export const warm = (m: Model, all: Said[], as: Profile, rules: string, think: b
   phone!.run(JSON.stringify({ do: "warm", model: kind(m), system: system(SYSTEM, as, rules), turns: all.length ? turns(all, !!m.sees, m.room) : [], think: think && !!m.thinks }));
 export const say = (job: string, m: Model, all: Said[], as: Profile, rules: string, think: boolean, on: (e: Event) => void, stop: AbortSignal) =>
   follow(job, on, stop, { do: "say", job, model: kind(m), system: system(SYSTEM, as, rules), turns: turns(all, !!m.sees, m.room), think: think && !!m.thinks });
+/** Times every way the model can run on this phone and keeps the quickest. */
+export const tune = (m: Model, on: (e: Event) => void, stop: AbortSignal) => {
+  const job = crypto.randomUUID();
+  return follow(job, on, stop, { do: "tune", job, model: kind(m), turns: [] });
+};
 /** Goes on listening to work that was begun before the page was opened anew. */
 export const again = (job: string, on: (e: Event) => void, stop: AbortSignal) => follow(job, on, stop, { do: "look", job });
 export function draw(job: string, m: Model, prompt: string, on: (e: Event) => void, stop: AbortSignal) {
