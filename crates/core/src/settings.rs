@@ -166,6 +166,40 @@ fn shortcuts() -> Vec<Shortcut> {
     .to_vec()
 }
 
+/// How the app looks and moves.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Look {
+    /// Name of the colors.
+    pub color: String,
+    /// A color of the user's own for buttons and highlights, as #rrggbb.
+    pub accent: Option<String>,
+    /// serif | sans, for the answers.
+    pub letters: String,
+    /// How big everything is, in percent.
+    pub size: u32,
+    /// full | calm | off
+    pub motion: String,
+    /// The lamp on its cord in the corner.
+    pub lamp: bool,
+    /// How long an answer took and how quick it was, below each one.
+    pub speed: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            color: "clay".into(),
+            accent: None,
+            letters: "serif".into(),
+            size: 100,
+            motion: "full".into(),
+            lamp: true,
+            speed: true,
+        }
+    }
+}
+
 /// A model with a character of its own: another model with a system prompt that goes before
 /// everything that is said to it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -185,6 +219,15 @@ pub struct OwnModel {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: String,
+    pub look: Look,
+    /// Enter sends a message. Otherwise it starts a new line and Ctrl+Enter sends.
+    pub enter_sends: bool,
+    /// Opens the last chat at the start, and not a new one.
+    pub last_chat: bool,
+    /// Reads every answer aloud as soon as it is done.
+    pub read_answers: bool,
+    /// The button of Lumus in the taskbar blinks when an answer is done in the background.
+    pub blink: bool,
     pub models_dir: PathBuf,
     pub projects_dir: PathBuf,
     pub backend: Backend,
@@ -274,6 +317,11 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "system".into(),
+            look: Look::default(),
+            enter_sends: true,
+            last_chat: true,
+            read_answers: false,
+            blink: true,
             models_dir: PathBuf::new(),
             projects_dir: Paths::projects_default(),
             backend: Backend::Auto,

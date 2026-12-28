@@ -1,9 +1,10 @@
+declare const __VERSION__: string;
 import { signal, computed, batch } from "@preact/signals";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { cost } from "./markdown";
 import { leave } from "./motion";
-import type { Doing, Chat, ChatInfo, CoreEvent, Download, ImageInfo, Message, Model, Overview, Role, Settings, Update } from "./types";
+import type { Doing, Chat, ChatInfo, CoreEvent, Download, ImageInfo, Message, Model, Overview, Role, Settings, Tuning, Update } from "./types";
 
 export type Page = "chat" | "library" | "models" | "connect" | "settings";
 
@@ -58,17 +59,38 @@ export const byId = (id: string | null | undefined): Model | undefined => models
 export const downloadOf = (id: string) => downloads.value.find((d) => d.id === id);
 export const activeDownloads = computed(() => downloads.value.filter((d) => d.status === "downloading" || d.status === "queued" || d.status === "checking"));
 
+/** What the window showed last time, without anything secret, so it is there at once the next time. */
+const SHOWN = "lumus.shown";
+function keepShown(o: Overview) {
+  const s = { ...o.settings, gatewayToken: "", hfToken: "", instructions: "" };
+  const thin: Overview = { ...o, settings: s, downloads: [], loaded: null, ready: [], tuning: null, memories: [], phone: { ...o.phone, code: null, link: null }, finds: { checked: 0, list: [] }, finding: false };
+  try { localStorage.setItem(SHOWN, JSON.stringify(thin)); } catch { /* Only makes the next start a little slower. */ }
+}
+/** False while the page still shows what was there last time. */
+export const fresh = signal(false);
+export function showLast() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SHOWN) ?? "null") as Overview | null;
+    if (o?.version === __VERSION__ && o.settings.setupDone) overview.value = o;
+  } catch { /* Then it waits for the real one. */ }
+}
+let kept = 0;
 export const refresh = async () => {
   const o = await call<Overview>("overview");
+  fresh.value = true;
+  clearTimeout(kept);
+  kept = window.setTimeout(() => keepShown(o), 800);
   batch(() => {
     overview.value = o;
     downloads.value = o.downloads;
+    tuning.value = o.tuning;
   });
 };
 export const loadChats = async () => (chats.value = await call<ChatInfo[]>("chats"));
 export const loadPictures = async () => (pictures.value = await call<ImageInfo[]>("image_list"));
 
 export async function saveSettings(patch: Partial<Settings>) {
+  if (!fresh.value) await refresh();
   const s = settings.value;
   if (!s) return;
   // Shown at once. The refresh puts it right if it could not be saved.
@@ -80,10 +102,15 @@ export async function saveSettings(patch: Partial<Settings>) {
   await refresh();
 }
 
+export const tuning = signal<Tuning | null>(null);
+/** Small events for the lamp: how hard something pushed it. */
+export const push = signal({ n: 0, by: 0 });
+export const nudge = (by: number) => (push.value = { n: push.value.n + 1, by });
+
 const LAST = "lumus.chat";
-export async function openChat(id: string) {
-  const c = await act<Chat>("chat", { id });
-  if (!c) return void loadChats();
+export async function openChat(id: string, quiet = false) {
+  const c = quiet ? await call<Chat>("chat", { id }).catch(() => undefined) : await act<Chat>("chat", { id });
+  if (!c) return quiet ? void localStorage.removeItem(LAST) : void loadChats();
   // A running answer is only on disk every few seconds, so keep the copy built from events.
   const l = live.get(id);
   if (l && busy.value.has(id)) c.messages = [...c.messages.filter((m) => m.id !== l.id), l];
@@ -104,7 +131,7 @@ export function newChat(project: string | null = null) {
   setTimeout(() => document.getElementById("composer")?.focus(), 0);
 }
 
-type Way = Role | "team" | "connect" | null;
+export type Way = Role | "team" | "connect" | "compare" | null;
 export interface Queued { text: string; files: string[]; route: Way }
 const QUEUE = "lumus.queue";
 /** Messages that wait for their turn, by chat. */
@@ -131,12 +158,27 @@ export async function send(text: string, files: string[], route: Way): Promise<b
   started(c);
   return true;
 }
-export async function retry(route: Way = null) {
+export async function retry(route: Way = null, model: string | null = null) {
   const id = current.value?.id;
-  const c = id && (await act<Chat>("retry", { chat: id, route }));
+  const c = id && (await act<Chat>("retry", { chat: id, route, model }));
   if (c) started(c);
 }
+export async function edit(message: string, text: string): Promise<boolean> {
+  const id = current.value?.id;
+  const c = id && (await act<Chat>("edit", { chat: id, message, text }));
+  if (c) started(c);
+  return !!c;
+}
+export async function fork(message: string) {
+  const id = current.value?.id;
+  const c = id && (await act<Chat>("fork", { chat: id, message }));
+  if (!c) return;
+  await loadChats();
+  await openChat(c.id);
+  toast("This is a copy. The first chat stays as it was.");
+}
 function started(c: Chat) {
+  nudge(1);
   const l = live.get(c.id);
   if (l) c.messages = [...c.messages, l];
   batch(() => {
@@ -185,6 +227,9 @@ async function whenFree(chat: string) {
   }
 }
 
+/** The answer that was finished last, for reading it aloud. */
+export const done = signal<Message | null>(null);
+
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 function handle(e: CoreEvent) {
   switch (e.type) {
@@ -223,7 +268,9 @@ function handle(e: CoreEvent) {
         if (c?.id === e.chat) current.value = { ...c, project: e.project, messages: [...c.messages.filter((m) => m.id !== e.message.id), e.message] };
         filesTick.value++;
       });
+      nudge(-0.6);
       void loadChats();
+      if (settings.value?.readAnswers && current.value?.id === e.chat) done.value = e.message;
       // After a stop, a problem or an open question about a model, the rest waits until the user says so.
       const end = e.message.parts.at(-1);
       if (queue.value[e.chat] && end && end.type !== "error" && end.type !== "offer") setTimeout(() => void whenFree(e.chat), 50);
@@ -273,6 +320,9 @@ function handle(e: CoreEvent) {
       update.value = e.update;
       updateReady.value = true;
       break;
+    case "tuning":
+      tuning.value = e.now;
+      break;
     case "updating":
       updating.value = e;
       break;
@@ -281,11 +331,15 @@ function handle(e: CoreEvent) {
 
 export async function boot() {
   try {
-    await listen<CoreEvent>("core", (e) => handle(e.payload));
-    await Promise.all([refresh(), loadChats(), loadPictures()]);
-    busy.value = new Set(await call<string[]>("busy"));
     const last = localStorage.getItem(LAST);
-    if (last && chats.value.some((c) => c.id === last)) await openChat(last);
+    await listen<CoreEvent>("core", (e) => handle(e.payload));
+    // The chat does not wait for the rest.
+    const early = last && settings.value?.lastChat ? openChat(last, true) : null;
+    void loadPictures();
+    await Promise.all([refresh(), loadChats()]);
+    busy.value = new Set(await call<string[]>("busy"));
+    await early;
+    if (!early && settings.value?.lastChat && last && chats.value.some((c) => c.id === last)) await openChat(last);
     if (settings.value?.checkUpdates) {
       call<Update | null>("check_update").then((u) => (update.value = u), () => {});
     }

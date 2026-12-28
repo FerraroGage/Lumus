@@ -2,6 +2,9 @@ import { useState } from "preact/hooks";
 import { act, call, overview, refresh, saveSettings, toast } from "./state";
 import { ClaudeCode } from "./claude";
 import { RemoteGpu } from "./remote";
+import { Services } from "./services";
+import { PhoneApp } from "./phone";
+import { Sign } from "./brands";
 import { Working } from "./doing";
 import { Button, Choice, confirm, Dialog, Switch } from "./ui";
 import type { ConnectorKind, ConnectorView } from "./types";
@@ -123,16 +126,20 @@ export function ConnectPage() {
     <div class="page connect">
       <header class="page-head">
         <h1>Connectors</h1>
-        <p>Everything is off until you turn it on.</p>
+        <p>Everything here is off until you turn it on.</p>
         <span class="grow" />
-        <Button icon="plus" onClick={() => setAdding(true)}>Add another</Button>
+        <Button icon="plus" onClick={() => setAdding(true)}>Add a connector</Button>
       </header>
-      <ClaudeCode />
+      <PhoneApp />
+      <Services />
       <RemoteGpu />
+      <ClaudeCode />
       <section>
         <h2>For the chat</h2>
+        <p class="hint">What it can look up and do for you in a conversation. Just ask, or pick Connector under the message box.</p>
         {o.connectors.map((c) => (
-          <div class="line" key={c.id}>
+          <div class="line signed" key={c.id}>
+            <Sign id={c.id === "browser" ? (o.settings.browser === "firefox" ? "firefox" : "browser") : c.id} name={c.name} />
             <div>
               <b>{c.name}</b>{c.state === "on" && <span class="have-it">On</span>}
               <p>{c.state === "again" ? <span class="warn">It no longer accepts your sign-in.</span> : c.about}{wait === c.id && (c.kind.type === "http" || c.kind.type === "claude") && " If a sign-in opens, finish it there."}</p>

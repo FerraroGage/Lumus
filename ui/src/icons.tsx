@@ -35,11 +35,22 @@ const P = {
   menu: "M4 7h16M4 12h16M4 17h10",
   phone: "M7 3h10v18H7zM11 18h2",
   brush: "M20 4L10 14M10 14a3.5 3.5 0 0 0-5 3c0 1.5-1 2-1 2 3 1.5 8 .5 8-3a3 3 0 0 0-2-2z",
+  pin: "M9 3h6l-1 7 4 4H6l4-4zM12 14v7",
+  fork: "M7 4v6a4 4 0 0 0 4 4h6M7 4v16M14 11l3 3-3 3",
+  bolt: "M13 3L5 14h6l-1 7 8-11h-6z",
+  key: "M14.500 4a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM10.500 13.500L4 20M7 17l2.500 2.500M16 8.500h.01",
+  cloud: "M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z",
+  brain: "M9 4a3 3 0 0 0-3 3 3.500 3.500 0 0 0-1 6.500A3.500 3.500 0 0 0 9 19.500a2.500 2.500 0 0 0 3-2.500V6.500A2.500 2.500 0 0 0 9 4zM15 4a3 3 0 0 1 3 3 3.500 3.500 0 0 1 1 6.500 3.500 3.500 0 0 1-4 6 2.500 2.500 0 0 1-3-2.500",
+  shield: "M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6z",
+  info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8v.01",
+  scales: "M12 4v16M7 20h10M4 8h16M4 8l-2 6h5zM20 8l-3 6h5z",
+  slash: "M4 5h16v14H4zM13.500 8.500l-3 7",
+  hand: "M8 12V6a1.500 1.500 0 0 1 3 0v5V4.500a1.500 1.500 0 0 1 3 0V11V6a1.500 1.500 0 0 1 3 0v8a6 6 0 0 1-6 6c-3 0-4-1.500-6.500-5.500a1.500 1.500 0 0 1 2.500-1.700z",
   warn: "M12 4l9 16H3zM12 10v5M12 17.5v.01",
 } as const;
 export type IconName = keyof typeof P;
 export const Icon = ({ name, size = 18 }: { name: IconName; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === "dots" ? 3 : 1.7} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d={P[name]} />
   </svg>
 );

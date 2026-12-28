@@ -1,14 +1,15 @@
 import { useEffect, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { open } from "@tauri-apps/plugin-dialog";
-import { act, byId, call, downloadOf, downloads, models, overview, refresh, saveSettings } from "./state";
+import { act, byId, call, downloadOf, downloads, models, overview, refresh, saveSettings, toast, tuning } from "./state";
 import { count, gb, left, size } from "./format";
 import { Working } from "./doing";
 import { Icon } from "./icons";
 import { OwnModels } from "./own";
+import { goTo } from "./sections";
 import * as rank from "./rank";
 import { Button, Choice, confirm, Dialog, IconButton, Meter, Switch } from "./ui";
-import type { Download, Find, HubFile, HubRepo, Model, Picks, Role } from "./types";
+import type { Download, Find, HubFile, HubRepo, Model, Pace, Picks, Role } from "./types";
 
 export const ROLE: Record<Role, string> = { chat: "Chat", code: "Coding", image: "Pictures", video: "Video", speech: "Voice", listen: "Dictation", embed: "Search" };
 export const FIT = { great: "Runs well", slow: "Runs slowly", no: "Too big for this PC" };
@@ -85,6 +86,44 @@ function Crew() {
   );
 }
 
+const pace = (p: Pace) => `${Math.round(p.write * 0.75)} words a second`;
+const isCloud = (m: Model) => m.id === "remote" || m.id === "cloud" || m.id.startsWith("cloud:");
+
+/** Tries out the ways to run a model and keeps the quickest. */
+async function faster(m: Model) {
+  try {
+    const t = await call<{ before: Pace; after: Pace }>("tune", { id: m.id });
+    toast(t.after.write > t.before.write * 1.03 ? `${m.name} now writes ${pace(t.after)}. It was ${Math.round(t.before.write * 0.75)}.` : `${m.name} already ran as quickly as it can here.`);
+  } catch (e) {
+    toast(String(e), !String(e).startsWith("Stopped"));
+  }
+  await refresh();
+}
+function Tuning({ m }: { m: Model }) {
+  const t = tuning.value;
+  if (t?.model !== m.id) return null;
+  return (
+    <div class="dl tuning">
+      <Meter value={t.of ? t.done / t.of : 0} label={`Making ${m.name} faster`} />
+      <span class="dl-text">{t.text}{t.first && t.best && t.best.write > t.first.write * 1.02 ? `, ${Math.round(t.first.write * 0.75)} to ${pace(t.best)}` : t.first ? `, ${pace(t.first)}` : ""}</span>
+      <Button small kind="quiet" onClick={() => void act("stop_tuning")}>Stop</Button>
+    </div>
+  );
+}
+
+/** Which model answers what, in a sentence. */
+function Pair() {
+  const o = overview.value!;
+  const s = o.settings;
+  return (
+    <div class="pair">
+      <Icon name="bolt" />
+      <p>{!s.sizes.on ? "One model answers everything." : o.pair ? <><b>{o.pair.quick}</b> answers what is easy, <b>{o.pair.strong}</b> what is hard.</> : "Get a second chat model of another size, and the small one answers what is easy."}</p>
+      <Button small kind="quiet" onClick={() => goTo("speed")}>Change</Button>
+    </div>
+  );
+}
+
 function Row({ m }: { m: Model }) {
   const d = downloadOf(m.id);
   const working = d && d.status !== "done";
@@ -96,15 +135,16 @@ function Row({ m }: { m: Model }) {
         <h3>{m.name}{m.uncensored && <em>Uncensored</em>}</h3>
         <p>{m.summary}</p>
         {m.waits && <p class="warn">The engine cannot run this kind of model yet. Once it can, an engine update unlocks it here.</p>}
-        <p class="facts"><span>{m.maker}</span>{m.params && <span>{m.params}</span>}<span>{m.roles.map((r) => ROLE[r]).join(", ")}</span>{m.files.some((f) => f.kind === "vision") && <span>Sees pictures</span>}<span>{m.license}</span></p>
+        <p class="facts"><span>{m.maker}</span>{m.params && <span>{m.params}</span>}<span>{m.roles.map((r) => ROLE[r]).join(", ")}</span>{m.files.some((f) => f.kind === "vision") && <span>Sees pictures</span>}{m.installed && m.ahead && <span>Guesses words ahead</span>}<span>{m.license}</span></p>
       </div>
-      <div class={`fit ${m.fit}`}><span class="lamp" />{FIT[m.fit]}<small>{size(m.size)}</small>{sortedBy(m) && <small>{sortedBy(m)}</small>}</div>
+      <div class={`fit ${m.fit}`}><span class="lamp" />{FIT[m.fit]}<small>{size(m.size)}</small>{m.tuned && <small title={`Before: ${pace(m.tuned.before)}`}>{pace(m.tuned.after)}</small>}{sortedBy(m) && <small>{sortedBy(m)}</small>}</div>
       <div class="model-act">
-        {m.installed ? <><span class="have-it"><Icon name="check" size={15} />Installed</span><IconButton icon="trash" label={`Remove ${m.name}`} onClick={remove} /></>
+        {m.installed ? <>{m.roles.some(isText) && !m.waits ? <Button small icon="bolt" disabled={!!tuning.value} title={m.tuned ? "Measure again, for example after an engine update" : "Tries a few ways to run it on this PC and keeps the quickest. Takes some minutes."} onClick={() => void faster(m)}>{m.tuned ? "Measure again" : "Make faster"}</Button> : <span class="have-it"><Icon name="check" size={15} />Installed</span>}<IconButton icon="trash" label={`Remove ${m.name}`} onClick={remove} /></>
           : m.waits ? !downloadOf("engine-text") && <Button small onClick={() => void act("download_engine", { engine: "text" })}>Update engine</Button>
           : !working && <Button small icon="down" kind={m.fit === "great" ? "primary" : "plain"} disabled={m.fit === "no"} title={m.fit === "no" ? `Needs about ${gb(m.needMb)} of memory` : undefined} onClick={() => void act("download", { ids: [m.id] })}>Get</Button>}
       </div>
       {working && <Progress d={d} />}
+      <Tuning m={m} />
     </li>
   );
 }
@@ -263,13 +303,15 @@ function Looped() {
 export function ModelsPage() {
   const o = overview.value!;
   const [hub, setHub] = useState(false);
+  const [q, setQ] = useState("");
+  const words = q.trim().toLowerCase().split(/\s+/);
   const [file, setFile] = useState<string | null>(null);
   const t = tab.value;
   const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048);
   const fits = { great: 0, slow: 1, no: 2 };
   const list = rank.sort(models.value
-    .filter((m) => m.id !== "remote")
-    .filter((m) => (t === "all" ? !m.looped || m.installed : t === "mine" ? m.installed || !!downloadOf(m.id) : t === "more" ? m.roles.some((r) => r === "listen" || r === "embed") : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
+    .filter((m) => !isCloud(m))
+    .filter((m) => (t === "all" ? !m.looped || m.installed : t === "mine" ? m.installed || !!downloadOf(m.id) : t === "more" ? m.roles.some((r) => r === "listen" || r === "embed") : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored) && words.every((w) => `${m.name} ${m.maker} ${m.summary}`.toLowerCase().includes(w)))
     .map((m, i) => ({ m, i }))
     .sort((a, b) => fits[a.m.fit] - fits[b.m.fit] || a.i - b.i)
     .map((x) => x.m), order.value, traits, cards.length ? rank.CARD : undefined);
@@ -290,6 +332,7 @@ export function ModelsPage() {
         <Button icon="search" onClick={() => setHub(true)}>Find on Hugging Face</Button>
       </header>
       <Crew />
+      {o.models.some((m) => m.installed && m.roles.includes("chat")) && <Pair />}
       <OwnModels />
       <BetterVideo />
       <Finds />
@@ -297,6 +340,7 @@ export function ModelsPage() {
       {engines.map((d) => <div class="engine-dl"><b>{d.name}</b><Progress d={d} /></div>)}
       <div class="filters">
         <Choice label="Show" value={t} onChange={(v) => (tab.value = v)} options={[{ value: "all", label: "All" }, { value: "chat", label: "Chat" }, { value: "code", label: "Coding" }, { value: "image", label: "Pictures" }, { value: "video", label: "Video" }, { value: "speech", label: "Voice" }, { value: "more", label: "Other" }, { value: "mine", label: "On this PC" }]} />
+        <label class="find"><Icon name="search" size={15} /><input placeholder="Find a model" value={q} onInput={(e) => setQ(e.currentTarget.value)} /></label>
         <label class="toggle"><Switch label="Uncensored only" on={uncensoredOnly.value} onChange={(v) => (uncensoredOnly.value = v)} />Uncensored only</label>
         <label class="sort">Sort by<select value={order.value} onChange={(e) => { order.value = e.currentTarget.value as rank.Order; localStorage.setItem("lumus.order", order.value); }}>{(["best", "speed", "quality", "both", "dense", "light", "size", "memory"] as rank.Order[]).map((k) => <option key={k} value={k}>{rank.ORDERS[k].name}</option>)}</select></label>
       </div>

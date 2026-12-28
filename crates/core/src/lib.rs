@@ -525,6 +525,9 @@ impl Core {
             }
         }
         s.hf_token = s.hf_token.trim().to_string();
+        s.look.size = s.look.size.clamp(80, 150);
+        s.ready_gb = s.ready_gb.min(256);
+        s.shortcuts.retain(|c| !c.name.trim().is_empty() && !c.text.trim().is_empty());
         name_own(&mut s.own_models);
         if !s.own_models.iter().any(|m| Some(&m.id) == s.own.as_ref()) {
             s.own = None;

@@ -3,15 +3,12 @@ import "./style.css";
 import { render } from "preact";
 import { effect } from "@preact/signals";
 import { App } from "./app";
-import { boot, settings } from "./state";
+import { paint } from "./look";
+import { boot, showLast } from "./state";
 
-const dark = matchMedia("(prefers-color-scheme: dark)");
-const paint = () => {
-  const t = settings.value?.theme ?? "system";
-  document.documentElement.dataset.theme = t === "system" ? (dark.matches ? "dark" : "light") : t;
-};
+// The window opens as it was left, and fills in what changed a moment later.
+showLast();
 effect(paint);
-dark.addEventListener("change", paint);
 document.addEventListener("contextmenu", (e) => {
   const t = e.target as HTMLElement;
   if (!t.closest("input, textarea, .selectable") && !getSelection()?.toString()) e.preventDefault();
@@ -19,5 +16,7 @@ document.addEventListener("contextmenu", (e) => {
 // A file dropped outside the composer would otherwise replace the whole app.
 for (const n of ["dragover", "drop"]) document.addEventListener(n, (e) => e.preventDefault());
 
+document.documentElement.classList.add("opening");
+setTimeout(() => document.documentElement.classList.remove("opening"), 700);
 render(<App />, document.getElementById("app")!);
 void boot();

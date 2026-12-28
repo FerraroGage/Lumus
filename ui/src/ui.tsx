@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
+import { createPortal } from "preact/compat";
 import { Icon, type IconName } from "./icons";
 import { leave, useSlide } from "./motion";
 import { toast } from "./state";
@@ -108,4 +109,46 @@ export function Field({ value, onSave, label, type = "text", area, ...rest }: { 
   const save = () => v !== value && onSave(v);
   if (area) return <textarea aria-label={label} rows={4} value={v} onInput={(e) => set(e.currentTarget.value)} onBlur={save} {...rest} />;
   return <input aria-label={label} {...({ type } as object)} value={v} onInput={(e) => set(e.currentTarget.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} {...rest} />;
+}
+
+export interface Item { icon?: IconName; label: string; note?: string; bad?: boolean; run: () => void }
+/** A button that opens a short list. */
+export function Menu({ icon, label, items, size = 15, children, up }: { icon: IconName; label: string; items: () => (Item | null)[]; size?: number; children?: ComponentChildren; up?: boolean }) {
+  const [at, setAt] = useState<{ x: number; y: number; below: boolean } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const shut = (back = false) => { setAt(null); if (back) btn.current?.focus(); };
+  useEffect(() => {
+    if (!at) return;
+    list.current?.querySelector("button")?.focus({ preventScroll: true });
+    const out = (e: Event) => { if (!list.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) shut(); };
+    const gone = () => shut();
+    addEventListener("pointerdown", out, true);
+    addEventListener("resize", gone);
+    addEventListener("wheel", out, { capture: true, passive: true });
+    return () => { removeEventListener("pointerdown", out, true); removeEventListener("resize", gone); removeEventListener("wheel", out, true); };
+  }, [at]);
+  const toggle = () => {
+    if (at) return shut();
+    const r = btn.current!.getBoundingClientRect();
+    const below = !up && r.bottom < innerHeight * 0.6;
+    setAt({ x: Math.min(r.left, innerWidth - 256), y: below ? r.bottom + 4 : innerHeight - r.top + 4, below });
+  };
+  const step = (e: KeyboardEvent) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return shut(true); }
+    const d = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const all = [...list.current!.querySelectorAll("button")];
+    all[(all.indexOf(document.activeElement as HTMLButtonElement) + d + all.length) % all.length]?.focus();
+  };
+  return (
+    <>
+      <button ref={btn} type="button" class={children ? "menu-btn" : "icon-btn"} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={!!at} onClick={(e) => { e.stopPropagation(); toggle(); }}><Icon name={icon} size={size} />{children}</button>
+      {at && createPortal(
+        <div ref={list} class={`menu ${at.below ? "below" : "above"}`} role="menu" aria-label={label} style={{ left: `${at.x}px`, [at.below ? "top" : "bottom"]: `${at.y}px` }} onKeyDown={step}>
+          {items().map((i) => i && <button type="button" role="menuitem" class={i.bad ? "bad" : ""} onClick={() => { shut(); i.run(); }}>{i.icon && <Icon name={i.icon} size={16} />}<span>{i.label}{i.note && <small>{i.note}</small>}</span></button>)}
+        </div>, document.getElementById("app")!)}
+    </>
+  );
 }
