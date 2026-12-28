@@ -82,12 +82,12 @@ async fn chats_with_a_real_model() {
     assert!(!m.parts.iter().any(|p| matches!(p, Part::Error { .. })));
 
     // A long chat is read once. The next question must not make the engine read it all again,
-    // also not after another request has decided who answers.
+    // also not after the longer request that decides who answers.
     let long = (1..=170).map(|n| format!("Box {n} holds {} spoons.", n * 7 % 31)).collect::<Vec<_>>().join(" ");
     let mut waits = vec![];
     let mut chat = None;
     for q in [format!("Keep this list in mind and say OK. {long}"), "How many spoons are in box 3?".into(), "And in box 5?".into()] {
-        let c = core.send(chat.clone(), q, vec![], None, None).unwrap();
+        let c = core.send(chat.clone(), q, vec![], None, Some(Role::Chat.into())).unwrap();
         let m = tokio::time::timeout(Duration::from_secs(400), async {
             loop {
                 if let Some(Event::TurnDone { message, chat, .. }) = rx.recv().await {
@@ -105,6 +105,7 @@ async fn chats_with_a_real_model() {
         while core.busy().contains(&c.id) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        core.get_ready(Some(&c.id)).await;
         chat = Some(c.id);
     }
     assert!(waits[1] < waits[0] / 2.0 && waits[2] < waits[0] / 2.0, "the chat was read again: {waits:?}");
@@ -370,8 +371,13 @@ async fn services_live_at_their_addresses() {
             (Kind::Voice, _) => format!("{}/model?self=true", k.url),
             _ => format!("{}/models", k.url),
         };
-        let r = http.get(&url).bearer_auth("not-a-key").timeout(Duration::from_secs(30)).send().await;
-        match r.map(|r| r.status().as_u16()) {
+        let mut r = http.get(&url).timeout(Duration::from_secs(30));
+        // One that needs no key has to answer without one.
+        if !k.keys.is_empty() {
+            r = r.bearer_auth("not-a-key");
+        }
+        match r.send().await.map(|r| r.status().as_u16()) {
+            Ok(s @ (401 | 403)) if k.keys.is_empty() => bad.push(format!("{}: {s} without a key", k.id)),
             Ok(s @ (200 | 400 | 401 | 403 | 429)) => println!("{}: {s}", k.id),
             Ok(s) => bad.push(format!("{}: {s} at {url}", k.id)),
             Err(e) => bad.push(format!("{}: {e}", k.id)),
