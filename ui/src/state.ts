@@ -104,13 +104,34 @@ export function newChat(project: string | null = null) {
   setTimeout(() => document.getElementById("composer")?.focus(), 0);
 }
 
-export async function send(text: string, files: string[], route: Role | "team" | "connect" | null): Promise<boolean> {
+type Way = Role | "team" | "connect" | null;
+export interface Queued { text: string; files: string[]; route: Way }
+const QUEUE = "lumus.queue";
+/** Messages that wait for their turn, by chat. */
+export const queue = signal<Record<string, Queued[]>>((() => { try { return JSON.parse(localStorage.getItem(QUEUE) ?? "{}"); } catch { return {}; } })());
+export function setQueue(chat: string, list: Queued[]) {
+  const { [chat]: _old, ...rest } = queue.value;
+  queue.value = list.length ? { ...rest, [chat]: list } : rest;
+  localStorage.setItem(QUEUE, JSON.stringify(queue.value));
+}
+/** Sends the message that has waited longest. */
+export async function sendNext(chat: string) {
+  const [first, ...rest] = queue.value[chat] ?? [];
+  if (!first || busy.value.has(chat)) return;
+  setQueue(chat, rest);
+  const c = await act<Chat>("send", { chat, text: first.text, files: first.files, project: null, route: first.route });
+  if (!c) setQueue(chat, [first, ...(queue.value[chat] ?? [])]);
+  else if (current.value?.id === chat) started(c);
+  else busy.value = new Set([...busy.value, chat]);
+}
+
+export async function send(text: string, files: string[], route: Way): Promise<boolean> {
   const c = await act<Chat>("send", { chat: current.value?.id ?? null, text, files, project: current.value ? null : pendingProject.value, route });
   if (!c) return false;
   started(c);
   return true;
 }
-export async function retry(route: Role | "team" | "connect" | null = null) {
+export async function retry(route: Way = null) {
   const id = current.value?.id;
   const c = id && (await act<Chat>("retry", { chat: id, route }));
   if (c) started(c);
@@ -156,6 +177,14 @@ function redraw(chat: string) {
   else requestAnimationFrame(draw);
 }
 
+/** The core lets go of a chat a moment after it said so. */
+async function whenFree(chat: string) {
+  for (let i = 0; i < 40; i++) {
+    if (!(await call<string[]>("busy")).includes(chat)) return sendNext(chat);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 function handle(e: CoreEvent) {
   switch (e.type) {
@@ -195,6 +224,9 @@ function handle(e: CoreEvent) {
         filesTick.value++;
       });
       void loadChats();
+      // After a stop, a problem or an open question about a model, the rest waits until the user says so.
+      const end = e.message.parts.at(-1);
+      if (queue.value[e.chat] && end && end.type !== "error" && end.type !== "offer") setTimeout(() => void whenFree(e.chat), 50);
       break;
     }
     case "status": {

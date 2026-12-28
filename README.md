@@ -105,6 +105,10 @@ Open the downloaded file on the phone and allow your browser to install apps whe
 
 **Your own models.** On the Models page, press **Make one** to give a model you have a name and a prompt of its own, such as a tutor or an editor. Chat with it from the menu under the message box, or use it from other programs by its name.
 
+**Questions and a queue.** Lumus can ask you things before it starts, with answers to pick from. Write "interview me" for a longer round. While it is answering, you can already write the next messages; they are sent one after another.
+
+**Without asking.** Under this heading in Settings you can let Lumus run commands, open websites, change its own system prompt or do everything without a question. All of it is off at first.
+
 **Dictation.** Press the microphone in the message box, speak, and press it again. The model for it is a 670 MB download, understands 25 European languages and runs on your PC. The recording is not kept.
 
 **Other programs.** In Settings, under Connections:

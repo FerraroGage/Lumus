@@ -22,7 +22,7 @@ export interface Settings {
   theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
   context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: Effort; instructions: string; chatPrompt: string; codePrompt: string;
-  can: Can; free: Free; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
+  can: Can; free: Free; askMe: boolean; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
   ownModels: OwnModel[]; own: string | null; network: boolean; ollama: boolean;
   gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; findModels: boolean; setupDone: boolean;
 }
@@ -41,6 +41,7 @@ export interface Overview {
 }
 export interface ImageInfo { kind: "image" | "video" | "audio"; seconds: number; path: string; prompt: string; negative: string; model: string; width: number; height: number; steps: number; seed: number; created: number }
 export type ToolStatus = "running" | "waiting" | "done" | "failed" | "denied";
+export interface Ask { question: string; options: string[]; many: boolean; answer: string }
 export type Part =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
@@ -49,6 +50,7 @@ export type Part =
   | { type: "tool"; id: string; name: string; title: string; status: ToolStatus; output: string; diff: string | null }
   | ({ type: "image" } & ImageInfo)
   | { type: "offer"; role: Role; status: "waiting" | "downloading" | "done" | "declined"; options: { id: string; name: string; summary: string; size: number; fit: Fit; uncensored: boolean }[]; chosen: string | null; plan: object | null }
+  | { type: "question"; id: string; status: "waiting" | "done" | "skipped"; asks: Ask[] }
   | { type: "attachment"; name: string; kind: "image" | "file"; path: string }
   | { type: "error"; text: string; hint: string | null };
 export interface Message { id: string; role: "user" | "assistant"; parts: Part[]; created: number; model: string | null; changed: string[]; undone: boolean }

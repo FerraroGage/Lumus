@@ -78,6 +78,7 @@ export function SettingsPage() {
       <section>
         <h2>What the AI can do</h2>
         {CAN.map((c) => <Line name={c.name} text={c.text || undefined}><Switch label={c.name} on={s.can[c.key]} onChange={(on) => void saveSettings({ can: { ...s.can, [c.key]: on } })} /></Line>)}
+        <Line name="Ask me questions" text="A model may ask you something when it needs to know, and interview you when you want it to. Smaller models are not always good at this."><Switch label="Ask me questions" on={s.askMe} onChange={(askMe) => void saveSettings({ askMe })} /></Line>
       </section>
       <section>
         <h2>Without asking</h2>

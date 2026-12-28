@@ -166,6 +166,11 @@ fn answer(core: C<'_>, id: String, decision: Decision) {
 }
 
 #[tauri::command]
+fn reply(core: C<'_>, id: String, answers: Vec<String>) {
+    core.reply(&id, answers)
+}
+
+#[tauri::command]
 fn rename_chat(core: C<'_>, id: String, title: String) -> R<()> {
     say(core.rename_chat(&id, &title))
 }
@@ -449,6 +454,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         retry,
         answer_offer,
         stop,
+        reply,
         answer,
         rename_chat,
         delete_chat,

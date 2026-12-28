@@ -139,7 +139,25 @@ async fn chat(Json(q): Json<Value>) -> Response {
                 .to_string(),
         );
     }
-    if q.get("tools").is_some() {
+    let only_asks = q["tools"]
+        .as_array()
+        .is_some_and(|t| t.iter().all(|t| t["function"]["name"] == "ask_user"));
+    if only_asks {
+        let done = msgs.iter().filter(|m| m["role"] == "tool").count();
+        if said.contains("interview me") || (0 < done && done < 2) {
+            return tool(
+                "ask_user",
+                json!({"questions": [{"question": format!("Question {}?", done + 1), "options": ["Red", "Blue"]}]}),
+            );
+        }
+        if done > 0 {
+            return text(&format!(
+                "Noted: {}",
+                last["content"].as_str().unwrap_or("")
+            ));
+        }
+    }
+    if q.get("tools").is_some() && !only_asks {
         let done = msgs.iter().filter(|m| m["role"] == "tool").count();
         let ask = msgs
             .iter()

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.0
+
+- Write the next message while Lumus is still answering. It waits above the message box and is sent when the answer is done. Edit it or take it out until then. After you press Stop, or when something goes wrong, the queue waits until you press Send now
+- Lumus can ask you questions, with answers to pick or a line for your own. Say "interview me" to have it ask one thing after another. You can skip questions, or switch them off in Settings, under What the AI can do
+
 ## 1.8.0
 
 - Borrowing a GPU is easier: open the page from Lumus, press play, copy the link and come back. Lumus on Windows and Android then connects by itself

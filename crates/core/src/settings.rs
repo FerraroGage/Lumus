@@ -150,6 +150,8 @@ pub struct Settings {
     pub code_prompt: String,
     pub can: Can,
     pub free: Free,
+    /// Models may ask the user something and wait for the answer.
+    pub ask_me: bool,
     /// Let a lead model split big jobs between several models without being told to.
     pub team: bool,
     pub cards: Cards,
@@ -210,6 +212,7 @@ impl Default for Settings {
             code_prompt: String::new(),
             can: Can::default(),
             free: Free::default(),
+            ask_me: true,
             team: false,
             cards: Cards::Share,
             main_card: None,

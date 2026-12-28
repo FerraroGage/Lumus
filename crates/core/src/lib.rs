@@ -191,6 +191,7 @@ pub struct Core {
     jobs: Mutex<Vec<Job>>,
     wake: Notify,
     waiting: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
+    asking: Mutex<HashMap<String, oneshot::Sender<Vec<String>>>>,
     /// "Always" answers. They last until the app closes, per chat.
     grants: Mutex<HashSet<(String, String)>>,
     turns: Mutex<HashMap<String, CancellationToken>>,
@@ -336,6 +337,7 @@ impl Core {
             jobs: Default::default(),
             wake: Notify::new(),
             waiting: Default::default(),
+            asking: Default::default(),
             grants: Default::default(),
             turns: Default::default(),
             preview: OnceCell::new(),
@@ -1833,6 +1835,19 @@ impl Core {
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().insert(id.into(), tx);
         rx
+    }
+
+    pub(crate) fn wait_for_reply(&self, id: &str) -> oneshot::Receiver<Vec<String>> {
+        let (tx, rx) = oneshot::channel();
+        self.asking.lock().insert(id.into(), tx);
+        rx
+    }
+
+    /// What the user answered to the questions of a model, in their order. Empty skips them.
+    pub fn reply(&self, id: &str, answers: Vec<String>) {
+        if let Some(tx) = self.asking.lock().remove(id) {
+            let _ = tx.send(answers);
+        }
     }
 
     pub fn answer(&self, id: &str, d: Decision) {

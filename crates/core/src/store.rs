@@ -57,6 +57,13 @@ pub enum Part {
         #[serde(default)]
         plan: Option<Plan>,
     },
+    /// Something the model wants to know from the user before it goes on.
+    Question {
+        id: String,
+        /// waiting | done | skipped
+        status: String,
+        asks: Vec<Ask>,
+    },
     Attachment {
         name: String,
         kind: String,
@@ -66,6 +73,20 @@ pub enum Part {
         text: String,
         hint: Option<String>,
     },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    pub question: String,
+    /// Ready answers to pick from. The user can always write their own.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// More than one may be picked.
+    #[serde(default)]
+    pub many: bool,
+    #[serde(default)]
+    pub answer: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]

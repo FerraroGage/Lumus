@@ -2,7 +2,7 @@ import { memo } from "./memo";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { open } from "@tauri-apps/plugin-dialog";
-import { act, activeDownloads, answerOffer, busy, byId, downloadOf, current, installed, overview, page, pendingProject, retry, saveSettings, send, src, status, toast } from "./state";
+import { act, activeDownloads, answerOffer, busy, byId, downloadOf, current, installed, overview, page, pendingProject, retry, saveSettings, queue, send, sendNext, setQueue, src, status, toast } from "./state";
 import { base, size } from "./format";
 import { Mic } from "./listen";
 import { render } from "./markdown";
@@ -54,6 +54,37 @@ export const Diff = memo(({ text }: { text: string }) => (
     })}
   </pre>
 ));
+
+/** What a model wants to know. One tap answers a single question. */
+const Question = memo(({ p }: { p: Extract<Part, { type: "question" }> }) => {
+  const [picked, setPicked] = useState<string[][]>(() => p.asks.map(() => []));
+  const [own, setOwn] = useState<string[]>(() => p.asks.map(() => ""));
+  const [sent, setSent] = useState(false);
+  if (p.status !== "waiting") {
+    return <dl class="asked">{p.asks.map((a) => <><dt>{a.question}</dt><dd>{a.answer || "Skipped"}</dd></>)}</dl>;
+  }
+  const put = <T,>(l: T[], i: number, v: T) => l.map((x, n) => (n === i ? v : x));
+  const say = (answers: string[]) => { setSent(true); void act("reply", { id: p.id, answers }); };
+  const all = (picks: string[][]) => p.asks.map((_, i) => [...picks[i], own[i].trim()].filter(Boolean).join(", "));
+  const pick = (i: number, o: string) => {
+    const now = picked[i].includes(o) ? picked[i].filter((x) => x !== o) : p.asks[i].many ? [...picked[i], o] : [o];
+    const next = put(picked, i, now);
+    setPicked(next);
+    if (p.asks.length === 1 && !p.asks[0].many && now.length && !own[0].trim()) say(all(next));
+  };
+  return (
+    <form class="question" onSubmit={(e) => { e.preventDefault(); if (all(picked).some(Boolean)) say(all(picked)); }}>
+      {p.asks.map((a, i) => (
+        <fieldset key={i} disabled={sent}>
+          <legend>{a.question}{a.many && a.options.length > 0 && <small> Pick any that fit.</small>}</legend>
+          {a.options.length > 0 && <div class="picks">{a.options.map((o) => <button type="button" class={`btn small${picked[i].includes(o) ? " on" : ""}`} aria-pressed={picked[i].includes(o)} onClick={() => pick(i, o)}>{o}</button>)}</div>}
+          <input aria-label={`Your answer to: ${a.question}`} autocomplete="off" placeholder={a.options.length ? "Or write your own answer" : "Your answer"} value={own[i]} onInput={(e) => setOwn(put(own, i, e.currentTarget.value))} />
+        </fieldset>
+      ))}
+      <div class="acts"><Button small kind="primary" type="submit" disabled={sent || !all(picked).some(Boolean)}>Answer</Button><Button small kind="quiet" disabled={sent} onClick={() => say([])}>Skip</Button></div>
+    </form>
+  );
+});
 
 const LABEL = { running: "", waiting: "Needs your OK", done: "", failed: "Failed", denied: "Not allowed" };
 const Tool = memo(({ p }: { p: Extract<Part, { type: "tool" }> }) => {
@@ -167,6 +198,8 @@ const PartView = ({ p, live, chat, message }: { p: Part; live: boolean; chat: st
       return <Step p={p} />;
     case "offer":
       return <Offer p={p} chat={chat} message={message} />;
+    case "question":
+      return <Question p={p} />;
     case "tool":
       return <Tool p={p} />;
     case "image":
@@ -229,6 +262,7 @@ function Composer() {
   const [files, setFiles] = useState<string[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
   const working = busy.value.has(id);
+  const waits = queue.value[id] ?? [];
   const now = status.value[id];
   const project = current.value ? current.value.project : pendingProject.value;
   const o = overview.value!;
@@ -251,10 +285,11 @@ function Composer() {
 
   const change = (t: string) => { setText(t); drafts.set(id, t); };
   const go = async () => {
-    if (working || (!text.trim() && !files.length)) return;
+    if (!text.trim() && !files.length) return;
     const [t, f] = [text, files];
     change("");
     setFiles([]);
+    if (working) return setQueue(id, [...waits, { text: t, files: f, route: route.value === "auto" ? null : route.value }]);
     if (!(await send(t, f, route.value === "auto" ? null : route.value))) { change(t); setFiles(f); }
   };
   const attach = async () => {
@@ -266,6 +301,14 @@ function Composer() {
   return (
     <div class="composer-wrap">
       {working && <div class="status" role="status"><Working key={now?.doing ?? "read"} doing={now?.doing ?? "read"} /><span key={`${now?.doing}t`}>{now?.text || "Starting"}</span>{now && now.doing !== "wait" && <Seconds key={now.since} since={now.since} />}</div>}
+      {waits.length > 0 && (
+        <div class="queue" aria-label="Waiting messages">
+          <p>{working ? "Sent when this answer is done" : "Waiting"}{!working && <Button small onClick={() => void sendNext(id)}>Send now</Button>}</p>
+          <ol>{waits.map((q, i) => (
+            <li key={`${i}${q.text}`}><button type="button" title="Edit" onClick={() => { setQueue(id, waits.filter((_, n) => n !== i)); change(text.trim() ? `${q.text}\n${text}` : q.text); setFiles([...new Set([...q.files, ...files])]); box.current?.focus(); }}>{q.text || q.files.map(base).join(", ")}</button><IconButton icon="x" label="Remove from the queue" size={13} onClick={() => setQueue(id, waits.filter((_, n) => n !== i))} /></li>
+          ))}</ol>
+        </div>
+      )}
       <form class="composer" onSubmit={(e) => { e.preventDefault(); void go(); }}>
         {files.length > 0 && (
           <div class="files">
@@ -285,8 +328,9 @@ function Composer() {
             <Icon name="folder" size={16} /><span>{project ? base(project) : "Open folder"}</span>
           </button>
           <span class="pick">{pick?.name}</span>
-          {working ? (
-            <button type="button" class="go stop" aria-label="Stop" title="Stop" onClick={() => void act("stop", { chat: id })}><Icon name="stop" /></button>
+          {working && <button type="button" class="go stop" aria-label="Stop" title="Stop" onClick={() => void act("stop", { chat: id })}><Icon name="stop" /></button>}
+          {working ? (text.trim() || files.length > 0) && (
+            <button type="submit" class="go" aria-label="Add to the queue" title="Send when this answer is done (Enter)"><Icon name="send" /></button>
           ) : (
             <button type="submit" class="go" aria-label="Send" title="Send (Enter)" disabled={!text.trim() && !files.length}><Icon name="send" /></button>
           )}

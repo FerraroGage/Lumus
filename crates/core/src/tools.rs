@@ -41,6 +41,11 @@ pub fn allowed(can: &Can, tool: &str) -> bool {
     }
 }
 
+/// The one tool that the chat model has as well.
+pub fn ask_spec() -> Value {
+    json!({"type":"function","function":{"name":"ask_user","description":"Ask the user one to three questions and wait for the answers. Give each a few likely answers to pick from; the user can also write their own. Use it when you cannot do the job well without knowing, and when the user wants to be interviewed. Do not use it for things you can decide or find out yourself.","parameters":{"type":"object","properties":{"questions":{"type":"array","items":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"description":"Two to four short answers"},"many":{"type":"boolean","description":"Several answers may be picked"}},"required":["question"]}}},"required":["questions"]}}})
+}
+
 fn every() -> Value {
     let f = |name: &str, desc: &str, props: Value, req: &[&str]| json!({"type":"function","function":{"name":name,"description":desc,"parameters":{"type":"object","properties":props,"required":req}}});
     let path = json!({"type":"string","description":"Path relative to the project folder"});
