@@ -29,6 +29,7 @@ similar = "2"
 sysinfo = "0.37"
 tar = "0.4"
 memchr = "2"
+pdf-extract = "0.12.1"
 time = { version = "0.3", features = ["formatting", "local-offset", "parsing"] }
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"

@@ -504,7 +504,7 @@ async fn reply(core: Arc<Core>, q: Value, list: Vec<Value>, is_chat: bool) -> Re
             let v = match d {
                 Delta::Text(t) => lines.line(t, "", None, false),
                 Delta::Thinking(t) => lines.line("", t, None, false),
-                Delta::Tool(..) => return,
+                Delta::Tool(..) | Delta::Reading(_) => return,
             };
             let _ = tx.send(v);
         })

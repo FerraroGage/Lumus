@@ -55,6 +55,10 @@ impl Paths {
     pub fn logs(&self) -> PathBuf {
         self.root.join("logs")
     }
+    /// Pictures from the clipboard, until they are sent.
+    pub fn pasted(&self) -> PathBuf {
+        self.root.join("pasted")
+    }
     pub fn attachments(&self) -> PathBuf {
         self.root.join("attachments")
     }

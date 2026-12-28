@@ -28,6 +28,7 @@ const LEAD_PROMPT: &str = "You lead a team of AI models on the user's computer. 
 - \"video\" steps make one short silent clip. The task is only a description of it.
 - \"speech\" steps read text aloud. The task is exactly the words to say.
 - \"chat\" steps write, research from memory, plan or check the work of others.
+- Set beside to true for a step that can be done at the same time as the one before it, because it does not need that result.
 - title is a few words that tell the user what the step is.";
 
 const REVIEW_PROMPT: &str = "You lead a team of AI models. Your helpers have finished. Compare what they did with what the user asked for. If something important is missing, broken or failed, give up to 2 repair steps, written as clearly as the first ones. If the work does what was asked, or a repair is unlikely to help, return no steps. Do not polish.";
@@ -42,6 +43,9 @@ struct Step {
     job: Role,
     model: String,
     task: String,
+    /// Does not need the step before it.
+    #[serde(default)]
+    beside: bool,
 }
 
 #[derive(Deserialize)]
@@ -98,7 +102,8 @@ fn schema(models: &[Model], jobs: &[Role], max: usize) -> Value {
                 "title": {"type": "string"},
                 "job": {"type": "string", "enum": jobs},
                 "model": {"type": "string", "enum": ids},
-                "task": {"type": "string"}
+                "task": {"type": "string"},
+                "beside": {"type": "boolean"}
             },
             "required": ["title", "job", "model", "task"],
             "additionalProperties": false
@@ -180,7 +185,7 @@ pub(crate) async fn run(t: &mut Turn, cancel: &CancellationToken) -> Result<()> 
     let steps = sort_out(t, &r.text, &models, &jobs, MAX_STEPS);
     if steps.is_empty() {
         tracing::warn!("no usable plan: {}", tools::shorten(&r.text, 300));
-        return conductor::answer(t, true, cancel).await;
+        return conductor::answer(t, true, None, cancel).await;
     }
     tracing::info!("team: {} steps", steps.len());
 
@@ -192,8 +197,14 @@ pub(crate) async fn run(t: &mut Turn, cancel: &CancellationToken) -> Result<()> 
         .map(conductor::for_history)
         .unwrap_or_default();
     let mut done: Vec<Report> = vec![];
-    for s in steps {
-        step(t, s, &ask, with_code, &mut done, cancel).await?;
+    for group in groups(steps, with_code) {
+        if group.len() > 1 {
+            together(t, group, &ask, &mut done, cancel).await?;
+        } else {
+            for s in group {
+                step(t, s, &ask, with_code, &mut done, cancel).await?;
+            }
+        }
     }
 
     let repairs = review(t, &lead, &ask, &done, &models, &jobs, cancel).await?;
@@ -201,6 +212,141 @@ pub(crate) async fn run(t: &mut Turn, cancel: &CancellationToken) -> Result<()> 
         step(t, s, &ask, with_code, &mut done, cancel).await?;
     }
     sum_up(t, &lead, &ask, &done, cancel).await
+}
+
+/// Steps that can run at the same time. Code works in one folder, so it always goes alone.
+fn groups(steps: Vec<Step>, with_code: bool) -> Vec<Vec<Step>> {
+    let mut out: Vec<Vec<Step>> = vec![];
+    let free = |s: &Step| match s.job {
+        Role::Chat | Role::Speech => true,
+        Role::Image | Role::Video => !with_code,
+        _ => false,
+    };
+    for s in steps {
+        match out.last_mut() {
+            Some(g) if s.beside && free(&s) && g.iter().all(free) => g.push(s),
+            _ => out.push(vec![s]),
+        }
+    }
+    out
+}
+
+/// Several steps at once. Those that need the same card wait for each other by themselves.
+async fn together(
+    t: &mut Turn,
+    steps: Vec<Step>,
+    ask: &str,
+    done: &mut Vec<Report>,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let core = t.core.clone();
+    let chat = t.chat.id.clone();
+    let mut jobs = futures_util::stream::FuturesUnordered::new();
+    for (n, s) in steps.iter().enumerate() {
+        let model = core.installed_model(&s.model)?;
+        let i = t.push(Part::Step {
+            title: s.title.clone(),
+            job: s.job.word().into(),
+            model: model.name.clone(),
+            status: "running".into(),
+            output: String::new(),
+        });
+        let task = task_for(s, ask, done);
+        let (core, chat) = (&core, chat.as_str());
+        jobs.push(async move { (n, i, alone(core, chat, s, &model, task, cancel).await) });
+    }
+    let mut got: Vec<Option<(bool, String)>> = steps.iter().map(|_| None).collect();
+    while let Some((n, i, r)) = futures_util::StreamExt::next(&mut jobs).await {
+        if cancel.is_cancelled() {
+            bail!("stopped");
+        }
+        let (ok, text) = match r {
+            Ok((text, made)) => {
+                made.into_iter().for_each(|m| {
+                    t.push(Part::Image(m));
+                });
+                (true, text)
+            }
+            Err(e) => (false, format!("{e:#}")),
+        };
+        finish(t, i, ok, &text);
+        got[n] = Some((ok, text));
+    }
+    drop(jobs);
+    for (step, r) in steps.into_iter().zip(got) {
+        let (ok, text) = r.unwrap_or((false, "It was not started".into()));
+        done.push(Report { step, ok, text });
+    }
+    Ok(())
+}
+
+fn finish(t: &mut Turn, i: usize, ok: bool, text: &str) {
+    if let Part::Step { status, output, .. } = &mut t.msg.parts[i] {
+        *status = if ok { "done" } else { "failed" }.into();
+        *output = tools::shorten(text, 20_000);
+    }
+    t.sync(i);
+}
+
+fn task_for(s: &Step, ask: &str, done: &[Report]) -> String {
+    let mut task = format!("The user asked:\n{}\n\n", tools::shorten(ask, 6000));
+    if !done.is_empty() {
+        task.push_str(&format!(
+            "Results of the steps before yours:\n{}",
+            reports(done, 4000)
+        ));
+    }
+    task.push_str(&format!("Your task:\n{}", s.task));
+    task
+}
+
+/// A step that touches nothing but its own result.
+async fn alone(
+    core: &std::sync::Arc<crate::Core>,
+    chat: &str,
+    s: &Step,
+    model: &Model,
+    task: String,
+    cancel: &CancellationToken,
+) -> Result<(String, Option<crate::store::ImageInfo>)> {
+    match s.job {
+        Role::Image | Role::Video => {
+            let (width, height) = images::shape(model, "");
+            let r = ImageRequest {
+                model: Some(model.id.clone()),
+                prompt: s.task.clone(),
+                width,
+                height,
+                video: s.job == Role::Video,
+                ..Default::default()
+            };
+            let i = core.clone().draw(r, Some(chat.into()), cancel).await?;
+            let text = format!("Made the {}: {}", s.job.word(), tools::shorten(&s.task, 300));
+            Ok((text, Some(i)))
+        }
+        Role::Speech => {
+            let r = SpeechRequest {
+                text: s.task.clone(),
+                ..Default::default()
+            };
+            let i = core.speak(r, Some(chat), cancel).await?;
+            Ok(("Read it aloud.".into(), Some(i)))
+        }
+        _ => {
+            let l = core.load(Role::Chat, Some(&model.id), Some(chat)).await?;
+            core.status(chat, Doing::Write, &format!("{} is working", model.name));
+            let mut body = json!({"messages": [
+                {"role": "system", "content": conductor::system(core, HELPER_PROMPT)},
+                {"role": "user", "content": task},
+            ]});
+            conductor::thinking(&mut body, core.settings().thinking.budget(0, l.context));
+            let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
+            if r.text.trim().is_empty() {
+                bail!("{} gave an empty answer", model.name);
+            }
+            Ok((r.text, None))
+        }
+    }
 }
 
 async fn step(
@@ -231,11 +377,7 @@ async fn step(
             (false, format!("{e:#}"))
         }
     };
-    if let Part::Step { status, output, .. } = &mut t.msg.parts[i] {
-        *status = if ok { "done" } else { "failed" }.into();
-        *output = tools::shorten(&text, 20_000);
-    }
-    t.sync(i);
+    finish(t, i, ok, &text);
     done.push(Report { step: s, ok, text });
     Ok(())
 }
@@ -266,35 +408,8 @@ async fn work(
     cancel: &CancellationToken,
 ) -> Result<String> {
     let core = t.core.clone();
-    let mut task = format!("The user asked:\n{}\n\n", tools::shorten(ask, 6000));
-    if !done.is_empty() {
-        task.push_str(&format!(
-            "Results of the steps before yours:\n{}",
-            reports(done, 4000)
-        ));
-    }
-    task.push_str(&format!("Your task:\n{}", s.task));
+    let task = task_for(s, ask, done);
     match s.job {
-        Role::Chat | Role::Listen | Role::Embed => {
-            let l = core
-                .load(Role::Chat, Some(&model.id), Some(&t.chat.id))
-                .await?;
-            core.status(
-                &t.chat.id,
-                Doing::Write,
-                &format!("{} is working", model.name),
-            );
-            let mut body = json!({"messages": [
-                {"role": "system", "content": conductor::system(&core, HELPER_PROMPT)},
-                {"role": "user", "content": task},
-            ]});
-            conductor::thinking(&mut body, core.settings().thinking.budget(0, l.context));
-            let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
-            if r.text.trim().is_empty() {
-                bail!("{} gave an empty answer", model.name);
-            }
-            Ok(r.text)
-        }
         Role::Code => {
             let said = conductor::code(t, Some(&model.id), Some(&task), cancel).await?;
             let root = conductor::project(t)?;
@@ -313,33 +428,13 @@ async fn work(
             let a = json!({"prompt": s.task, "model": model.id});
             conductor::sprite(t, &root, &path, &a, cancel).await
         }
-        Role::Image | Role::Video => {
-            let (width, height) = images::shape(model, "");
-            let r = ImageRequest {
-                model: Some(model.id.clone()),
-                prompt: s.task.clone(),
-                width,
-                height,
-                video: s.job == Role::Video,
-                ..Default::default()
-            };
-            let i = conductor::picture(t, r, cancel).await?;
-            t.push(Part::Image(i));
-            Ok(format!(
-                "Made the {}: {}",
-                s.job.word(),
-                tools::shorten(&s.task, 300)
-            ))
-        }
-        Role::Speech => {
-            let id = t.chat.id.clone();
-            let r = SpeechRequest {
-                text: s.task.clone(),
-                ..Default::default()
-            };
-            let i = core.speak(r, Some(&id), cancel).await?;
-            t.push(Part::Image(i));
-            Ok("Read it aloud.".into())
+        _ => {
+            let chat = t.chat.id.clone();
+            let (text, made) = alone(&core, &chat, s, model, task, cancel).await?;
+            made.into_iter().for_each(|m| {
+                t.push(Part::Image(m));
+            });
+            Ok(text)
         }
     }
 }
@@ -414,5 +509,20 @@ impl crate::Core {
             .filter(|m| m.is_text())
             .map_or_else(|| self.pick(Role::Chat), Ok)
             .context("The lead needs a chat model")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_free_steps_share_the_time() {
+        let s = |job: Role, beside: bool| Step { title: String::new(), job, model: String::new(), task: String::new(), beside };
+        let sizes = |v: Vec<Step>, code: bool| groups(v, code).iter().map(Vec::len).collect::<Vec<_>>();
+        use Role::*;
+        assert_eq!(sizes(vec![s(Chat, true), s(Chat, true), s(Image, true), s(Chat, false)], false), [3, 1]);
+        assert_eq!(sizes(vec![s(Image, false), s(Image, true), s(Code, true)], true), [1, 1, 1]);
+        assert_eq!(sizes(vec![s(Code, false), s(Chat, true)], true), [1, 1]);
     }
 }

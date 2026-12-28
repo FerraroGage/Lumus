@@ -283,7 +283,7 @@ async fn work(
         let r = llm::chat(&core.local, &l, body, cancel, |d| match d {
             Delta::Text(s) => t.append(false, s),
             Delta::Thinking(s) => t.append(true, s),
-            Delta::Tool(..) => {}
+            Delta::Tool(..) | Delta::Reading(_) => {}
         })
         .await?;
         drop(l);

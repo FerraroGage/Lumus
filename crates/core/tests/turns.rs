@@ -32,6 +32,9 @@ fn example(name: &str) -> PathBuf {
 }
 
 async fn world() -> World {
+    if std::env::var_os("SHOW").is_some() {
+        let _ = tracing_subscriber::fmt().with_test_writer().with_max_level(tracing::Level::DEBUG).try_init();
+    }
     std::env::set_var("LUMUS_TEXT_ENGINE", engine());
     std::env::set_var("LUMUS_IMAGE_ENGINE", engine());
     std::env::set_var("LUMUS_SPEECH_ENGINE", engine());
@@ -163,7 +166,7 @@ async fn answers_a_question() {
     assert_eq!(m.text(), "Here is **the answer** é to that.");
     let saved = lumus_core::store::load_chat(&w.core.paths, &c.id).unwrap();
     assert_eq!(saved.messages.len(), 2);
-    let again = w.core.retry(&c.id, None).unwrap();
+    let again = w.core.retry(&c.id, None, None).unwrap();
     assert_eq!(again.messages.len(), 1);
     w.finish(&c, Decision::Allow).await;
 }

@@ -2,7 +2,7 @@
 //! from the caller, and runs it on what is really there right before it acts.
 
 use super::guard::Target;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use parking_lot::Mutex;
 use std::sync::mpsc::{channel, Sender};
 use std::time::Duration;

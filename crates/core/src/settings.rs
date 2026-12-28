@@ -122,6 +122,50 @@ pub struct Live {
     pub model: Option<String>,
 }
 
+/// A small model answers what is easy, a big one what is hard.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sizes {
+    pub on: bool,
+    /// Empty means that Lumus picks.
+    pub quick: Option<String>,
+    pub strong: Option<String>,
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Self {
+            on: true,
+            quick: None,
+            strong: None,
+        }
+    }
+}
+
+/// A text the user can call up by typing a slash and its name.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shortcut {
+    pub name: String,
+    pub text: String,
+}
+
+fn shortcuts() -> Vec<Shortcut> {
+    [
+        ("summarize", "Summarize this in a few short points, the most important first:\n\n"),
+        ("explain", "Explain this simply, with one example from everyday life:\n\n"),
+        ("quiz", "Quiz me on this. Ask one question at a time, wait for my answer, then tell me if it was right and why:\n\n"),
+        ("flashcards", "Make flashcards from this as a table with two columns, question and answer:\n\n"),
+        ("proofread", "Correct spelling and grammar in this text. Keep my words and my tone, and list what you changed:\n\n"),
+        ("todo", "Turn this into a to-do list with the next step first:\n\n"),
+    ]
+    .map(|(n, t)| Shortcut {
+        name: n.into(),
+        text: t.into(),
+    })
+    .to_vec()
+}
+
 /// A model with a character of its own: another model with a system prompt that goes before
 /// everything that is said to it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -173,6 +217,26 @@ pub struct Settings {
     pub main_card: Option<String>,
     /// Read the chosen models into spare memory ahead of time, so switching is quick.
     pub keep_ready: bool,
+    /// Installed models up to this many gigabytes are read into memory too, after the chosen ones.
+    pub ready_gb: u32,
+    pub sizes: Sizes,
+    /// Lets models guess several words ahead where they can.
+    pub write_ahead: bool,
+    /// Keeps chats in half the graphics memory, with a little less precision.
+    pub small_memory: bool,
+    /// Loads the model and reads the chat while the user still writes.
+    pub get_ready: bool,
+    /// Models may keep facts about the user for later chats.
+    pub memory: bool,
+    /// Folders and files the chat may look things up in.
+    pub shelf: Vec<PathBuf>,
+    pub shortcuts: Vec<Shortcut>,
+    /// Models that answer when the user wants to compare. Empty means the first three.
+    pub compare: Vec<String>,
+    /// AI services on the internet the user joined, in the order they are asked.
+    pub services: Vec<crate::services::Joined>,
+    /// When questions may go there.
+    pub cloud: crate::services::Use,
     /// Connectors the user added, and the ids of all that are turned on.
     pub connectors: Vec<Connector>,
     pub connected: Vec<String>,
@@ -233,6 +297,17 @@ impl Default for Settings {
             cards: Cards::Share,
             main_card: None,
             keep_ready: true,
+            ready_gb: 8,
+            sizes: Sizes::default(),
+            write_ahead: true,
+            small_memory: false,
+            get_ready: true,
+            memory: true,
+            shelf: vec![],
+            shortcuts: shortcuts(),
+            compare: vec![],
+            services: vec![],
+            cloud: Default::default(),
             connectors: vec![],
             connected: vec![],
             browser: None,

@@ -151,7 +151,7 @@ impl Core {
         let c = self.clone();
         tokio::spawn(async move {
             let quiet = CancellationToken::new();
-            let model = c.settings().live.model;
+            let model = c.live_model();
             let (m, v) = tokio::join!(c.load(Role::Chat, model.as_deref(), None), c.live_voice("Ready.", &quiet));
             if let Some(e) = m.err() {
                 c.live_trouble(format!("{e:#}"));
@@ -275,9 +275,18 @@ impl Core {
         }
     }
 
+    /// What is on the screen stays on this PC, unless the user picked a service for live mode itself.
+    fn live_model(&self) -> Option<String> {
+        let own = self.settings().live.model;
+        own.or_else(|| {
+            let far = self.pick(Role::Chat).is_ok_and(|m| crate::services::is_cloud(&m.id));
+            far.then(|| self.pick_here(Role::Chat).ok().map(|m| m.id)).flatten()
+        })
+    }
+
     /// The recording of one sentence.
     pub async fn live_voice(&self, text: &str, cancel: &CancellationToken) -> Result<Vec<u8>> {
-        let m = self.pick(Role::Speech)?;
+        let m = self.pick_here(Role::Speech)?;
         let e = self.need_engine(Engine::Speech, None).await?;
         let s = self.settings();
         let set = voice::Setup {
@@ -448,10 +457,11 @@ impl Run {
         msgs.push(json!({"role":"user","content": text}));
         let mut said = String::new();
         let mut last = (String::new(), 0);
+        let model = core.live_model();
         for step in 0..STEPS {
             let l = tokio::select! {
                 _ = self.cancel.cancelled() => bail!("stopped"),
-                l = core.load(Role::Chat, set.live.model.as_deref(), None) => l?,
+                l = core.load(Role::Chat, model.as_deref(), None) => l?,
             };
             conductor::compact(&mut msgs, l.context as usize * 6 / 10);
             let mut body = json!({"messages": msgs, "tools": specs(set.can.run_commands, l.vision), "temperature": 0.3, "max_tokens": 1500});
