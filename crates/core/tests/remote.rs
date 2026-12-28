@@ -25,6 +25,10 @@ impl Drop for Other {
 }
 
 fn other_computer(dir: &std::path::Path) -> Other {
+    start(dir, &[])
+}
+
+fn start(dir: &std::path::Path, more: &[&str]) -> Other {
     let name = format!("stand_in_engine{}", std::env::consts::EXE_SUFFIX);
     let engine = std::env::current_exe()
         .unwrap()
@@ -43,6 +47,7 @@ fn other_computer(dir: &std::path::Path) -> Other {
         .arg("--engine")
         .arg(engine)
         .args(["--cpu", "--no-tunnel", "--name", "Far model"])
+        .args(more)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
@@ -118,8 +123,34 @@ async fn a_far_model_answers_for_a_pc_without_models() {
     let o = core.overview();
     assert!(!o.remote.unwrap().up);
     assert!(core.pick(Role::Chat).is_err());
+    assert!(
+        core.stop_remote().await.is_err(),
+        "it says when it cannot be stopped"
+    );
     core.disconnect_remote().unwrap();
     assert!(core.overview().remote.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_card_is_given_back_from_here_or_when_nobody_asks() {
+    let (dir, core, _rx) = world();
+    let mut other = other_computer(dir.path());
+    assert_eq!(core.connect_remote(&other.link).await.unwrap().idle, 30.0);
+    core.stop_remote().await.unwrap();
+    assert!(core.overview().remote.is_none());
+    ends(&mut other.child).await;
+    let mut idle = start(dir.path(), &["--idle", "0.03"]);
+    ends(&mut idle.child).await;
+}
+
+async fn ends(c: &mut Child) {
+    for _ in 0..150 {
+        if c.try_wait().unwrap().is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("it goes on");
 }
 
 #[tokio::test(flavor = "multi_thread")]

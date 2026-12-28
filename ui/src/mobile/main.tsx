@@ -1,4 +1,4 @@
-import { NOTEBOOK } from "../notebook";
+import { KAGGLE, NOTEBOOK } from "../notebook";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { batch, computed, effect, signal } from "@preact/signals";
@@ -6,7 +6,7 @@ import "../style.css";
 import "./mobile.css";
 import { Icon, Mark, type IconName } from "../icons";
 import { render as markdown } from "../markdown";
-import { cancel, follow, info, messages, parseLink, Refused, start, type Said } from "./client";
+import { cancel, follow, halt, info, messages, parseLink, Refused, start, type Said } from "./client";
 import * as local from "./local";
 import * as profiles from "./profiles";
 import { chats as load, drop, keep, newId, save, saved, type Chat } from "./store";
@@ -222,6 +222,19 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
     }
     setWait(false);
   };
+  // The link was copied in the browser, so it is there when this page is looked at again.
+  useEffect(() => {
+    let tried = window.LumusPhone?.paste() ?? "";
+    const back = () => {
+      const t = document.hasFocus() ? window.LumusPhone?.paste() ?? "" : "";
+      if (!t || t === tried) return;
+      tried = t;
+      setText(t);
+      void go(t);
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, []);
   const paste = () => {
     const t = window.LumusPhone?.paste() ?? "";
     if (!t) return setErr("There is no Lumus link on the clipboard. Press Copy the link in the notebook first.");
@@ -234,17 +247,18 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
       <h1>Connect a GPU</h1>
       <p>Lumus can also chat with a bigger model that runs on a borrowed graphics card, such as one from Google Colab.</p>
       <ol>
-        <li>Open <a href={NOTEBOOK}>the Lumus notebook</a>, here or on a computer.</li>
-        <li>Pick a model, press play and wait for the link.</li>
-        <li>Copy the link and come back here.</li>
+        <li>Open Google Colab and sign in.</li>
+        <li>Press the play button and wait a few minutes.</li>
+        <li>Press Copy the link and come back. Lumus connects by itself.</li>
       </ol>
-      {window.LumusPhone && <button type="button" class="btn primary big" disabled={wait} onClick={paste}>{wait ? "Connecting" : "Paste link"}</button>}
+      <a class="btn primary big" href={NOTEBOOK}>Open Google Colab</a>
+      {window.LumusPhone && <button type="button" class="btn" disabled={wait} onClick={paste}>{wait ? "Connecting" : "Paste link"}</button>}
       <form onSubmit={(e) => { e.preventDefault(); void go(text); }}>
         <input aria-label="Link" placeholder="lumus://connect?..." autocomplete="off" autocapitalize="off" spellcheck={false} value={text} onInput={(e) => setText(e.currentTarget.value)} />
         <button type="submit" class="btn" disabled={wait || !text.trim()}>Connect</button>
       </form>
       {err && <p class="err" role="alert">{err}</p>}
-      <p class="hint">What you type goes to that computer through a Cloudflare tunnel. Google limits using Colab from other apps, above all on its free plan, and can stop it or restrict your account. <a href="https://research.google.com/colaboratory/faq.html">Read the rules</a> first.</p>
+      <p class="hint">It stops after 30 minutes without a question, to save your free hours. <a href={KAGGLE}>Kaggle</a> works too: there, first choose GPU T4 x2 and turn on Internet under Settings. What you type goes to that computer through a Cloudflare tunnel. Google limits using Colab from other apps, above all on its free plan, and can stop it or restrict your account. <a href="https://research.google.com/colaboratory/faq.html">Read the rules</a> first.</p>
       {onDone && <button type="button" class="btn quiet" onClick={onDone}>Cancel</button>}
     </div>
   );
@@ -362,6 +376,7 @@ function Models() {
             <div class="ways">
               {who.value?.far ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => local.choose("chat", "far")}>Use</button>}
               <button type="button" class="btn small" onClick={() => (linking.value = "")}>New link</button>
+              {up.value === "yes" && <button type="button" class="btn small" onClick={() => void halt(far.link).then(() => { save(null); conn.value = null; tell("The GPU is off."); }, () => tell("The GPU did not confirm that it stopped. Stop it in the notebook."))}>Stop GPU</button>}
               <button type="button" class="btn small quiet" onClick={() => { save(null); conn.value = null; }}>Disconnect</button>
             </div>
           </>

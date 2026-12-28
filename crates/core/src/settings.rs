@@ -88,6 +88,29 @@ impl Default for Can {
     }
 }
 
+/// What needs no question first. Everything is off until the user says otherwise.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Free {
+    pub commands: bool,
+    pub prompt: bool,
+    pub sites: bool,
+    /// All of the above and whatever else would be asked.
+    pub all: bool,
+}
+
+impl Free {
+    pub fn covers(&self, tool: &str) -> bool {
+        self.all
+            || match tool {
+                "run_command" => self.commands,
+                "change_prompt" => self.prompt,
+                "open_site" => self.sites,
+                _ => false,
+            }
+    }
+}
+
 /// A model with a character of its own: another model with a system prompt that goes before
 /// everything that is said to it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -126,6 +149,7 @@ pub struct Settings {
     pub chat_prompt: String,
     pub code_prompt: String,
     pub can: Can,
+    pub free: Free,
     /// Let a lead model split big jobs between several models without being told to.
     pub team: bool,
     pub cards: Cards,
@@ -185,6 +209,7 @@ impl Default for Settings {
             chat_prompt: String::new(),
             code_prompt: String::new(),
             can: Can::default(),
+            free: Free::default(),
             team: false,
             cards: Cards::Share,
             main_card: None,

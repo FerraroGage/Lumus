@@ -1200,9 +1200,12 @@ pub(crate) async fn approve(
     i: usize,
     cancel: &CancellationToken,
 ) -> Result<Decision> {
-    let Part::Tool { id, .. } = &t.msg.parts[i] else {
+    let Part::Tool { id, name, .. } = &t.msg.parts[i] else {
         bail!("not a tool")
     };
+    if t.core.settings().free.covers(name) {
+        return Ok(Decision::Allow);
+    }
     let rx = t.core.wait_for(id);
     t.tool(i, "waiting", None);
     t.core.status(&t.chat.id, Doing::Wait, "Waiting for you");

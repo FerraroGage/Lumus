@@ -719,6 +719,17 @@ async fn rewrites_its_own_prompt_only_when_allowed_and_agreed() {
     w.finish(&c, Decision::Allow).await;
     assert!(w.core.settings().chat_prompt.contains("pirate"));
 
+    // The user can also let it do this without a question. Other things are still asked.
+    let mut s = w.core.settings();
+    s.chat_prompt = String::new();
+    s.free.prompt = true;
+    assert!(!s.free.covers("run_command") && !s.free.covers("download"));
+    w.core.set_settings(s).await.unwrap();
+    let c = w.send(ask);
+    let (_, asked) = w.finish(&c, Decision::Deny).await;
+    assert_eq!(asked, 0);
+    assert!(w.core.settings().chat_prompt.contains("pirate"));
+
     // Saving the built-in text means "use the built-in one".
     let mut s = w.core.settings();
     s.chat_prompt = w.core.overview().chat_prompt.into();

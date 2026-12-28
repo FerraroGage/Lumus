@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.8.0
+
+- Borrowing a GPU is easier: open the page from Lumus, press play, copy the link and come back. Lumus on Windows and Android then connects by itself
+- The notebook picks a model that fits the card, so there is nothing to choose
+- Kaggle works as well as Google Colab, and any Linux computer with an NVIDIA card with one line to copy
+- A borrowed GPU stops after 30 minutes without a question, and Colab gets it back, so free hours are not used up for nothing. Stop GPU in Lumus does the same right away. Kaggle goes on counting until you also press Stop session there
+- A Looped models section on the Models page, for models that run some of their layers several times. Inkling 2 Mini works now. Dory 2.0 from NVIDIA and SenseNova Loop are listed and unlock once the engine, llama.cpp, can run them
+- New switches in Settings, under Without asking: run commands, open websites, change its own system prompt, or do everything. All are off until you turn them on
+- The Copy the link button in the notebook also works where the browser blocks the newer way to copy
+
+Google limits using Colab from other apps on its free plan and can end the session.
+
+Not tested yet: the notebook on a real Colab or Kaggle machine.
+
 ## 1.6.1
 
 Only the Android app is new. The Windows app is the same as 1.4.0.

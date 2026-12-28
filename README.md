@@ -82,8 +82,9 @@ If a model does not load on both cards, Lumus uses the main one.
 - **Connect** adds your local models to your normal Claude Code, in the terminal or the Claude desktop app. Then ask Claude for what you need, for example "draw a title screen and save it in assets", and it makes pictures, clips, speech and game sounds on your PC and puts them in your project. It opens Lumus when it needs it and never replaces a file that is already there. If you have neither, it opens the installer of Claude Code first.
 - **Choose a folder** starts Claude Code on your local coding model. This only affects the window it opens.
 
-**Remote GPU.** Chat and code with a model that runs on another computer's graphics card, such as one from Google Colab. Press Connect under Remote GPU on the Connectors page and follow the three steps: open [the notebook](https://colab.research.google.com/github/FerraroGage/Lumus/blob/main/remote/Lumus_GPU.ipynb), press play, and paste its link into Lumus. Claude Code uses that model too. Pictures, videos and speech stay on your PC, and if the other computer goes away, your own models answer.
+**Borrow a GPU.** Chat and code with a model that runs on another computer's graphics card. On the Connectors page, press Connect under Remote GPU, open Google Colab from there, press play, copy the link and come back. Lumus connects by itself. Kaggle works too, and any Linux computer with an NVIDIA card. The model is picked to fit the card. Claude Code uses it too. Pictures, videos and speech stay on your PC, and if the other computer goes away, your own models answer.
 
+- It stops after 30 minutes without a question, to save your free hours, or when you press **Stop GPU**. On Kaggle, also press **Stop session** there.
 - Google limits using Colab from other apps, above all on its free plan, and can stop the session or restrict your account. Read [its rules](https://research.google.com/colaboratory/faq.html) first.
 - Colab sessions end by themselves, and each start gives a new link.
 - Have your own Linux computer with an NVIDIA card? Run `python3 remote/lumus_remote.py --model owner/repository/file.gguf` there.

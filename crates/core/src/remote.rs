@@ -29,6 +29,9 @@ pub struct Info {
     pub vision: bool,
     #[serde(default)]
     pub gpu: Option<String>,
+    /// Minutes without a question after which it stops by itself.
+    #[serde(default)]
+    pub idle: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -118,6 +121,21 @@ pub async fn ask_info(core: &Core, url: &str, key: &str) -> Result<Info> {
     Ok(i)
 }
 
+/// Ends the program over there, so a borrowed card does not go on counting its hours.
+pub async fn stop(core: &Core, r: &Remote) -> Result<()> {
+    let a = client(core, &r.url)
+        .post(format!("{}/lumus/stop", r.url))
+        .bearer_auth(&r.key)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await;
+    ensure!(
+        a.is_ok_and(|a| a.status().is_success()),
+        "The GPU did not confirm that it stopped. Stop it in the notebook, so it does not use up your hours."
+    );
+    Ok(())
+}
+
 /// How the rest of the app sees it: a text model that is always installed.
 pub fn model(i: &Info) -> Model {
     let file = |kind| ModelFile {
@@ -148,6 +166,8 @@ pub fn model(i: &Info) -> Model {
         image: None,
         custom: false,
         external_path: None,
+        looped: false,
+        needs: None,
     }
 }
 

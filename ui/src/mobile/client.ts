@@ -83,6 +83,9 @@ export async function info(l: Link): Promise<Info> {
   return { model: String(v.model).slice(0, 80), context: Number(v.context) || 8192, vision: !!v.vision, gpu: v.gpu ? String(v.gpu) : null };
 }
 
+/** Ends the program over there, so a borrowed card does not go on counting its hours. */
+export const halt = (l: Link) => once(l, "/lumus/stop", { method: "POST", body: "{}" });
+
 /** Starting the same id twice is one job over there, so trying again is safe. */
 export const start = (l: Link, id: string, body: object, stop?: AbortSignal) =>
   patiently(l, `/lumus/jobs/${id}`, { method: "POST", body: JSON.stringify({ path: "/v1/chat/completions", body: { ...body, stream: true } }) }, stop);

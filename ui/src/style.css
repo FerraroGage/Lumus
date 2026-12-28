@@ -419,3 +419,4 @@ dialog.out { animation: away .14s ease-in forwards; } dialog.out::backdrop { opa
 .own-models .model-act { flex-wrap: wrap; justify-content: flex-end; } .own-form { display: grid; gap: 14px; } .own-form label { display: grid; gap: 6px; font-size: 14px; } .own-form textarea { resize: vertical; }
 .mic { display: inline-flex; } .mic.on button { color: var(--on-clay); background: var(--clay); animation: glow 1.4s ease-in-out infinite alternate; } .mic.busy { opacity: .5; }
 .own-models .model-act { grid-column: 2 / -1; gap: 6px; } .own-form footer { display: flex; gap: 8px; justify-content: flex-end; }
+.command { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }

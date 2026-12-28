@@ -7,7 +7,7 @@ export type Backend = "auto" | "vulkan" | "cuda" | "cpu";
 export interface ModelFile { repo: string; path: string; kind: "model" | "vision" | "vae" | "encoder" | "sound" | "connectors" | "part"; size: number }
 export interface Model {
   id: string; name: string; maker: string; summary: string; roles: Role[]; uncensored: boolean; license: string; params: string;
-  moe: boolean; maxContext: number; files: ModelFile[]; custom: boolean; externalPath: string | null;
+  moe: boolean; looped: boolean; waits: boolean; maxContext: number; files: ModelFile[]; custom: boolean; externalPath: string | null;
   image: { steps: number; cfg: number; width: number; height: number; fromPicture: boolean } | null;
   size: number; needMb: number; fit: Fit; installed: boolean;
 }
@@ -17,11 +17,12 @@ export type ConnectorKind = { type: "browser" } | { type: "claude" } | { type: "
 export interface ConnectorView { id: string; name: string; about: string; kind: ConnectorKind; own: boolean; state: "off" | "on" | "again" }
 export interface Find { repo: string; name: string; maker: string; role: Role; uncensored: boolean; why: string; created: string; downloads: number; file: HubFile; vision: { path: string; size: number } | null; fit: "great" | "slow" | "no"; size: number }
 export interface Can { editFiles: boolean; runCommands: boolean; draw: boolean; film: boolean; speak: boolean; changePrompt: boolean }
+export interface Free { commands: boolean; prompt: boolean; sites: boolean; all: boolean }
 export interface Settings {
   theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
   context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: Effort; instructions: string; chatPrompt: string; codePrompt: string;
-  can: Can; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
+  can: Can; free: Free; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
   ownModels: OwnModel[]; own: string | null; network: boolean; ollama: boolean;
   gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; findModels: boolean; setupDone: boolean;
 }
@@ -35,7 +36,7 @@ export interface Overview {
   hardware: { cpu: string; threads: number; ramMb: number; gpus: { id: string; name: string; vendor: string; vramMb: number }[] };
   settings: Settings; models: Model[];
   engines: { engine: "text" | "image" | "speech"; tag: string; backend: Backend; exe: string }[];
-  downloads: Download[]; loaded: string | null; ready: string[]; remote: { model: string; context: number; vision: boolean; gpu: string | null; up: boolean } | null; inUse: Picks; starter: Picks; starterUncensored: Picks;
+  downloads: Download[]; loaded: string | null; ready: string[]; remote: { model: string; context: number; vision: boolean; gpu: string | null; idle: number; up: boolean } | null; inUse: Picks; starter: Picks; starterUncensored: Picks;
   freeSpace: number | null; canSee: boolean; connectors: ConnectorView[]; finds: { checked: number; list: Find[] }; finding: boolean; browsers: { id: string; name: string }[]; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null; ollamaError: string | null; networkAddress: string | null;
 }
 export interface ImageInfo { kind: "image" | "video" | "audio"; seconds: number; path: string; prompt: string; negative: string; model: string; width: number; height: number; steps: number; seed: number; created: number }

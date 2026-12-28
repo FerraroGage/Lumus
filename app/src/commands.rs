@@ -275,6 +275,21 @@ async fn remote_connect(core: C<'_>, link: String) -> R<()> {
 }
 
 #[tauri::command]
+async fn remote_stop(core: C<'_>) -> R<()> {
+    say(core.stop_remote().await)
+}
+
+/// The link of the notebook, if that is what was copied last. Anything else stays unread.
+#[tauri::command]
+async fn remote_copied() -> R<Option<String>> {
+    blocking(|| {
+        let t = arboard::Clipboard::new().and_then(|mut c| c.get_text());
+        Ok(t.ok().filter(|t| lumus_core::remote::parse(t).is_ok()))
+    })
+    .await
+}
+
+#[tauri::command]
 fn remote_disconnect(core: C<'_>) -> R<()> {
     say(core.disconnect_remote())
 }
@@ -454,7 +469,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         remove_connector,
         show_browser,
         remote_connect,
+        remote_copied,
         remote_disconnect,
+        remote_stop,
         claude_status,
         claude_tools,
         claude_install,

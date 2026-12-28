@@ -147,6 +147,8 @@ fn model(repo: &str, size: u64) -> Model {
         image: None,
         custom: true,
         external_path: None,
+        looped: false,
+        needs: None,
     }
 }
 

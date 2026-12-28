@@ -77,11 +77,13 @@ function Row({ m }: { m: Model }) {
       <div class="model-main">
         <h3>{m.name}{m.uncensored && <em>Uncensored</em>}</h3>
         <p>{m.summary}</p>
+        {m.waits && <p class="warn">The engine cannot run this kind of model yet. Once it can, an engine update unlocks it here.</p>}
         <p class="facts"><span>{m.maker}</span>{m.params && <span>{m.params}</span>}<span>{m.roles.map((r) => ROLE[r]).join(", ")}</span>{m.files.some((f) => f.kind === "vision") && <span>Sees pictures</span>}<span>{m.license}</span></p>
       </div>
       <div class={`fit ${m.fit}`}><span class="lamp" />{FIT[m.fit]}<small>{size(m.size)}</small></div>
       <div class="model-act">
         {m.installed ? <><span class="have-it"><Icon name="check" size={15} />Installed</span><IconButton icon="trash" label={`Remove ${m.name}`} onClick={remove} /></>
+          : m.waits ? !downloadOf("engine-text") && <Button small onClick={() => void act("download_engine", { engine: "text" })}>Update engine</Button>
           : !working && <Button small icon="down" kind={m.fit === "great" ? "primary" : "plain"} disabled={m.fit === "no"} title={m.fit === "no" ? `Needs about ${gb(m.needMb)} of memory` : undefined} onClick={() => void act("download", { ids: [m.id] })}>Get</Button>}
       </div>
       {working && <Progress d={d} />}
@@ -228,6 +230,18 @@ function Finds() {
   );
 }
 
+/** Models that go over some of their layers several times. */
+function Looped() {
+  const list = models.value.filter((m) => m.looped && !m.installed);
+  if (!list.length) return null;
+  return (
+    <section class="finds" aria-label="Looped models">
+      <header><h2>Looped models</h2><p>They run some of their layers several times for each word. That gives better answers for their size and takes longer.</p></header>
+      <ul class="models">{list.map((m) => <Row key={m.id} m={m} />)}</ul>
+    </section>
+  );
+}
+
 export function ModelsPage() {
   const o = overview.value!;
   const [hub, setHub] = useState(false);
@@ -237,7 +251,7 @@ export function ModelsPage() {
   const order = { great: 0, slow: 1, no: 2 };
   const list = models.value
     .filter((m) => m.id !== "remote")
-    .filter((m) => (t === "all" ? true : t === "mine" ? m.installed || !!downloadOf(m.id) : t === "more" ? m.roles.some((r) => r === "listen" || r === "embed") : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
+    .filter((m) => (t === "all" ? !m.looped || m.installed : t === "mine" ? m.installed || !!downloadOf(m.id) : t === "more" ? m.roles.some((r) => r === "listen" || r === "embed") : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
     .map((m, i) => ({ m, i }))
     .sort((a, b) => order[a.m.fit] - order[b.m.fit] || a.i - b.i)
     .map((x) => x.m);
@@ -261,6 +275,7 @@ export function ModelsPage() {
       <OwnModels />
       <BetterVideo />
       <Finds />
+      <Looped />
       {engines.map((d) => <div class="engine-dl"><b>{d.name}</b><Progress d={d} /></div>)}
       <div class="filters">
         <Choice label="Show" value={t} onChange={(v) => (tab.value = v)} options={[{ value: "all", label: "All" }, { value: "chat", label: "Chat" }, { value: "code", label: "Coding" }, { value: "image", label: "Pictures" }, { value: "video", label: "Video" }, { value: "speech", label: "Voice" }, { value: "more", label: "Other" }, { value: "mine", label: "On this PC" }]} />

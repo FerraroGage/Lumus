@@ -10,11 +10,16 @@ const Line = ({ name, text, children }: { name: string; text?: ComponentChildren
 );
 const CAN: { key: keyof Can; name: string; text: string }[] = [
   { key: "editFiles", name: "Change files", text: "Only inside the folder a chat works in." },
-  { key: "runCommands", name: "Run commands", text: "It still asks you before each one." },
+  { key: "runCommands", name: "Run commands", text: "It asks you before each one, unless you change that below." },
   { key: "draw", name: "Make pictures", text: "" },
   { key: "film", name: "Make videos", text: "" },
   { key: "speak", name: "Read aloud", text: "" },
-  { key: "changePrompt", name: "Change its own system prompt", text: "Tell it in a chat how to behave from now on. It writes the new prompt and you approve it." },
+  { key: "changePrompt", name: "Change its own system prompt", text: "Tell it in a chat how to behave from now on. It writes the new prompt and you approve it, unless you change that below." },
+];
+const FREE: { key: "commands" | "sites" | "prompt"; name: string; text: string }[] = [
+  { key: "commands", name: "Run commands without asking", text: "Commands are not limited to the chat's folder. They can change or delete anything your account can." },
+  { key: "sites", name: "Open websites without asking", text: "It still asks before it sends something there or downloads a file." },
+  { key: "prompt", name: "Change its system prompt without asking", text: "When you tell it in a chat how to behave. You can go back to the original below." },
 ];
 const CTX = [8192, 16384, 32768, 65536, 131072];
 const Ctx = ({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) => (
@@ -65,7 +70,7 @@ export function SettingsPage() {
       <section>
         <h2>General</h2>
         <Line name="Look"><Choice label="Look" value={s.theme} onChange={(theme) => void saveSettings({ theme })} options={[{ value: "system", label: "Same as Windows" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} /></Line>
-        <Line name="Changing files" text="Commands always ask first, whichever you pick."><Choice label="Changing files" value={s.editMode} onChange={(editMode) => void saveSettings({ editMode })} options={[{ value: "ask", label: "Ask me first" }, { value: "auto", label: "Save right away" }]} /></Line>
+        <Line name="Changing files" text="Commands have a switch of their own below."><Choice label="Changing files" value={s.editMode} onChange={(editMode) => void saveSettings({ editMode })} options={[{ value: "ask", label: "Ask me first" }, { value: "auto", label: "Save right away" }]} /></Line>
         <Line name="Voice" text="Used when you ask to hear something."><select aria-label="Voice" value={s.voice} onChange={(e) => void saveSettings({ voice: Number(e.currentTarget.value) })}>{Array.from({ length: 10 }, (_, i) => <option value={i}>{i < 5 ? `Woman ${i + 1}` : `Man ${i - 4}`}</option>)}</select></Line>
         <Line name="New projects go in" text={<span class="selectable">{s.projectsDir}</span>}><Button small onClick={() => void folder("projectsDir")}>Change</Button></Line>
         <div class="line tall"><div><b>Your instructions</b><p>Added to every chat. For example, how you like answers or which language to code in.</p></div><Field area label="Your instructions" value={s.instructions} onSave={(instructions) => void saveSettings({ instructions })} /></div>
@@ -73,6 +78,13 @@ export function SettingsPage() {
       <section>
         <h2>What the AI can do</h2>
         {CAN.map((c) => <Line name={c.name} text={c.text || undefined}><Switch label={c.name} on={s.can[c.key]} onChange={(on) => void saveSettings({ can: { ...s.can, [c.key]: on } })} /></Line>)}
+      </section>
+      <section>
+        <h2>Without asking</h2>
+        {FREE.map((f) => <Line name={f.name} text={f.text}><Switch label={f.name} on={s.free.all || s.free[f.key]} disabled={s.free.all} onChange={(on) => void saveSettings({ free: { ...s.free, [f.key]: on }, ...(f.key === "prompt" && on ? { can: { ...s.can, changePrompt: true } } : {}) })} /></Line>)}
+        <Line name="Do everything without asking" text={s.free.all ? <span class="warn">On. Nothing is asked before files change, commands run, websites open, files download or something is sent through a connector.</span> : "No questions at all. What is switched off above stays off."}>
+          <Switch label="Do everything without asking" on={s.free.all} onChange={(all) => all ? confirm("Do everything without asking?", "Lumus will change files, run commands, download files and send things through your connectors without a question. A model can make mistakes, and a website can try to trick it into harmful steps. Keep a backup of what matters.", "Turn on", () => void saveSettings({ free: { ...s.free, all } })) : void saveSettings({ free: { ...s.free, all } })} />
+        </Line>
       </section>
       <section>
         <h2>System prompts</h2>
