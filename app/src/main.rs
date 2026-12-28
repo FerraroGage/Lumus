@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod live;
 
 use lumus_core::paths::Paths;
 use lumus_core::Core;
@@ -9,6 +10,9 @@ use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 fn main() {
     if std::env::args().nth(1).as_deref() == Some(lumus_core::proc::UNSEEN) {
         lumus_core::proc::unseen_main();
+    }
+    if std::env::args().nth(1).as_deref() == Some(lumus_core::live::voice::VOICE) {
+        lumus_core::live::voice::voice_main();
     }
     if let Ok(exe) = std::env::current_exe() {
         lumus_core::proc::allow_unseen(exe);
@@ -36,14 +40,21 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_denylist(&[live::WINDOW])
+                .build(),
+        )
         .invoke_handler(commands::handler())
         .setup(move |app| {
             // After the single-instance check, so a second launch does not end the first.
             lumus_core::proc::bind_children_to_self();
             let h = app.handle().clone();
-            let core = Core::new(root.clone(), move |e| {
-                let _ = h.emit("core", e);
+            let core = Core::new(root.clone(), move |e| match &e {
+                lumus_core::Event::Live { what } => live::show(&h, what, &e),
+                _ => {
+                    let _ = h.emit_to("main", "core", e);
+                }
             })?;
             let scope = app.asset_protocol_scope();
             scope.allow_directory(core.paths.images(), false)?;
@@ -65,12 +76,25 @@ fn main() {
                         )
                 })
                 .build()?;
+            let h = app.handle().clone();
+            tauri::async_runtime::spawn(async move { live::follow_settings(&h).await });
             Ok(())
         })
         .build(tauri::generate_context!());
 
     match app {
         Ok(app) => app.run(|h, e| {
+            // The window of live mode must not keep the app going on its own.
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = &e
+            {
+                if label == "main" {
+                    live::end(h);
+                }
+            }
             if let tauri::RunEvent::Exit = e {
                 if let Some(c) = h.try_state::<std::sync::Arc<Core>>() {
                     tauri::async_runtime::block_on(c.shutdown());

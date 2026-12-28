@@ -18,11 +18,12 @@ export interface ConnectorView { id: string; name: string; about: string; kind: 
 export interface Find { repo: string; name: string; maker: string; role: Role; uncensored: boolean; why: string; created: string; downloads: number; file: HubFile; vision: { path: string; size: number } | null; fit: "great" | "slow" | "no"; size: number }
 export interface Can { editFiles: boolean; runCommands: boolean; draw: boolean; film: boolean; speak: boolean; changePrompt: boolean }
 export interface Free { commands: boolean; prompt: boolean; sites: boolean; all: boolean }
+export interface Live { on: boolean; wake: boolean; model: string | null }
 export interface Settings {
   theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
   context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: Effort; instructions: string; chatPrompt: string; codePrompt: string;
-  can: Can; free: Free; askMe: boolean; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
+  can: Can; free: Free; live: Live; wholePc: boolean; askMe: boolean; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
   ownModels: OwnModel[]; own: string | null; network: boolean; ollama: boolean;
   gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; findModels: boolean; setupDone: boolean;
 }

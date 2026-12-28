@@ -7,5 +7,5 @@ export default defineConfig({
   define: { __VERSION__: JSON.stringify(version) },
   clearScreen: false,
   server: { port: 5180, strictPort: true },
-  build: { target: "es2022", chunkSizeWarningLimit: 900 },
+  build: { target: "es2022", chunkSizeWarningLimit: 900, rollupOptions: { input: ["index.html", "live.html"] } },
 });

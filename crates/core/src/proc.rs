@@ -118,6 +118,11 @@ pub fn allow_unseen(helper: PathBuf) {
     let _ = HELPER.set(helper);
 }
 
+/// The program named above, for other work that needs a second copy of it.
+pub fn helper() -> Option<&'static std::path::Path> {
+    HELPER.get().map(PathBuf::as_path)
+}
+
 /// A command for `program`. When it should stay out of sight, its windows open on a second
 /// desktop that Windows keeps in the background. Starting programs there needs more than the
 /// standard library offers, so this program starts itself and passes everything on.

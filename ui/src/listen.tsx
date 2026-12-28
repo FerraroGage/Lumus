@@ -2,32 +2,10 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { act, call, models, overview, toast } from "./state";
 import { size } from "./format";
 import { confirm, IconButton } from "./ui";
+import { wav } from "./wav";
 
 const RATE = 16000;
 const LONGEST = 10 * 60_000;
-
-/** A plain WAV file, base64 encoded for the trip to the core. */
-export function wav(sound: Float32Array, rate = RATE): string {
-  const b = new DataView(new ArrayBuffer(44 + sound.length * 2));
-  const word = (at: number, t: string) => [...t].forEach((c, i) => b.setUint8(at + i, c.charCodeAt(0)));
-  word(0, "RIFF");
-  b.setUint32(4, 36 + sound.length * 2, true);
-  word(8, "WAVEfmt ");
-  b.setUint32(16, 16, true);
-  b.setUint16(20, 1, true);
-  b.setUint16(22, 1, true);
-  b.setUint32(24, rate, true);
-  b.setUint32(28, rate * 2, true);
-  b.setUint16(32, 2, true);
-  b.setUint16(34, 16, true);
-  word(36, "data");
-  b.setUint32(40, sound.length * 2, true);
-  sound.forEach((s, i) => b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true));
-  const all = new Uint8Array(b.buffer);
-  let text = "";
-  for (let i = 0; i < all.length; i += 0x8000) text += String.fromCharCode(...all.subarray(i, i + 0x8000));
-  return btoa(text);
-}
 
 /** Press to speak, press again to have it written down. */
 export function Mic({ onText, disabled }: { onText: (t: string) => void; disabled?: boolean }) {
@@ -85,4 +63,22 @@ export function Mic({ onText, disabled }: { onText: (t: string) => void; disable
       <IconButton icon={state === "on" ? "stop" : "mic"} label={state === "on" ? "Stop and write it down" : state === "busy" ? "Writing it down" : "Speak"} disabled={state === "busy" || (disabled && state === "off")} onClick={() => (state === "on" ? end() : void begin())} />
     </span>
   );
+}
+
+/** Checks for the dictation model and the microphone before something that needs both is turned on. */
+export async function needMic(then: () => void) {
+  const missing = (["listen", "speech"] as const).filter((r) => !overview.value!.inUse[r]).map((r) => models.value.find((m) => m.roles.includes(r))).filter((m) => m !== undefined);
+  if (missing.length) {
+    const names = missing.map((m) => m.name).join(" and ");
+    return confirm("Get what it needs first?", `Live mode listens and speaks with ${names}, on this PC. That is a download of ${size(missing.reduce((n, m) => n + m.size, 0))}. Turn live mode on again when it is done.`, "Get it", async () => {
+      if ((await act("download", { ids: missing.map((m) => m.id) })) !== undefined) toast("Downloading. Progress is on the Models page.");
+    });
+  }
+  try {
+    // Windows asks for the microphone here, where the question can be clicked.
+    for (const t of (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks()) t.stop();
+  } catch {
+    return toast("Lumus cannot use the microphone. Allow it in Windows under Privacy, Microphone, and check that one is plugged in.", true);
+  }
+  then();
 }

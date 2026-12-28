@@ -1106,6 +1106,11 @@ pub(crate) async fn code(
             .unwrap_or_default(),
         tools::shorten(&tools::list(&root, "")?, 4000)
     );
+    let sys = if core.settings().whole_pc {
+        format!("{sys}\n\nYou may also read elsewhere on this PC: give list_files or read_file a full path such as C:\\Users\\name\\Documents. Changing files only works inside the project folder.")
+    } else {
+        sys
+    };
 
     let asks = helper.is_none() && task.is_none() && core.settings().ask_me;
     let ctx = core.settings().context as usize;
@@ -1312,7 +1317,21 @@ async fn use_tool(
         output: String::new(),
         diff: None,
     });
+    let elsewhere = t.core.settings().whole_pc && Path::new(&path).is_absolute();
     let r = match name {
+        "list_files" | "read_file" if elsewhere => {
+            let places = t.core.places();
+            match places.find(&path, crate::live::places::Want::Read) {
+                Ok(p) if name == "list_files" => places.list(&p),
+                Ok(p) => match (p.parent().and_then(|d| d.canonicalize().ok()), p.file_name()) {
+                    (Some(d), Some(n)) => {
+                        tools::read(&d, &n.to_string_lossy(), a["start_line"].as_u64().unwrap_or(1) as usize)
+                    }
+                    _ => Err(anyhow::anyhow!("This is not a file")),
+                },
+                Err(e) => Err(e),
+            }
+        }
         "list_files" => tools::list(root, &path),
         "read_file" => tools::read(root, &path, a["start_line"].as_u64().unwrap_or(1) as usize),
         "search_files" => tools::search(root, &s("text")),

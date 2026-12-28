@@ -109,6 +109,8 @@ Open the downloaded file on the phone and allow your browser to install apps whe
 
 **Questions and a queue.** Lumus can ask you things before it starts, with answers to pick from. Write "interview me" for a longer round. While it is answering, you can already write the next messages; they are sent one after another.
 
+**Live mode.** Turn it on in Settings, under Live. Press Ctrl+Alt+L, or switch on "Hey Lumus", and tell it what to do: "open Spotify and play some jazz", "find my history essay", "scroll down". It needs the dictation and the voice model. It opens apps and websites right away, asks before it sends, deletes or changes something, and wants a click before it buys, installs or runs a command. Esc stops it. It finds buttons by the names that programs give them, so it cannot click in most games. The word lists for buttons are English, so watch it more closely in programs in another language.
+
 **Without asking.** Under this heading in Settings you can let Lumus run commands, open websites, change its own system prompt or do everything without a question. All of it is off at first.
 
 **Dictation.** Press the microphone in the message box, speak, and press it again. The model for it is a 670 MB download, understands 25 European languages and runs on your PC. The recording is not kept.

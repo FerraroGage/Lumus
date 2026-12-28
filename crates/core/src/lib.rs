@@ -10,6 +10,7 @@ pub mod finds;
 pub mod gateway;
 pub mod hardware;
 pub mod images;
+pub mod live;
 pub mod llm;
 pub mod mcp;
 pub mod ollama;
@@ -132,6 +133,10 @@ pub enum Event {
     UpdateReady {
         update: update::Update,
     },
+    /// For the window of live mode.
+    Live {
+        what: live::Now,
+    },
 }
 
 /// Who should answer, when the user picked instead of leaving it to the chat model.
@@ -215,6 +220,7 @@ pub struct Core {
     pub staged_update: Mutex<Option<std::path::PathBuf>>,
     pub gateway_error: Mutex<Option<String>>,
     pub ollama_error: Mutex<Option<String>>,
+    pub live: live::Live,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -355,6 +361,7 @@ impl Core {
             staged_update: Default::default(),
             gateway_error: Default::default(),
             ollama_error: Default::default(),
+            live: Default::default(),
             paths,
         }))
     }
@@ -446,7 +453,12 @@ impl Core {
         let cards_changed = old.cards != s.cards || old.main_card != s.main_card;
         let port_changed = old.gateway_port != s.gateway_port || old.network != s.network;
         let ollama_changed = old.ollama != s.ollama;
+        let live_ended = old.live.on && !s.live.on;
         *self.settings.write() = s;
+        if live_ended {
+            self.live_close();
+            self.live.stop_helpers().await;
+        }
         self.warm_wake.notify_one();
         if port_changed {
             self.gateway_moved.notify_one();

@@ -111,6 +111,17 @@ impl Free {
     }
 }
 
+/// The voice that listens and uses the PC. Everything is off until the user turns it on.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Live {
+    pub on: bool,
+    /// Keeps the microphone on and waits for "Hey Lumus".
+    pub wake: bool,
+    /// Empty means the chat model.
+    pub model: Option<String>,
+}
+
 /// A model with a character of its own: another model with a system prompt that goes before
 /// everything that is said to it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -150,6 +161,9 @@ pub struct Settings {
     pub code_prompt: String,
     pub can: Can,
     pub free: Free,
+    pub live: Live,
+    /// Files outside of projects may be used too. What holds keys or belongs to Windows stays shut.
+    pub whole_pc: bool,
     /// Models may ask the user something and wait for the answer.
     pub ask_me: bool,
     /// Let a lead model split big jobs between several models without being told to.
@@ -212,6 +226,8 @@ impl Default for Settings {
             code_prompt: String::new(),
             can: Can::default(),
             free: Free::default(),
+            live: Live::default(),
+            whole_pc: false,
             ask_me: true,
             team: false,
             cards: Cards::Share,

@@ -40,8 +40,54 @@ async fn overview(core: C<'_>) -> R<Overview> {
 }
 
 #[tauri::command]
-async fn set_settings(core: C<'_>, settings: Settings) -> R<()> {
-    say(core.set_settings(settings).await)
+async fn set_settings(app: AppHandle, core: C<'_>, settings: Settings) -> R<()> {
+    say(core.set_settings(settings).await)?;
+    crate::live::follow_settings(&app).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn live_open(core: C<'_>) -> R<()> {
+    say(core.live_open())
+}
+
+#[tauri::command]
+async fn live_close(core: C<'_>) -> R<()> {
+    core.live_close();
+    Ok(())
+}
+
+/// Only the window of live mode has the microphone and the card with the question.
+fn from_live(w: &tauri::WebviewWindow) -> R<()> {
+    if w.label() == crate::live::WINDOW {
+        Ok(())
+    } else {
+        Err("This belongs to live mode.".into())
+    }
+}
+
+#[tauri::command]
+async fn live_heard(window: tauri::WebviewWindow, core: C<'_>, wav: String, over: bool) -> R<bool> {
+    use base64::Engine as _;
+    from_live(&window)?;
+    let b = base64::engine::general_purpose::STANDARD
+        .decode(wav)
+        .map_err(|e| e.to_string())?;
+    let c = core.inner().clone();
+    say(c.live_heard(&b, over).await)
+}
+
+#[tauri::command]
+async fn live_answer(window: tauri::WebviewWindow, core: C<'_>, id: String, yes: bool) -> R<()> {
+    from_live(&window)?;
+    core.live_answer(&id, yes);
+    Ok(())
+}
+
+#[tauri::command]
+async fn live_ready(window: tauri::WebviewWindow, core: C<'_>) -> R<bool> {
+    from_live(&window)?;
+    Ok(core.settings().live.wake)
 }
 
 /// Writes down what was said into the microphone. The recording is not kept.
@@ -435,6 +481,13 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
     tauri::generate_handler![
         overview,
         set_settings,
+        live_open,
+        live_close,
+        live_heard,
+        live_answer,
+        live_ready,
+        crate::live::live_gone,
+        crate::live::live_point,
         new_key,
         hear,
         download,

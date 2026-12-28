@@ -128,36 +128,34 @@ fn flag(name: &str, p: &Path) -> std::ffi::OsString {
     o
 }
 
+/// The files of a voice, in the order the engine lists them.
+const PARTS: [(&str, &str); 7] = [
+    ("duration-predictor", "duration_predictor"),
+    ("text-encoder", "text_encoder"),
+    ("vector-estimator", "vector_estimator"),
+    ("vocoder", "vocoder"),
+    ("tts-json", "tts.json"),
+    ("unicode-indexer", "unicode_indexer"),
+    ("voice-style", "voice.bin"),
+];
+
 fn model_args(m: &Model, models_dir: &Path) -> Result<Vec<std::ffi::OsString>> {
-    [
-        ("duration-predictor", "duration_predictor"),
-        ("text-encoder", "text_encoder"),
-        ("vector-estimator", "vector_estimator"),
-        ("vocoder", "vocoder"),
-        ("tts-json", "tts.json"),
-        ("unicode-indexer", "unicode_indexer"),
-        ("voice-style", "voice.bin"),
-    ]
-    .iter()
-    .map(|(name, file)| {
-        let f = m
-            .files
-            .iter()
-            .find(|f| {
-                f.path
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|p| p.starts_with(file))
-            })
-            .with_context(|| {
-                format!(
-                    "{} is missing a file. Remove it and download it again.",
-                    m.name
-                )
-            })?;
-        Ok(flag(name, &f.local(models_dir)))
-    })
-    .collect()
+    let files = voice_files(m, models_dir)?;
+    Ok(PARTS.iter().zip(&files).map(|((name, _), f)| flag(name, f)).collect())
+}
+
+pub(crate) fn voice_files(m: &Model, models_dir: &Path) -> Result<Vec<PathBuf>> {
+    PARTS.iter().map(|(_, file)| part_file(m, file, models_dir)).collect()
+}
+
+pub(crate) fn dictation_files(m: &Model, models_dir: &Path) -> Result<Vec<PathBuf>> {
+    ["encoder", "decoder", "joiner", "tokens"].iter().map(|file| part_file(m, file, models_dir)).collect()
+}
+
+fn part_file(m: &Model, start: &str, models_dir: &Path) -> Result<PathBuf> {
+    let hit = m.files.iter().find(|f| f.path.rsplit('/').next().is_some_and(|p| p.starts_with(start)));
+    let f = hit.with_context(|| format!("{} is missing a file. Remove it and download it again.", m.name))?;
+    Ok(f.local(models_dir))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -169,8 +167,37 @@ pub async fn speak(
     voice: u32,
     models_dir: &Path,
     cancel: &CancellationToken,
-    mut on: impl FnMut(u32, u32),
+    on: impl FnMut(u32, u32),
 ) -> Result<ImageInfo> {
+    let (text, sound) = record(paths, engine, m, text, voice, models_dir, cancel, on).await?;
+    let path = paths.images().join(format!("{}-voice{voice}.wav", now()));
+    std::fs::write(&path, sound.bytes())?;
+    let info = ImageInfo {
+        kind: MediaKind::Audio,
+        path: path.clone(),
+        prompt: crate::tools::shorten(&text, 2000),
+        model: m.name.clone(),
+        seed: voice as i64,
+        created: now(),
+        seconds: sound.seconds(),
+        ..Default::default()
+    };
+    std::fs::write(path.with_extension("json"), serde_json::to_vec(&info)?)?;
+    Ok(info)
+}
+
+/// Reads a text out, without keeping the recording. Also gives back the words that were read.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn record(
+    paths: &Paths,
+    engine: &Installed,
+    m: &Model,
+    text: &str,
+    voice: u32,
+    models_dir: &Path,
+    cancel: &CancellationToken,
+    mut on: impl FnMut(u32, u32),
+) -> Result<(String, Wav)> {
     let text = speakable(text);
     if !text.chars().any(|c| c.is_ascii_alphanumeric()) {
         bail!("There are no words to read out. For now the voice speaks English only.");
@@ -219,23 +246,10 @@ pub async fn speak(
         }
         sound.add(&std::fs::read(&part)?)?;
     }
-    let path = paths.images().join(format!("{}-voice{voice}.wav", now()));
-    std::fs::write(&path, sound.bytes())?;
-    let info = ImageInfo {
-        kind: MediaKind::Audio,
-        path: path.clone(),
-        prompt: crate::tools::shorten(&text, 2000),
-        model: m.name.clone(),
-        seed: voice as i64,
-        created: now(),
-        seconds: sound.seconds(),
-        ..Default::default()
-    };
-    std::fs::write(path.with_extension("json"), serde_json::to_vec(&info)?)?;
-    Ok(info)
+    Ok((text, sound))
 }
 
-fn threads() -> usize {
+pub(crate) fn threads() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get() / 2)
         .unwrap_or(2)
@@ -391,7 +405,7 @@ impl Wav {
     }
 
     /// The samples of any plain WAV file, with its channels mixed into one.
-    fn read_mono(b: &[u8]) -> Result<(u32, Vec<i16>)> {
+    pub(crate) fn read_mono(b: &[u8]) -> Result<(u32, Vec<i16>)> {
         const BAD: &str = "Only WAV recordings with 16 bits can be written down.";
         let mut w = Self::default();
         w.add(b).context(BAD)?;

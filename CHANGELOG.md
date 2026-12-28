@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.11.0
+
+Only the Windows app is new.
+
+- Live mode: talk with Lumus and let it use the PC. Turn it on in Settings, under Live, then press Ctrl+Alt+L. It can open apps and websites, click, type, scroll, control the volume and music, and find, read and write files. Everything runs on your PC
+- Talk over it to interrupt. Esc or the word "stop" ends what it is doing
+- Listen for "Hey Lumus" keeps the microphone on while Lumus is open. It is off at first
+- Opening apps and websites happens right away. It asks before it sends, posts, deletes, moves or replaces something. Buying, installing and running commands need a click
+- It never types into password boxes, never types card numbers, and stays out of terminals, the registry, Windows Security and password managers. The app checks this, not the model
+- Deleted files go to the Recycle Bin
+- Whole PC, in the same place, lets live mode use files outside of your projects folder and lets coding chats read them. It is off at first. Folders with passwords, keys and app data stay closed
+
 ## 1.10.0
 
 - Sort the models on the Models page: fastest, best quality, a mix of both, quality or speed for the size, smallest download, or least memory. On Android the search on Hugging Face can be sorted too

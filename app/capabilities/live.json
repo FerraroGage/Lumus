@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "live",
+  "description": "What the window of live mode may do",
+  "windows": ["live"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

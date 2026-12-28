@@ -179,6 +179,43 @@ async fn speaks_with_a_real_voice() {
     assert!((2.0..12.0).contains(&i.seconds));
 }
 
+/// The models of live mode stay loaded in a helper. What the voice says has to come back as text.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn hears_what_it_says_without_loading_again() {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+    let here = std::env::current_exe().unwrap();
+    let helper = here.ancestors().map(|d| d.join("examples").join("stand_in_engine.exe")).find(|p| p.is_file());
+    lumus_core::proc::allow_unseen(helper.expect("build the example stand_in_engine first"));
+    let t = tempfile::tempdir().unwrap();
+    let core = Core::new(t.path().into(), |_| {}).unwrap();
+    core.start();
+    for m in ["supertonic-3", "parakeet-v3"] {
+        core.enqueue_model(m).unwrap();
+    }
+    let ready = || ["supertonic-3", "parakeet-v3"].iter().all(|m| core.installed_model(m).is_ok());
+    for _ in 0..1200 {
+        if ready() && engines::installed(&core.paths, Engine::Speech).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let never = CancellationToken::new();
+    for text in ["Hey Lumus, open the calculator.", "Yes, go ahead."] {
+        let at = std::time::Instant::now();
+        let wav = core.live_voice(text, &never).await.unwrap();
+        let spoken = at.elapsed();
+        let heard = core.live_words(&wav).await.unwrap();
+        println!("said {text:?} in {spoken:?}, heard {heard:?} after {:?}", at.elapsed() - spoken);
+        let last = text.trim_end_matches('.').rsplit(' ').next().unwrap();
+        assert!(heard.to_lowercase().contains(last), "{heard}");
+    }
+    println!("engine: {:?}", engines::installed(&core.paths, Engine::Speech).map(|e| e.tag));
+    assert_eq!(core.live.helpers().await, (true, true), "the slower way was used");
+    core.live.stop_helpers().await;
+}
+
 /// Expects the models `qwen3-embedding`, `parakeet-v3` and any chat model in LIVE_DIR, a recording
 /// in LIVE_WAV, and downloads the engines when they are missing.
 #[tokio::test(flavor = "multi_thread")]

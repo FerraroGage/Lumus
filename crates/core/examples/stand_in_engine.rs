@@ -276,6 +276,9 @@ fn desktop() -> String {
 
 #[tokio::main]
 async fn main() {
+    if std::env::args().nth(1).as_deref() == Some(lumus_core::live::voice::VOICE) {
+        lumus_core::live::voice::voice_main();
+    }
     std::hint::black_box(FAMILIES);
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {

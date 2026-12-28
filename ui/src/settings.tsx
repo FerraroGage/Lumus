@@ -3,7 +3,8 @@ import { useState } from "preact/hooks";
 import { open } from "@tauri-apps/plugin-dialog";
 import { act, call, overview, refresh, saveSettings, toast, update, updateReady } from "./state";
 import { Button, Choice, confirm, copy, Dialog, Field, Switch } from "./ui";
-import type { Backend, Can, Update } from "./types";
+import { needMic } from "./listen";
+import type { Backend, Can, Live, Update } from "./types";
 
 const Line = ({ name, text, children }: { name: string; text?: ComponentChildren; children: ComponentChildren }) => (
   <div class="line"><div><b>{name}</b>{text && <p>{text}</p>}</div><div class="line-act">{children}</div></div>
@@ -53,6 +54,7 @@ export function SettingsPage() {
   const main = o.hardware.gpus[0];
   const helpers = o.models.filter((m) => m.installed);
   const helps = (id: string) => !s.teamHelpers.length || s.teamHelpers.includes(id);
+  const live = (l: Partial<Live>) => void saveSettings({ live: { ...s.live, ...l } });
   const setHelper = (id: string, on: boolean) => {
     const now = helpers.filter((m) => (m.id === id ? on : helps(m.id))).map((m) => m.id);
     if (!now.length) return toast("The lead needs at least one helper.", true);
@@ -86,6 +88,19 @@ export function SettingsPage() {
         <Line name="Do everything without asking" text={s.free.all ? <span class="warn">On. Nothing is asked before files change, commands run, websites open, files download or something is sent through a connector.</span> : "No questions at all. What is switched off above stays off."}>
           <Switch label="Do everything without asking" on={s.free.all} onChange={(all) => all ? confirm("Do everything without asking?", "Lumus will change files, run commands, download files and send things through your connectors without a question. A model can make mistakes, and a website can try to trick it into harmful steps. Keep a backup of what matters.", "Turn on", () => void saveSettings({ free: { ...s.free, all } })) : void saveSettings({ free: { ...s.free, all } })} />
         </Line>
+      </section>
+      <section>
+        <h2>Live</h2>
+        <Line name="Live mode" text={s.live.on ? "On. Press Ctrl+Alt+L and speak. Esc or the word \"stop\" ends what it is doing. It works while Lumus is open or minimized." : "Talk with Lumus and let it use this PC: open apps and websites, click, type and find files. It is new, so watch what it does."}>
+          {s.live.on && <Button small icon="mic" onClick={() => void act("live_open")}>Start</Button>}
+          <Switch label="Live mode" on={s.live.on} onChange={(on) => on ? void needMic(() => live({ on })) : live({ on: false, wake: false })} />
+        </Line>
+        <Line name={'Listen for "Hey Lumus"'} text="Keeps the microphone on while Lumus is open. What it hears is written down on this PC to check for the name, and is not kept."><Switch label="Listen for Hey Lumus" on={s.live.wake} disabled={!s.live.on} onChange={(wake) => live({ wake })} /></Line>
+        <Line name="Live model" text="A small one answers sooner. A bigger one makes fewer mistakes."><select aria-label="Live model" value={s.live.model ?? ""} onChange={(e) => live({ model: e.currentTarget.value || null })}><option value="">Same as chat</option>{texts.map((m) => <option value={m.id}>{m.name}</option>)}</select></Line>
+        <Line name="Whole PC" text={s.wholePc ? "On. Live mode can use files anywhere, and coding chats can read them. Places with passwords and keys, and Windows itself, stay closed." : "Off. Live mode only sees your projects folder, and a chat only its own."}>
+          <Switch label="Whole PC" on={s.wholePc} onChange={(wholePc) => wholePc ? confirm("Open the whole PC?", "Lumus can then find and read your files, and open them. It still asks before it moves, replaces or deletes one, and deleted files go to the Recycle Bin. Folders with passwords, keys and app data stay closed.", "Open", () => void saveSettings({ wholePc })) : void saveSettings({ wholePc })} />
+        </Line>
+        <Line name="What it asks first" text="Sending, posting, deleting, moving, replacing and signing out need your yes. Buying, installing and running commands need a click. It never types passwords or card numbers, and never uses a terminal, the registry or your password manager. The switches under Without asking do not change this."><span /></Line>
       </section>
       <section>
         <h2>System prompts</h2>

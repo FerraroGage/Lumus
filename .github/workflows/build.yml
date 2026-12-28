@@ -42,6 +42,7 @@ jobs:
             ~/.cargo/registry
             target
           key: test-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --locked -p lumus-core --example stand_in_engine
       - name: Real engines and a real model
         run: cargo test --locked -p lumus-core --test live -- --ignored --nocapture
         env:

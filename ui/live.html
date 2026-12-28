@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lumus live</title>
+  </head>
+  <body>
+    <div id="dim"></div>
+    <canvas id="ring" aria-hidden="true"></canvas>
+    <main id="stage" aria-live="polite">
+      <section id="card" hidden>
+        <p id="question"></p>
+        <pre id="detail"></pre>
+        <p id="how"></p>
+        <div><button id="no">No</button><button id="yes">Allow</button></div>
+      </section>
+      <p id="said"></p>
+      <p id="heard"></p>
+      <p id="doing"></p>
+    </main>
+    <script type="module" src="/src/live/main.ts"></script>
+  </body>
+</html>
