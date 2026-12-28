@@ -80,6 +80,34 @@ async fn chats_with_a_real_model() {
     .expect("answer took too long");
     println!("{:?}", m.parts);
     assert!(!m.parts.iter().any(|p| matches!(p, Part::Error { .. })));
+
+    // A long chat is read once. The next question must not make the engine read it all again,
+    // also not after another request has decided who answers.
+    let long = (1..=170).map(|n| format!("Box {n} holds {} spoons.", n * 7 % 31)).collect::<Vec<_>>().join(" ");
+    let mut waits = vec![];
+    let mut chat = None;
+    for q in [format!("Keep this list in mind and say OK. {long}"), "How many spoons are in box 3?".into(), "And in box 5?".into()] {
+        let c = core.send(chat.clone(), q, vec![], None, None).unwrap();
+        let m = tokio::time::timeout(Duration::from_secs(400), async {
+            loop {
+                if let Some(Event::TurnDone { message, chat, .. }) = rx.recv().await {
+                    if chat == c.id {
+                        return message;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("answer took too long");
+        let s = m.stats.expect("every answer is timed");
+        println!("first word after {:.1} s, {:.0} tokens a second", s.first, s.speed);
+        waits.push(s.first);
+        while core.busy().contains(&c.id) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        chat = Some(c.id);
+    }
+    assert!(waits[1] < waits[0] / 2.0 && waits[2] < waits[0] / 2.0, "the chat was read again: {waits:?}");
     core.shutdown().await;
 }
 
