@@ -310,3 +310,44 @@ async fn serves_other_programs_for_real() {
     );
     core.shutdown().await;
 }
+
+/// The connectors that need no account answer at their addresses.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn open_connectors_answer() {
+    let t = tempfile::tempdir().unwrap();
+    let core = Core::new(t.path().into(), |_| {}).unwrap();
+    let mut bad = vec![];
+    for id in ["exa", "deepwiki", "context7", "huggingface"] {
+        let go = core.connect(id, None, |u| println!("{id} wants a sign-in at {u}"));
+        match tokio::time::timeout(Duration::from_secs(40), go).await {
+            Ok(Ok(())) => println!("{id} is connected"),
+            Ok(Err(e)) => bad.push(format!("{id}: {e:#}")),
+            Err(_) => bad.push(format!("{id}: no answer")),
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Every service still lives at its address. Without a key they say no, but not that nothing is there.
+#[tokio::test]
+#[ignore]
+async fn services_live_at_their_addresses() {
+    use lumus_core::services::{Kind, KNOWN};
+    let http = lumus_core::downloads::client();
+    let mut bad = vec![];
+    for k in KNOWN.iter().filter(|k| !k.own_address) {
+        let url = match (k.kind, k.id) {
+            (Kind::Voice, "elevenlabs") => format!("{}/v1/voices", k.url),
+            (Kind::Voice, _) => format!("{}/model?self=true", k.url),
+            _ => format!("{}/models", k.url),
+        };
+        let r = http.get(&url).bearer_auth("not-a-key").timeout(Duration::from_secs(30)).send().await;
+        match r.map(|r| r.status().as_u16()) {
+            Ok(s @ (200 | 400 | 401 | 403 | 429)) => println!("{}: {s}", k.id),
+            Ok(s) => bad.push(format!("{}: {s} at {url}", k.id)),
+            Err(e) => bad.push(format!("{}: {e}", k.id)),
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}

@@ -6,7 +6,7 @@ import "../style.css";
 import "./mobile.css";
 import { Icon, Mark, type IconName } from "../icons";
 import { render as markdown } from "../markdown";
-import { cancel, follow, halt, info, messages, parseLink, Refused, start, type Said } from "./client";
+import { cancel, follow, halt, hearNear, info, messages, onMoved, parseLink, Refused, start, type Said } from "./client";
 import * as hub from "./hub";
 import * as rank from "../rank";
 import * as local from "./local";
@@ -39,7 +39,10 @@ const started = signal(false);
 const who = computed(() => {
   const here = local.using("chat");
   const far = conn.value;
-  if (far && (local.chosen.value.chat === "far" || (!local.chosen.value.chat && far) || !here)) return { far, name: far.info.model, sees: far.info.vision, thinks: true };
+  if (far && (local.chosen.value.chat === "far" || (!local.chosen.value.chat && far) || !here)) {
+    const m = far.info.models?.find((x) => x.id === far.model);
+    return { far, name: m?.name ?? far.info.model, sees: m?.vision ?? far.info.vision, thinks: true };
+  }
   return here ? { here, name: here.name, sees: !!here.sees, thinks: !!here.thinks } : null;
 });
 const painter = computed(() => local.using("picture"));
@@ -62,14 +65,22 @@ async function look() {
   if (up.value !== "yes") up.value = "looking";
   try {
     const i = await info(c.link);
-    if (conn.value?.link !== c.link) return;
-    conn.value = { link: c.link, info: i };
+    if (conn.value?.link.key !== c.link.key) return;
+    conn.value = { ...conn.value, info: i };
     save(conn.value);
     up.value = "yes";
   } catch {
-    if (conn.value?.link === c.link) up.value = "no";
+    if (conn.value?.link.key === c.link.key) up.value = "no";
   }
 }
+// The PC is somewhere else now, for example after its router gave it another address.
+onMoved((link) => {
+  if (conn.value?.link.key !== link.key) return;
+  conn.value = { ...conn.value, link };
+  save(conn.value);
+});
+const forgetFar = () => { save(null); conn.value = null; };
+const farName = () => { const p = conn.value?.link.pc; return p ? p.name || "Your PC" : "The GPU"; };
 
 function put(c: Chat, store = true) {
   batch(() => {
@@ -106,7 +117,7 @@ async function collect(c: Chat, first: boolean) {
   let problem = "";
   try {
     if (!m) {
-      if (first) await start(g!.link, job, { messages: messages(asked, g!.info, rules.value, profiles.of(c.as)), chat_template_kwargs: { enable_thinking: think.value } }, stop.signal);
+      if (first) await start(g!.link, job, { ...(g!.model ? { model: g!.model } : {}), messages: messages(asked, g!.info, rules.value, profiles.of(c.as)), chat_template_kwargs: { enable_thinking: think.value } }, stop.signal);
       const r = await follow(g!.link, job, show, stop.signal);
       last = { role: "assistant", text: r.text, thinking: r.thinking };
       if (r.cut) problem = "The answer got too long and was cut off.";
@@ -218,7 +229,7 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
       });
       save(conn.value);
       local.choose("chat", "far");
-      tell(`Connected to ${i.model}.`);
+      tell(link.pc ? `Connected to ${link.pc.name || "your PC"}.` : `Connected to ${i.model}.`);
       onDone?.();
     } catch (e) {
       setErr(e instanceof Refused ? e.message : "This did not work. Try again.");
@@ -240,28 +251,71 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
   }, []);
   const paste = () => {
     const t = window.LumusPhone?.paste() ?? "";
-    if (!t) return setErr("There is no Lumus link on the clipboard. Press Copy the link in the notebook first.");
+    if (!t) return setErr("There is no Lumus link on the clipboard. Copy it on the other side first.");
     setText(t);
     void go(t);
   };
+  // What the scanner saw. It was opened for this, so nothing more is asked.
+  useEffect(() => {
+    const hear = (e: local.Event) => {
+      if (e.type !== "scanned") return;
+      if (e.error) return setErr(e.error);
+      setText(e.text ?? "");
+      void go(e.text ?? "");
+    };
+    local.others.add(hear);
+    return () => void local.others.delete(hear);
+  }, []);
+  const [cloud, setCloud] = useState(false);
+  let offered: string | null = null;
+  try { const p = parseLink(given).pc; if (p) offered = p.name || "your PC"; } catch { /* nothing was given */ }
+  if (offered && !wait && !err) {
+    return (
+      <div class="connect-phone">
+        <Mark size={84} lit />
+        <h1>Connect to {offered}?</h1>
+        <p>The models on that PC then answer here. What you write goes there.</p>
+        <button type="button" class="btn primary big" onClick={() => void go(given)}>Connect</button>
+        {onDone && <button type="button" class="btn quiet" onClick={onDone}>Cancel</button>}
+      </div>
+    );
+  }
   return (
     <div class="connect-phone">
       <Mark size={84} lit={wait} />
-      <h1>Connect a GPU</h1>
-      <p>Lumus can also chat with a bigger model that runs on a borrowed graphics card, such as one from Google Colab.</p>
-      <ol>
-        <li>Open Google Colab and sign in.</li>
-        <li>Press the play button and wait a few minutes.</li>
-        <li>Press Copy the link and come back. Lumus connects by itself.</li>
-      </ol>
-      <a class="btn primary big" href={NOTEBOOK}>Open Google Colab</a>
-      {window.LumusPhone && <button type="button" class="btn" disabled={wait} onClick={paste}>{wait ? "Connecting" : "Paste link"}</button>}
+      {!cloud ? (
+        <>
+          <h1>Connect your PC</h1>
+          <p>Chat here with the models on your PC. Scan once, and it stays connected.</p>
+          <ol>
+            <li>Open Lumus on your PC, then Connectors.</li>
+            <li>Press Connect a phone there. A code shows up.</li>
+            <li>Scan it here, in the same Wi-Fi.</li>
+          </ol>
+          {window.LumusPhone?.scan ? <button type="button" class="btn primary big" disabled={wait} onClick={() => { setErr(""); window.LumusPhone!.scan!(); }}>{wait ? "Connecting" : "Scan the code"}</button> : <p class="hint">Point the camera of your phone at the code.</p>}
+        </>
+      ) : (
+        <>
+          <h1>Borrow a graphics card</h1>
+          <p>Lumus can also chat with a bigger model that runs on Google Colab, for free.</p>
+          <ol>
+            <li>Open Google Colab and sign in.</li>
+            <li>Press the play button and wait a few minutes.</li>
+            <li>Press Copy the link and come back. Lumus connects by itself.</li>
+          </ol>
+          <a class="btn primary big" href={NOTEBOOK}>Open Google Colab</a>
+        </>
+      )}
+      {err && <p class="err" role="alert">{err}</p>}
+      <div class="ways">
+        <button type="button" class="btn" onClick={() => { setErr(""); setCloud(!cloud); }}>{cloud ? "Connect your PC" : "Use Google Colab instead"}</button>
+        {window.LumusPhone && <button type="button" class="btn" disabled={wait} onClick={paste}>Paste a link</button>}
+      </div>
       <form onSubmit={(e) => { e.preventDefault(); void go(text); }}>
         <input aria-label="Link" placeholder="lumus://connect?..." autocomplete="off" autocapitalize="off" spellcheck={false} value={text} onInput={(e) => setText(e.currentTarget.value)} />
         <button type="submit" class="btn" disabled={wait || !text.trim()}>Connect</button>
       </form>
-      {err && <p class="err" role="alert">{err}</p>}
-      <p class="hint">It stops after 30 minutes without a question, to save your free hours. <a href={KAGGLE}>Kaggle</a> works too: there, first choose GPU T4 x2 and turn on Internet under Settings. What you type goes to that computer through a Cloudflare tunnel. Google limits using Colab from other apps, above all on its free plan, and can stop it or restrict your account. <a href="https://research.google.com/colaboratory/faq.html">Read the rules</a> first.</p>
+      {cloud && <p class="hint">It stops after 30 minutes without a question, to save your free hours. <a href={KAGGLE}>Kaggle</a> works too: there, first choose GPU T4 x2 and turn on Internet under Settings. What you type goes to that computer through a Cloudflare tunnel. Google limits using Colab from other apps, above all on its free plan, and can stop it or restrict your account. <a href="https://research.google.com/colaboratory/faq.html">Read the rules</a> first.</p>}
       {onDone && <button type="button" class="btn quiet" onClick={onDone}>Cancel</button>}
     </div>
   );
@@ -326,10 +380,10 @@ function Welcome() {
           <ul class="picks">{best.map((m) => <li key={m.id}><Icon name={m.job === "chat" ? "chat" : "brush"} /><div><b>{m.name}</b><small>{m.job === "chat" ? "Chat" : "Pictures"}, {local.gb(local.size(m))}{local.fit(m, local.specs!) === "slow" ? ", slow here" : ""}</small><Progress m={m} /></div></li>)}</ul>
           {!busy && <><button type="button" class="btn primary big" onClick={() => { started.value = true; fetchAll(best); }}>Download {local.gb(best.reduce((n, m) => n + local.size(m), 0))}</button><DataSwitch /></>}
         </>
-      ) : <p class="err">This phone has too little memory for a model of its own, or an old kind of chip. A borrowed graphics card still works.</p>}
+      ) : <p class="err">This phone has too little memory for a model of its own, or an old kind of chip. Your PC or a borrowed graphics card can still do the work.</p>}
       <div class="ways">
         <button type="button" class="btn" onClick={() => (view.value = "models")}>All models</button>
-        <button type="button" class="btn" onClick={() => (linking.value = "")}>Connect a GPU</button>
+        <button type="button" class="btn" onClick={() => (linking.value = "")}>Connect my PC</button>
       </div>
     </div>
   );
@@ -521,20 +575,22 @@ function Models() {
       <p>Search for more, or paste the link of a model.</p>
       <div class="ways"><button type="button" class="btn small" onClick={() => (hunting.value = true)}>Find a model</button></div>
       <h2>Pictures</h2>{list((m) => m.job === "picture")}
-      <h2>Borrowed graphics card</h2>
+      <h2>{far?.link.pc ? "Your PC" : "Your PC or a borrowed graphics card"}</h2>
       <article class={`model-phone${who.value?.far ? " on" : ""}`}>
         {far ? (
           <>
-            <header><b>{far.info.model}</b><span class={`rate ${up.value === "yes" ? "great" : "no"}`}>{up.value === "yes" ? "Connected" : up.value === "no" ? "Does not answer" : "Looking for it"}</span></header>
-            <p>On {far.info.gpu ?? "another computer"}</p>
+            <header><b>{far.link.pc ? farName() : far.info.model}</b><span class={`rate ${up.value === "yes" ? "great" : "no"}`}>{up.value === "yes" ? "Connected" : up.value === "no" ? "Does not answer" : "Looking for it"}</span></header>
+            <p>{far.link.pc ? far.info.gpu ? `With ${far.info.gpu}` : "Models on your PC" : `On ${far.info.gpu ?? "another computer"}`}</p>
+            {far.info.models && far.info.models.length > 1 && <label class="field"><b>Who answers</b><select value={far.model ?? ""} onChange={(e) => { conn.value = { ...far, model: e.currentTarget.value || undefined }; save(conn.value); }}><option value="">Lumus picks: small for easy, big for hard</option>{far.info.models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
             <div class="ways">
               {who.value?.far ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => local.choose("chat", "far")}>Use</button>}
-              <button type="button" class="btn small" onClick={() => (linking.value = "")}>New link</button>
-              {up.value === "yes" && <button type="button" class="btn small" onClick={() => void halt(far.link).then(() => { save(null); conn.value = null; tell("The GPU is off."); }, () => tell("The GPU did not confirm that it stopped. Stop it in the notebook."))}>Stop GPU</button>}
-              <button type="button" class="btn small quiet" onClick={() => { save(null); conn.value = null; }}>Disconnect</button>
+              <button type="button" class="btn small" onClick={() => (linking.value = "")}>{far.link.pc ? "Scan again" : "New link"}</button>
+              {up.value === "no" && <button type="button" class="btn small" onClick={() => void look()}>Look again</button>}
+              {up.value === "yes" && !far.link.pc && <button type="button" class="btn small" onClick={() => void halt(far.link).then(() => { forgetFar(); tell("The GPU is off."); }, () => tell("The GPU did not confirm that it stopped. Stop it in the notebook."))}>Stop GPU</button>}
+              <button type="button" class="btn small quiet" onClick={forgetFar}>Disconnect</button>
             </div>
           </>
-        ) : <><p>For bigger models than a phone can hold. What you write then leaves the phone.</p><div class="ways"><button type="button" class="btn small" onClick={() => (linking.value = "")}>Connect a GPU</button></div></>}
+        ) : <><p>For bigger models than a phone can hold. What you write then goes to that computer.</p><div class="ways"><button type="button" class="btn small" onClick={() => (linking.value = "")}>Connect</button></div></>}
       </article>
       <DataSwitch />
       <p class="hint">Models come from Hugging Face. Lumus checks each file after the download. A chat model takes about half its size again once it is in use. Optimize times a model in every way this phone can run it and keeps the quickest. That takes a few minutes and does not change its answers.</p>
@@ -876,9 +932,9 @@ function Drawer() {
             </>
           ) : conn.value && (
             <>
-              <p><span class={`lamp${up.value === "yes" ? "" : " off"}`} /> <b>{conn.value.info.model}</b></p>
-              <button type="button" onClick={() => batch(() => { linking.value = ""; drawer.value = false; })}><Icon name="connect" /><span>New link</span></button>
-              <button type="button" onClick={() => { save(null); batch(() => { conn.value = null; drawer.value = false; }); }}><Icon name="x" /><span>Disconnect</span></button>
+              <p><span class={`lamp${up.value === "yes" ? "" : " off"}`} /> <b>{conn.value.link.pc ? farName() : conn.value.info.model}</b></p>
+              <button type="button" onClick={() => batch(() => { linking.value = ""; drawer.value = false; })}><Icon name="connect" /><span>{conn.value.link.pc ? "Connect again" : "New link"}</span></button>
+              <button type="button" onClick={() => { forgetFar(); drawer.value = false; }}><Icon name="x" /><span>Disconnect</span></button>
             </>
           )}
           {local.able && <button type="button" onClick={() => go("profiles")}><Icon name="chat" /><span>Profiles<small>{profiles.active().name}</small></span></button>}
@@ -1006,10 +1062,11 @@ function Talk() {
     <div class="talk-phone">
       <header class="top">
         <Button icon="menu" label="Menu" onClick={() => (drawer.value = true)} />
-        <div><b>{c?.title ?? "New chat"}</b><small>{role && `${as.name}, `}{lost ? "Not connected" : w ? `${w.name}${w.here ? ", on this phone" : ""}` : painter.value?.name}</small></div>
+        <div><b>{c?.title ?? "New chat"}</b><small>{role && `${as.name}, `}{lost ? "Not connected" : w ? `${w.name}${w.here ? ", on this phone" : w.far?.link.pc ? `, on ${farName()}` : ""}` : painter.value?.name}</small></div>
         <Button icon="plus" label="New chat" onClick={() => (current.value = null)} />
       </header>
-      {lost && <button type="button" class="lost" onClick={() => (linking.value = "")}>The GPU does not answer. Tap to connect with a new link{local.mine.value.some((m) => m.job === "chat") ? ", or pick a model on this phone under Models" : ""}.</button>}
+      {lost && w?.far?.link.pc && <button type="button" class="lost" onClick={() => void look()}>{farName()} does not answer. It has to be on, with Lumus open. Tap to look again{local.mine.value.some((m) => m.job === "chat") ? ", or pick a model on this phone under Models" : ""}.</button>}
+      {lost && !w?.far?.link.pc && <button type="button" class="lost" onClick={() => (linking.value = "")}>The GPU does not answer. Tap to connect with a new link{local.mine.value.some((m) => m.job === "chat") ? ", or pick a model on this phone under Models" : ""}.</button>}
       {local.update.value && local.update.value.state !== "none" && <button type="button" class="fresh" onClick={() => local.phone!.updateLook(true)}>{news(local.update.value)}{local.update.value.state === "found" && " Tap to update."}</button>}
       <div class="list-phone" ref={list} onScroll={(e) => { const l = e.currentTarget; stick.current = l.scrollHeight - l.scrollTop - l.clientHeight < 60; }}
         onClick={(e) => { const b = (e.target as HTMLElement).closest("[data-copy]"); if (b) copy(b.closest(".code")?.querySelector("code")?.textContent ?? ""); }}>
@@ -1031,16 +1088,17 @@ function App() {
       // Answers go on while the app is closed.
       for (const c of l) if (c.job) void collect({ ...c, messages: c.messages.at(-1)?.role === "assistant" ? c.messages.slice(0, -1) : c.messages }, false);
     }, () => tell("Your chats could not be opened."));
-    void look();
     local.look();
     if (local.able && (JSON.parse(local.phone!.update()) as { auto: boolean }).auto) queueMicrotask(() => local.phone!.updateLook(false));
     const hear = (e: local.Event) => {
+      if (e.type === "near") hearNear(e);
       if (e.type === "trouble") { tell(e.text); local.mute.value = e.text; }
       if (e.type === "update") local.update.value = e;
       if (e.type === "quiet") reading.value = null;
       if (e.type === "voices" && e.list) local.speakers.value = e.list;
     };
     local.others.add(hear);
+    void look();
     const back = () => {
       if (document.visibilityState !== "visible") return;
       local.look();

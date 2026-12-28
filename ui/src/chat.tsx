@@ -174,7 +174,7 @@ const Step = ({ p }: { p: Extract<Part, { type: "step" }> }) => (
   <details class={`tool step ${p.status}`} open={p.job === "compare" || (p.job === "chat" && p.status === "done")}>
     <summary class="tool-head">
       <span class="tool-title">{p.title}</span>
-      <span class="step-by">{p.model}</span>
+      {p.model !== p.title && <span class="step-by">{p.model}</span>}
       {p.status === "running" ? <span class="lamp" aria-label="Working" /> : p.status === "failed" ? <span class="tool-state">Failed</span> : <Icon name="check" size={14} />}
     </summary>
     {p.output && <div class="tool-body"><Markdown text={p.output} /></div>}

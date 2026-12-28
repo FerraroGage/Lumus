@@ -512,3 +512,7 @@ mark { background: color-mix(in srgb, var(--glow) 38%, transparent); color: inhe
 @media (max-width: 1020px) { .settings-page { grid-template-columns: 190px minmax(0, 1fr); } .settings-nav { padding-left: 10px; } .line:has(.choice) { flex-wrap: wrap; } }
 .fresh > .composer-wrap { z-index: 3; }
 .brand { position: relative; z-index: 2; }
+.side-foot { grid-template-columns: minmax(0, 1fr); } .line.tall { grid-template-columns: minmax(0, 1fr); }
+.model { grid-template-columns: minmax(0, 1fr) 150px 168px; }
+@media (max-width: 900px) { .brand .quick kbd { display: none; } .model { grid-template-columns: minmax(0, 1fr) 126px 150px; } }
+@media (max-height: 660px) { .big-lamp { zoom: .66; } .fresh .list { padding-top: 84px; } }

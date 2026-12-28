@@ -1,9 +1,13 @@
+import { home, noted, tunnel } from "./note";
 import { LUMUS, system, type Profile } from "./profiles";
-/** Talks to remote/lumus_remote.py. An answer is collected in pieces, because the tunnel in
+/** Talks to remote/lumus_remote.py and to Lumus on a PC, see crates/core/src/phones.rs. An answer is collected in pieces, because the tunnel in
  *  between does not pass on streams and a phone drops its connection when the screen goes off. */
 
-export interface Info { model: string; context: number; vision: boolean; gpu: string | null }
-export interface Link { url: string; key: string }
+export interface Info { model: string; context: number; vision: boolean; gpu: string | null; /** Only from a PC. */ models?: { id: string; name: string; vision: boolean }[] }
+/** `url` is empty for a PC that is only reached in its own network. */
+export interface Link { url: string; key: string; pc?: Pc }
+/** What the phone knows about a PC: how it is recognized and where it was seen. */
+export interface Pc { pin: string; lan: string[]; name: string }
 export interface Piece { status: number | null; type: string | null; text: string; at: number; done: boolean }
 export class Refused extends Error {}
 
@@ -12,6 +16,10 @@ export function parseLink(text: string): Link {
   const m = text.match(/lumus:\/\/connect\?(\S+)/);
   const q = new URLSearchParams(m?.[1] ?? "");
   const key = q.get("key") ?? "";
+  const pin = q.get("pin") ?? "";
+  if (q.get("v") === "2" && /^[0-9a-f]{64}$/.test(pin) && /^[0-9a-zA-Z]{32,}$/.test(key)) {
+    return { url: tunnel(q.get("url")), key, pc: { pin, lan: (q.get("lan") ?? "").split(",").filter(home), name: (q.get("name") ?? "").replace(/[^\w-]/g, "").slice(0, 40) } };
+  }
   let u: URL;
   try {
     u = new URL(q.get("url") ?? "");
@@ -40,10 +48,88 @@ const pause = (ms: number, stop?: AbortSignal) =>
     stop?.addEventListener("abort", end);
   });
 
+/** Asks a PC in the same network, through the Android side: a page may not talk to a PC that no authority knows. */
+let count = 0;
+const asked = new Map<string, (e: { status?: number; text?: string; error?: string }) => void>();
+export const hearNear = (e: { ask: string; status?: number; text?: string; error?: string }) => { asked.get(e.ask)?.(e); asked.delete(e.ask); };
+function near(l: Link, place: string, path: string, init: RequestInit, millis: number, stop?: AbortSignal): Promise<any> {
+  return new Promise((ok, no) => {
+    const id = `n${++count}`;
+    const end = (why: Error) => { asked.delete(id); clearTimeout(t); no(why); };
+    const t = setTimeout(() => end(new Error("no answer")), millis + 6000);
+    stop?.addEventListener("abort", () => end(new Error("stopped")), { once: true });
+    asked.set(id, (e) => {
+      clearTimeout(t);
+      if (e.error || !e.status) return no(new Error(e.error ?? "no answer"));
+      let v: any;
+      try { v = JSON.parse(e.text ?? ""); } catch { return no(new Error("unreadable")); }
+      if (e.status < 300) return ok(v);
+      no(e.status < 500 && typeof v?.error?.message === "string" ? new Refused(v.error.message) : new Error(`answered with ${e.status}`));
+    });
+    window.LumusPhone!.near!(id, place, l.pc!.pin, l.key, init.method ?? "GET", path, typeof init.body === "string" ? init.body : "", millis);
+  });
+}
+
+/** The way to a PC that worked last. Empty is the tunnel. */
+const ways = new Map<string, string>();
+/** Told when a PC was found somewhere else than before. */
+export let moved: (l: Link) => void = () => {};
+export const onMoved = (f: typeof moved) => (moved = f);
+
+/** Looks for a PC everywhere at once: at its places at home, and at the end of its tunnel. */
+async function find(l: Link): Promise<Info & { raw: any }> {
+  const pc = l.pc!;
+  const tries = (lan: string[], url: string) => [
+    ...(window.LumusPhone?.near ? lan.map((p) => near(l, p, "/lumus/info", {}, 6000).then((v) => ({ way: p, v }))) : []),
+    // Home is quicker, so it gets a head start.
+    ...(url ? [pause(lan.length ? 700 : 0).then(() => plain({ ...l, url }, "/lumus/info", {}, undefined, 12_000)).then((v) => ({ way: "", v }))] : []),
+  ];
+  const first = async (all: Promise<{ way: string; v: any }>[]) => {
+    try {
+      return await Promise.any(all);
+    } catch (e) {
+      // A PC that says no is there, so its words count.
+      const said = e instanceof AggregateError && e.errors.find((x) => x instanceof Refused);
+      if (said) throw said;
+      return null;
+    }
+  };
+  let to = { lan: pc.lan, url: l.url };
+  let r = await first(tries(to.lan, to.url));
+  if (!r) {
+    // The PC got another address since. It leaves the new one in a note that only this phone can read.
+    const n = await noted(l.key);
+    if (n && (n.url !== l.url || n.lan.some((x) => !pc.lan.includes(x)))) {
+      to = n;
+      r = await first(tries(n.lan, n.url));
+    }
+  }
+  if (!r) throw new Error("not found");
+  ways.set(l.key, r.way);
+  const lan = [...new Set([...(r.way ? [r.way] : []), ...(Array.isArray(r.v.lan) ? r.v.lan.filter(home) : []), ...to.lan])].slice(0, 5);
+  // One tunnel takes the place of the other. None at all may only mean that it is still opening.
+  const url = tunnel(r.v.url) || to.url;
+  if (url !== l.url || lan.join() !== pc.lan.join()) moved({ url, key: l.key, pc: { ...pc, lan } });
+  return r.v;
+}
+
 async function once(l: Link, path: string, init: RequestInit, stop?: AbortSignal): Promise<any> {
+  if (!l.pc) return plain(l, path, init, stop);
+  if (!ways.has(l.key)) await find(l);
+  const way = ways.get(l.key)!;
+  try {
+    return await (way ? near(l, way, path, init, 40_000, stop) : plain(l, path, init, stop));
+  } catch (e) {
+    // Perhaps the phone left the house. The next try looks for the PC again.
+    if (!(e instanceof Refused) && !stop?.aborted) ways.delete(l.key);
+    throw e;
+  }
+}
+
+async function plain(l: Link, path: string, init: RequestInit, stop?: AbortSignal, most = 40_000): Promise<any> {
   const c = new AbortController();
   const end = () => c.abort();
-  const t = setTimeout(end, 40_000);
+  const t = setTimeout(end, most);
   if (stop?.aborted) end();
   stop?.addEventListener("abort", end);
   try {
@@ -60,6 +146,7 @@ async function once(l: Link, path: string, init: RequestInit, stop?: AbortSignal
 }
 
 export const LOST = "The GPU does not answer. If the notebook has ended, start it again and connect with its new link.";
+export const GONE = "Your PC does not answer. It has to be on, with Lumus open, and in the same Wi-Fi unless you turned on Also away from home there.";
 /** Tries again for a while. Time with the screen off does not count. */
 async function patiently(l: Link, path: string, init: RequestInit, stop?: AbortSignal, patience = 45_000): Promise<any> {
   let spent = 0;
@@ -71,16 +158,18 @@ async function patiently(l: Link, path: string, init: RequestInit, stop?: AbortS
       if (stop?.aborted || e instanceof Refused) throw e;
       await pause(Math.min(4000, 400 * 2 ** n), stop);
       if (document.visibilityState === "visible") spent += Math.min(Date.now() - began, 45_000);
-      if (spent > patience) throw new Refused(LOST);
+      if (spent > patience) throw new Refused(l.pc ? GONE : LOST);
     }
   }
 }
 
 export async function info(l: Link): Promise<Info> {
-  const v = await patiently(l, "/lumus/info", {}, undefined, 12_000);
+  if (l.pc) ways.delete(l.key);
+  const v = l.pc ? await find(l).catch((e) => { throw e instanceof Refused ? e : new Refused(GONE); }) as any : await patiently(l, "/lumus/info", {}, undefined, 12_000);
   if (v.app !== "lumus-remote") throw new Refused("Something else answers at this address.");
-  if (v.version !== 1) throw new Refused("The notebook and this app do not fit together. Update both.");
-  return { model: String(v.model).slice(0, 80), context: Number(v.context) || 8192, vision: !!v.vision, gpu: v.gpu ? String(v.gpu) : null };
+  if (v.version !== 1) throw new Refused("The other side and this app do not fit together. Update both.");
+  return { model: String(v.model).slice(0, 80), context: Number(v.context) || 8192, vision: !!v.vision, gpu: v.gpu ? String(v.gpu) : null,
+    ...(l.pc && Array.isArray(v.models) ? { models: v.models.slice(0, 60).map((m: any) => ({ id: String(m.id), name: String(m.name).slice(0, 80), vision: !!m.vision })) } : {}) };
 }
 
 /** Ends the program over there, so a borrowed card does not go on counting its hours. */

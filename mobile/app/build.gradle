@@ -41,6 +41,8 @@ dependencies {
     // Runs models on the AI chip of Pixel phones.
     implementation "com.google.ai.edge.litert:litert-npu-runtime-google-tensor:2.5.0"
     implementation "com.microsoft.onnxruntime:onnxruntime-android:1.32.0"
+    // Scans the code that Lumus shows on the PC.
+    implementation "com.google.android.gms:play-services-code-scanner:16.1.0"
     testImplementation "junit:junit:4.13.2"
 }
 

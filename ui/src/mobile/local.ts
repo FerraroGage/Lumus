@@ -34,6 +34,8 @@ export type Event =
   | { type: "text"; job: string; text: string; thinking: string }
   | { type: "end"; job: string; error?: string; text?: string; thinking?: string; cut?: boolean; speed?: number; chip?: Chip; cores?: number; wait?: number; made?: string; millis?: number }
   | { type: "gone"; job: string }
+  | { type: "near"; ask: string; status?: number; text?: string; error?: string }
+  | { type: "scanned"; text?: string; error?: string }
   | { type: "heard" | "trouble"; text: string }
   | { type: "quiet"; ok: boolean }
   | { type: "voices"; list?: Speaker[]; error?: string }
@@ -48,7 +50,8 @@ export interface Speaker { id: string; name: string; own: boolean }
 declare global {
   interface Window {
     LumusPhone?: {
-      paste(): string; copy(text: string): void;
+      paste(): string; copy(text: string): void; scan?(): void;
+      near?(ask: string, place: string, pin: string, key: string, method: string, path: string, body: string, millis: number): void;
       specs(): string; shelf(): string;
       get(name: string, url: string, size: number, sha: string, title: string, anyNetwork: boolean): void;
       drop(name: string): void; run(json: string): void; forget(name: string): void; keep(name: string, share: boolean): boolean;

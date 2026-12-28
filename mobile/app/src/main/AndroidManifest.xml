@@ -31,6 +31,8 @@
         <!-- For models on the graphics chip. -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <!-- Has Google Play services get the scanner with the app, and not when it is first needed. -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
         <service
             android:name=".ModelService"
             android:process=":models"

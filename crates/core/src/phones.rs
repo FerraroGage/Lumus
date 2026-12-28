@@ -610,6 +610,10 @@ mod tests {
     #[test]
     fn notes_can_only_be_read_with_the_key() {
         use ring::aead;
+        if std::env::var_os("SHOW").is_some() {
+            // One for the test of the phone app, ui/tests/phone.test.ts.
+            println!("{}", lock("sample", r#"{"url":"https://nice-cat-9.trycloudflare.com","lan":["192.168.1.20:4519","evil.com:80"]}"#).unwrap());
+        }
         let n = lock("secret", "hello").unwrap();
         let open = |key: &str| {
             let b = base64::engine::general_purpose::STANDARD.decode(&n).unwrap();
