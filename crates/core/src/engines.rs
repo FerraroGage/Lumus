@@ -244,6 +244,10 @@ pub fn installed(paths: &Paths, engine: Engine) -> Option<Installed> {
     i.exe.is_file().then_some(i)
 }
 
+fn holds(all: &[u8], name: &[u8]) -> bool {
+    all.split(|b| *b == 0).any(|w| w == &name[1..name.len() - 1])
+}
+
 /// Whether an engine can run this kind of model. The names of all kinds are inside its library.
 pub fn knows(i: &Installed, kind: &str) -> bool {
     use std::collections::HashMap;
@@ -255,6 +259,13 @@ pub fn knows(i: &Installed, kind: &str) -> bool {
     if let Some(k) = seen.get(&key) {
         return *k;
     }
+    // Written down beside the engine, since looking through it takes a while.
+    let note = i.exe.with_file_name(format!("lumus-{kind}.txt"));
+    if let Ok(t) = std::fs::read_to_string(&note) {
+        let known = t.trim() == "yes";
+        seen.insert(key, known);
+        return known;
+    }
     let name = [b"\0", kind.as_bytes(), b"\0"].concat();
     let known = i
         .exe
@@ -265,7 +276,8 @@ pub fn knows(i: &Installed, kind: &str) -> bool {
         .flatten()
         .filter(|f| f.file_name().to_string_lossy().contains("llama"))
         .filter_map(|f| std::fs::read(f.path()).ok())
-        .any(|b| b.windows(name.len()).any(|w| w == name));
+        .any(|b| holds(&b, &name));
+    let _ = std::fs::write(note, if known { "yes" } else { "no" });
     seen.insert(key, known);
     known
 }

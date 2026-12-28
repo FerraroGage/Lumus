@@ -1,30 +1,40 @@
 pub mod cards;
 pub mod catalog;
 pub mod claude;
+pub mod compare;
 pub mod conductor;
 pub mod connect;
 pub mod downloads;
 mod embed;
+pub mod documents;
 pub mod engines;
 pub mod finds;
 pub mod gateway;
+pub mod gguf;
 pub mod hardware;
 pub mod images;
 pub mod live;
 pub mod llm;
 pub mod mcp;
+pub mod memory;
 pub mod ollama;
+pub mod pair;
 pub mod paths;
+pub mod phones;
 pub mod proc;
 pub mod remote;
 pub mod secrets;
+pub mod services;
+pub mod shelf;
 pub mod settings;
 pub mod sounds;
 pub mod speech;
+pub mod speed;
 pub mod stage;
 pub mod store;
 pub mod team;
 pub mod tools;
+pub mod tune;
 pub mod update;
 pub mod warm;
 
@@ -129,6 +139,9 @@ pub enum Event {
         done: u64,
         total: u64,
     },
+    Tuning {
+        now: Tuning,
+    },
     /// A new version is downloaded and will be installed when the app closes.
     UpdateReady {
         update: update::Update,
@@ -139,12 +152,29 @@ pub enum Event {
     },
 }
 
+/// How far the search for the quickest way to run a model has come.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tuning {
+    pub model: String,
+    /// Tries that are finished, and about how many there will be.
+    pub done: usize,
+    pub of: usize,
+    pub text: String,
+    pub first: Option<speed::Pace>,
+    pub best: Option<speed::Pace>,
+    #[serde(skip)]
+    pub cancel: CancellationToken,
+}
+
 /// Who should answer, when the user picked instead of leaving it to the chat model.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Route {
     Team,
     Connect,
+    /// Several models answer the same question.
+    Compare,
     #[serde(untagged)]
     One(Role),
 }
@@ -172,7 +202,9 @@ type Sink = Box<dyn Fn(Event) + Send + Sync>;
 
 pub struct Core {
     pub paths: Paths,
-    pub hw: Hardware,
+    pub hw: RwLock<Arc<Hardware>>,
+    /// The line above is from last time and still has to be checked.
+    hw_old: AtomicBool,
     /// For the internet.
     pub http: reqwest::Client,
     /// For the engines on this machine.
@@ -188,6 +220,17 @@ pub struct Core {
     ollama_moved: Notify,
     embedder: embed::Embedder,
     painting: tokio::sync::Mutex<()>,
+    /// Held while a model is loaded ahead of a message.
+    readying: tokio::sync::Mutex<()>,
+    /// Ends the reading ahead as soon as a real message comes.
+    ready_stop: Mutex<CancellationToken>,
+    /// What was measured for each model.
+    tunes: RwLock<speed::Tunes>,
+    /// Set while a model is being measured.
+    tuning: Mutex<Option<Tuning>>,
+    /// Held while the list of remembered facts changes.
+    remembering: Mutex<()>,
+    shelf_seen: Mutex<shelf::Seen>,
     /// True once the cards were timed since the app started.
     timing: tokio::sync::Mutex<bool>,
     settings: RwLock<Settings>,
@@ -207,6 +250,8 @@ pub struct Core {
     vault: Arc<secrets::Vault>,
     remote: RwLock<Option<remote::Remote>>,
     relay: OnceCell<remote::Relay>,
+    cloud_relay: OnceCell<remote::Relay>,
+    rest: services::Rest,
     /// How long to keep trying when a remote GPU stops answering. Tunnels drop out for a moment.
     pub remote_patience: Mutex<Duration>,
     /// Connectors whose sign-in no longer works.
@@ -221,6 +266,7 @@ pub struct Core {
     pub gateway_error: Mutex<Option<String>>,
     pub ollama_error: Mutex<Option<String>>,
     pub live: live::Live,
+    door: phones::Door,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -234,6 +280,10 @@ pub struct ModelView {
     pub installed: bool,
     /// The engine cannot run this kind of model yet.
     pub waits: bool,
+    /// It can guess several words ahead.
+    pub ahead: bool,
+    /// What was measured on this PC.
+    pub tuned: Option<speed::Tuned>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -257,6 +307,12 @@ pub struct Overview {
     pub can_see: bool,
     pub finds: finds::Finds,
     pub finding: bool,
+    pub tuning: Option<Tuning>,
+    /// The small and the big model that share the work now.
+    pub pair: Option<pair::PairView>,
+    pub memories: Vec<memory::Fact>,
+    /// AI services on the internet, joined or not.
+    pub services: Vec<services::ServiceView>,
     pub connectors: Vec<connect::ConnectorView>,
     pub browsers: Vec<connect::browser::Found>,
     /// The built-in system prompts, to show and to go back to.
@@ -267,6 +323,7 @@ pub struct Overview {
     pub ollama_error: Option<String>,
     /// Where other devices reach this PC, when they may.
     pub network_address: Option<String>,
+    pub phone: phones::PhoneView,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -323,8 +380,20 @@ impl Core {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let vault = secrets::Vault::open(paths.secrets());
         std::fs::create_dir_all(&settings.models_dir).ok();
+        gguf::keep_in(paths.root.join("models-seen.json"));
+        // Asking the graphics driver can take seconds, so the window opens with what was
+        // found last time. `start` looks again.
+        let (hw, known) = match Hardware::remembered(&paths) {
+            Some(h) => (h, true),
+            None => {
+                let h = Hardware::detect();
+                h.remember(&paths);
+                (h, false)
+            }
+        };
         Ok(Arc::new(Self {
-            hw: Hardware::detect(),
+            hw: RwLock::new(Arc::new(hw)),
+            hw_old: AtomicBool::new(known),
             http: downloads::client(),
             local: stage::local_client(),
             stage: Stage::default(),
@@ -336,6 +405,12 @@ impl Core {
             ollama_moved: Notify::new(),
             embedder: Default::default(),
             painting: Default::default(),
+            readying: Default::default(),
+            ready_stop: Default::default(),
+            tunes: RwLock::new(tune::load(&paths)),
+            tuning: Default::default(),
+            remembering: Default::default(),
+            shelf_seen: Default::default(),
             timing: Default::default(),
             catalog: RwLock::new(Catalog::load(&paths)),
             settings: RwLock::new(settings),
@@ -352,6 +427,8 @@ impl Core {
             vault: Arc::new(vault),
             remote: Default::default(),
             relay: OnceCell::new(),
+            cloud_relay: OnceCell::new(),
+            rest: Default::default(),
             remote_patience: Mutex::new(Duration::from_secs(45)),
             stale: Default::default(),
             renewing: Default::default(),
@@ -362,12 +439,17 @@ impl Core {
             gateway_error: Default::default(),
             ollama_error: Default::default(),
             live: Default::default(),
+            door: Default::default(),
             paths,
         }))
     }
 
     /// Background work: the download queue, the gateway and freeing idle memory.
     pub fn start(self: &Arc<Self>) {
+        if self.hw_old.swap(false, Ordering::Relaxed) {
+            let c = self.clone();
+            tokio::task::spawn_blocking(move || c.look_at_the_pc());
+        }
         self.find_unfinished();
         let c = self.clone();
         tokio::spawn(async move { c.work_downloads().await });
@@ -390,6 +472,7 @@ impl Core {
                 }
             }
         });
+        tokio::spawn(self.clone().mind_the_door());
         tokio::spawn(self.clone().keep_warm());
         tokio::spawn(self.clone().watch_remote());
         let c = self.clone();
@@ -442,6 +525,9 @@ impl Core {
             }
         }
         s.hf_token = s.hf_token.trim().to_string();
+        s.look.size = s.look.size.clamp(80, 150);
+        s.ready_gb = s.ready_gb.min(256);
+        s.shortcuts.retain(|c| !c.name.trim().is_empty() && !c.text.trim().is_empty());
         name_own(&mut s.own_models);
         if !s.own_models.iter().any(|m| Some(&m.id) == s.own.as_ref()) {
             s.own = None;
@@ -453,6 +539,7 @@ impl Core {
         let cards_changed = old.cards != s.cards || old.main_card != s.main_card;
         let port_changed = old.gateway_port != s.gateway_port || old.network != s.network;
         let ollama_changed = old.ollama != s.ollama;
+        let door_changed = old.phone != s.phone;
         let live_ended = old.live.on && !s.live.on;
         *self.settings.write() = s;
         if live_ended {
@@ -462,6 +549,9 @@ impl Core {
         self.warm_wake.notify_one();
         if port_changed {
             self.gateway_moved.notify_one();
+        }
+        if door_changed {
+            self.door.moved.notify_waiters();
         }
         if ollama_changed {
             self.ollama_moved.notify_one();
@@ -516,6 +606,8 @@ impl Core {
             .filter(|m| m.installed(&dir))
             .cloned()
             .chain(self.remote_model())
+            .chain(self.cloud_models())
+            .chain(self.cloud_voices())
             .collect()
     }
 
@@ -524,6 +616,12 @@ impl Core {
             return self
                 .remote_model()
                 .context("The remote GPU is not connected");
+        }
+        if services::is_cloud(id) {
+            return self
+                .cloud_model(id)
+                .or_else(|| self.cloud_voices().into_iter().find(|m| m.id == id))
+                .context("This service is not connected any more. Add it on the Connectors page.");
         }
         let dir = self.settings().models_dir;
         self.catalog
@@ -539,6 +637,27 @@ impl Core {
         if let Some(m) = self.remote_model().filter(|_| role.is_text()) {
             return Ok(m);
         }
+        let s = self.settings();
+        let picked = match role {
+            Role::Chat => &s.conductor,
+            Role::Code => &s.coder,
+            Role::Speech => &s.speech,
+            _ => &None,
+        };
+        // A service, when that is what the user picked.
+        let service = match picked.as_deref().filter(|id| services::is_cloud(id)) {
+            Some(id) => self.installed_model(id).ok(),
+            None if role.is_text() => self.cloud_for(services::Use::All),
+            None => None,
+        };
+        if let Some(m) = service.filter(|_| role != Role::Chat || s.own.is_none() || self.own().is_none_or(|m| m.base.is_none())) {
+            return Ok(m);
+        }
+        self.pick_here(role)
+    }
+
+    /// The same without anything that is on the internet.
+    pub(crate) fn pick_here(&self, role: Role) -> Result<Model> {
         let s = self.settings();
         let hw = self.hw();
         let c = self.catalog.read();
@@ -618,14 +737,22 @@ impl Core {
         if m.id == remote::ID {
             return self.lease_remote().await;
         }
+        if services::is_cloud(&m.id) {
+            return self.lease_cloud(&m).await;
+        }
         let e = self.need_engine(Engine::Text, chat).await?;
         let s = self.settings();
         let second = role == Role::Code;
-        let mut place = self.place_for(&e, &m, second, ctx, chat).await.0;
+        let (mut place, room) = self.seat_for(&e, &m, second, ctx, chat).await;
+        let start = self.start_for(&e, &m, &place, room.clone()).await;
+        if !place.is_aside() && room.card_mb.is_some() && room.spare() < 0 && !self.stage.has(&m.id) {
+            // Too big for what is left. Without the small one more of it runs on the card.
+            self.stage.drop_aside().await;
+        }
         let new = AtomicBool::new(false);
         let load = async |place: &Place| {
             self.stage
-                .acquire(&m, &e, &s.models_dir, ctx, place, |name| {
+                .acquire(&m, &e, &s.models_dir, ctx, place, &start, |name| {
                     new.store(true, Ordering::Relaxed);
                     if let Some(c) = chat {
                         self.status(c, Doing::Load, &format!("Loading {name}"));
@@ -653,10 +780,66 @@ impl Core {
         Ok(l)
     }
 
+    /// The place for a text model and how much room it has there.
+    async fn seat_for(
+        &self,
+        e: &Installed,
+        m: &Model,
+        second: bool,
+        ctx: u32,
+        chat: Option<&str>,
+    ) -> (Place, speed::Room) {
+        let need_mb = self.need_mb(m, ctx);
+        let room = |card_mb| speed::Room {
+            card_mb,
+            need_mb,
+            ram_mb: self.pc().ram_mb,
+            moe: m.moe,
+        };
+        let aside = self.aside(e).await;
+        if let Some(a) = aside.as_ref().filter(|a| a.model == m.id && ctx <= self.settings().context) {
+            // Room for guessing ahead, but not for more than that.
+            return (a.place.clone(), room(Some(need_mb + 1200)));
+        }
+        let (place, mb) = self.place_for(e, m, second, ctx, chat).await;
+        if e.backend == settings::Backend::Cpu {
+            return (place, room(None));
+        }
+        let mb = match mb {
+            Some(mb) => mb,
+            None => {
+                let list = self.cards_of(e).await;
+                let all = if list.is_empty() {
+                    self.pc().vram_mb()
+                } else {
+                    list.iter().map(|c| c.mb).sum()
+                };
+                all.saturating_sub(aside.map_or(0, |a| a.mb))
+            }
+        };
+        (place, room((mb > 0).then_some(mb)))
+    }
+
+    /// What is inside this PC, whatever the settings say about using it.
+    pub fn pc(&self) -> Arc<Hardware> {
+        self.hw.read().clone()
+    }
+
+    fn look_at_the_pc(&self) {
+        let now = Hardware::detect();
+        if *self.pc() == now {
+            return;
+        }
+        tracing::info!("this PC changed since last time: {now:?}");
+        now.remember(&self.paths);
+        *self.hw.write() = Arc::new(now);
+        self.emit(Event::Changed);
+    }
+
     /// The PC as models see it with the current settings.
     pub fn hw(&self) -> hardware::Hardware {
         let s = self.settings();
-        let hw = self.hw.clone().with_main(s.main_card.as_deref());
+        let hw = (*self.pc()).clone().with_main(s.main_card.as_deref());
         match s.cards {
             Cards::Share => hw.shared(),
             Cards::Apart => hw.apart(),
@@ -667,7 +850,7 @@ impl Core {
     /// The graphics cards as this engine counts them, the main one first. Empty when there is
     /// nothing to choose.
     async fn cards_of(&self, e: &Installed) -> Vec<cards::Card> {
-        if self.hw.cards().count() < 2 {
+        if self.pc().cards().count() < 2 {
             return vec![];
         }
         // Only the text engine can list the cards; both count them the same way.
@@ -679,7 +862,7 @@ impl Core {
         }
         let mut known = self.cards.lock().await;
         if known.as_ref().is_none_or(|k| k.0 != text.backend) {
-            let found = cards::find(&text, self.hw.gpus.len() + 2).await;
+            let found = cards::find(&text, self.pc().gpus.len() + 2).await;
             if found.is_empty() {
                 return found;
             }
@@ -688,7 +871,7 @@ impl Core {
         let mut list = known.as_ref().map(|k| k.1.clone()).unwrap_or_default();
         drop(known);
         let main = self.settings().main_card;
-        cards::main_first(&mut list, &self.hw.gpus, main.as_deref());
+        cards::main_first(&mut list, &self.pc().gpus, main.as_deref());
         list
     }
 
@@ -702,11 +885,25 @@ impl Core {
         ctx: u32,
         chat: Option<&str>,
     ) -> (Place, Option<u64>) {
-        let list = self.cards_of(e).await;
+        let full = self.cards_of(e).await;
         let how = self.settings().cards;
-        if list.is_empty() {
+        if full.is_empty() {
             return (Place::whole(None), None);
         }
+        // The small model keeps its room on one of the cards. Pictures send it away.
+        let taken = match m.is_text() {
+            true => self.aside(e).await.filter(|a| a.model != m.id),
+            false => None,
+        };
+        let less = |mut l: Vec<cards::Card>| {
+            for c in &mut l {
+                if let Some(a) = taken.as_ref().filter(|a| a.card == Some(c.number)) {
+                    c.mb = c.mb.saturating_sub(a.mb);
+                }
+            }
+            l
+        };
+        let list = less(full.clone());
         let main = (Place::whole(cards::only(&list[..1])), Some(list[0].mb));
         if list.len() < 2 || how == Cards::One {
             return main;
@@ -736,18 +933,19 @@ impl Core {
         }
         // Splitting a model over cards costs more than half the speed, so one that has room on a
         // single card stays there. The usual allowance covers about 32,000 tokens.
-        let need = m.need_mb() + u64::from(ctx.saturating_sub(32_768)) / 1024 * 40;
+        let need = self.need_mb(m, ctx);
         if how == Cards::Share {
             if self.settings().main_card.is_some() && cards::roomy(&list[..1], &[], need).is_some()
             {
                 return main;
             }
             // In a fixed order, because the speeds are remembered with it.
-            let mut fixed = list.clone();
+            let mut fixed = full.clone();
             fixed.sort_by_key(|c| (std::cmp::Reverse(c.mb), c.number));
-            if cards::roomy(&fixed, &[], need).is_some() {
+            let left = less(fixed.clone());
+            if cards::roomy(&left, &[], need).is_some() {
                 let speeds = self.card_speeds(e, &fixed, m, chat).await;
-                if let Some(c) = cards::roomy(&fixed, &speeds, need) {
+                if let Some(c) = cards::roomy(&left, &speeds, need) {
                     return (
                         Place::whole(cards::only(std::slice::from_ref(c))),
                         Some(c.mb),
@@ -769,6 +967,15 @@ impl Core {
 
     pub(crate) fn remote_state(&self) -> Option<remote::Remote> {
         self.remote.read().clone()
+    }
+
+    pub(crate) fn remote_up(&self) -> bool {
+        self.remote.read().as_ref().is_some_and(|r| r.up)
+    }
+
+    /// A picture or video is being made.
+    pub(crate) fn drawing(&self) -> bool {
+        self.painting.try_lock().is_err()
     }
 
     fn remote_model(&self) -> Option<Model> {
@@ -831,7 +1038,7 @@ impl Core {
             .remote_state()
             .context("The remote GPU was disconnected")?;
         let relay = self.relay.get_or_try_init(|| remote::relay(self)).await?;
-        let l = stage::Loaded::elsewhere(&r.info, relay.url.clone(), relay.key.clone());
+        let l = stage::Loaded::elsewhere(remote::ID, &r.info, relay.url.clone(), relay.key.clone());
         let slot = Arc::new(tokio::sync::RwLock::new(Some(l)));
         Ok(tokio::sync::OwnedRwLockReadGuard::map(
             slot.read_owned().await,
@@ -912,6 +1119,9 @@ impl Core {
         let s = self.settings();
         let mut models: Vec<Model> = vec![];
         if s.keep_ready {
+            if let Some((quick, strong)) = self.pair() {
+                models.extend([quick, strong]);
+            }
             models.extend(
                 [Role::Chat, Role::Code]
                     .iter()
@@ -923,6 +1133,10 @@ impl Core {
             }
             let rest = [Role::Image, Role::Speech, Role::Video];
             models.extend(rest.iter().filter_map(|r| self.pick(*r).ok()));
+            let mut small: Vec<Model> = self.ready_models();
+            small.retain(|m| m.id != remote::ID && m.size() > 0 && m.size() <= u64::from(s.ready_gb) * 1_000_000_000);
+            small.sort_by_key(|m| m.size());
+            models.extend(small);
         }
         let wanted = models
             .iter()
@@ -994,7 +1208,7 @@ impl Core {
             list.iter()
                 .map(|c| (c.number.to_string(), c.mb))
                 .collect::<Vec<_>>(),
-            self.hw.gpus.iter().map(|g| &g.name).collect::<Vec<_>>()
+            self.pc().gpus.iter().map(|g| &g.name).collect::<Vec<_>>()
         ]);
         let saved = std::fs::read(&file)
             .ok()
@@ -1034,7 +1248,7 @@ impl Core {
         if let Some(i) = engines::installed(&self.paths, e) {
             return Ok(i);
         }
-        let b = engines::resolve_backend(self.settings().backend, &self.hw);
+        let b = engines::resolve_backend(self.settings().backend, &self.pc());
         let mut meter = Meter::new(0);
         engines::install(
             &self.http,
@@ -1088,8 +1302,8 @@ impl Core {
         let vram = if e.backend == settings::Backend::Cpu {
             0
         } else {
-            mb.or_else(|| self.hw.cards().map(|g| g.vram_mb).min())
-                .unwrap_or_else(|| self.hw.vram_mb())
+            mb.or_else(|| self.pc().cards().map(|g| g.vram_mb).min())
+                .unwrap_or_else(|| self.pc().vram_mb())
                 .max(1)
         };
         let i = images::draw(
@@ -1140,6 +1354,17 @@ impl Core {
         cancel: &CancellationToken,
     ) -> Result<ImageInfo> {
         let m = self.pick(Role::Speech)?;
+        if services::is_cloud(&m.id) {
+            if let Some(c) = chat {
+                self.status(c, Doing::Speak, &format!("{} is recording", m.name));
+            }
+            let i = tokio::select! {
+                _ = cancel.cancelled() => bail!("stopped"),
+                i = self.speak_far(&m, &r.text) => i?,
+            };
+            self.emit(Event::Drawn { image: i.clone() });
+            return Ok(i);
+        }
         let e = self.need_engine(Engine::Speech, chat).await?;
         let s = self.settings();
         let i = speech::speak(
@@ -1167,6 +1392,14 @@ impl Core {
         .await?;
         self.emit(Event::Drawn { image: i.clone() });
         Ok(i)
+    }
+
+    async fn speak_far(&self, m: &Model, text: &str) -> Result<ImageInfo> {
+        let text = speech::readable(text);
+        anyhow::ensure!(text.chars().any(char::is_alphanumeric), "There are no words to read out.");
+        anyhow::ensure!(text.len() <= 5000, "That is too long for one recording there. Send up to about 800 words at a time, or pick the voice on this PC.");
+        let (sound, by) = self.cloud_speech(&m.id, &text).await?;
+        speech::keep(&self.paths, &sound, &text, &by)
     }
 
     /// Writes down what is said in a WAV recording.
@@ -1319,8 +1552,21 @@ impl Core {
         let s = self.settings();
         let hw = self.hw();
         let finds = self.finds();
-        let c = self.catalog.read();
+        // Everything that looks into the catalog itself comes before it is held here.
         let id = |r: Role| self.pick(r).ok().map(|m| m.id);
+        let in_use = catalog::Starter {
+            conductor: id(Role::Chat),
+            coder: id(Role::Code),
+            image: id(Role::Image),
+            video: id(Role::Video),
+            speech: id(Role::Speech),
+            listen: id(Role::Listen),
+            embed: id(Role::Embed),
+        };
+        let (pair, can_see, connectors) = (self.pair_view(), conductor::can_see(self), self.connectors());
+        let cloud: Vec<Model> = self.cloud_models().into_iter().chain(self.cloud_voices()).collect();
+        let services = self.services();
+        let c = self.catalog.read();
         Overview {
             version: env!("CARGO_PKG_VERSION").into(),
             hardware: hw.clone(),
@@ -1332,18 +1578,26 @@ impl Core {
                     need_mb: m.need_mb(),
                     fit: m.fit(&hw),
                     installed: m.installed(&s.models_dir),
+                    ahead: m.is_text()
+                        && m.installed(&s.models_dir)
+                        && (speed::draft(m, &s.models_dir).is_some()
+                            || m.path_of(FileKind::Model, &s.models_dir)
+                                .is_some_and(|p| gguf::facts(&p).ahead)),
+                    tuned: self.tunes.read().get(&m.id).cloned(),
                     waits: m.needs.as_deref().is_some_and(|k| {
                         !engines::installed(&self.paths, Engine::Text)
                             .is_some_and(|e| engines::knows(&e, k))
                     }),
                     model: m.clone(),
                 })
-                .chain(self.remote_model().map(|model| ModelView {
+                .chain(self.remote_model().into_iter().chain(cloud).map(|model| ModelView {
                     size: 0,
                     need_mb: 0,
                     fit: Fit::Great,
                     installed: true,
                     waits: false,
+                    ahead: false,
+                    tuned: None,
                     model,
                 }))
                 .collect(),
@@ -1365,28 +1619,25 @@ impl Core {
                 .iter()
                 .filter_map(|id| Some(c.get(id)?.name.clone()))
                 .collect(),
-            in_use: catalog::Starter {
-                conductor: id(Role::Chat),
-                coder: id(Role::Code),
-                image: id(Role::Image),
-                video: id(Role::Video),
-                speech: id(Role::Speech),
-                listen: id(Role::Listen),
-                embed: id(Role::Embed),
-            },
+            in_use,
             starter: catalog::recommend(&c.models, &hw, false),
             starter_uncensored: catalog::recommend(&c.models, &hw, true),
             free_space: hardware::free_space(&s.models_dir),
-            can_see: conductor::can_see(self),
+            can_see,
             finds,
             finding: self.is_finding(),
-            connectors: self.connectors(),
+            tuning: self.tuning(),
+            pair,
+            memories: self.memories(),
+            services,
+            connectors,
             browsers: connect::browser::found(),
             chat_prompt: conductor::CHAT_PROMPT,
             code_prompt: conductor::CODE_PROMPT,
             data_dir: self.paths.root.clone(),
             gateway_error: self.gateway_error.lock().clone(),
             ollama_error: self.ollama_error.lock().clone(),
+            phone: self.phone_view(),
             network_address: s.network.then(gateway::address).flatten(),
             settings: s,
         }
@@ -1426,6 +1677,14 @@ impl Core {
                         .with_context(|| format!("Could not delete {}", p.display()))?;
                 }
                 remove_part(&p);
+                if let (FileKind::Model, false) = (f.kind, shared.iter().any(|s| s.starts_with(p.parent().unwrap_or(&p)))) {
+                    while let Some(d) = speed::draft(&m, &s.models_dir) {
+                        if std::fs::remove_file(&d).is_err() {
+                            break;
+                        }
+                        let _ = d.parent().map(std::fs::remove_dir);
+                    }
+                }
                 // Only succeeds once the folder is empty.
                 let _ = p.parent().map(std::fs::remove_dir);
             }
@@ -1632,6 +1891,15 @@ impl Core {
         self.enqueue(&e.job(), e.label(), 0);
     }
 
+    /// The small file that lets a model guess ahead. Quietly does nothing where there is none.
+    fn enqueue_ahead(&self, model: &str) {
+        let Some(m) = self.catalog.read().get(model).cloned() else {
+            return;
+        };
+        let name = format!("Speed-up for {}", m.name);
+        self.enqueue(&Self::ahead_job(model), &name, 0);
+    }
+
     pub fn enqueue_model(&self, id: &str) -> Result<()> {
         let m = self
             .catalog
@@ -1684,9 +1952,12 @@ impl Core {
     }
 
     pub fn resume_download(&self, id: &str) -> Result<()> {
-        match Engine::from_job(id) {
-            Some(e) => self.enqueue_engine(e),
-            None => return self.enqueue_model(id),
+        if let Some(e) = Engine::from_job(id) {
+            self.enqueue_engine(e);
+        } else if let Some(m) = Self::from_ahead_job(id) {
+            self.enqueue_ahead(m);
+        } else {
+            return self.enqueue_model(id);
         }
         Ok(())
     }
@@ -1749,6 +2020,10 @@ impl Core {
                 continue;
             };
             self.patch(&id, &cancel, |p| p.status = Status::Downloading);
+            if let Some(m) = Self::from_ahead_job(&id) {
+                self.work_ahead(m, &id, &cancel).await;
+                continue;
+            }
             let r = match Engine::from_job(&id) {
                 Some(e) => self.fetch_engine(e, &id, &cancel).await,
                 None => self.fetch_model(&id, &cancel).await,
@@ -1775,10 +2050,51 @@ impl Core {
             self.emit(Event::Changed);
             if ready {
                 self.warm_wake.notify_one();
+                self.offer_ahead(&id);
                 let c = self.clone();
                 tokio::spawn(async move { c.carry_on(&id).await });
             }
         }
+    }
+
+    /// A model just arrived. Some makers have a small file beside it that makes it faster.
+    fn offer_ahead(&self, id: &str) {
+        let s = self.settings();
+        let m = self.catalog.read().get(id).cloned();
+        let Some(m) = m.filter(|m| m.is_text() && s.write_ahead && self.pc().vram_mb() > 0) else {
+            return;
+        };
+        let known = m
+            .path_of(FileKind::Model, &s.models_dir)
+            .is_some_and(|p| gguf::facts(&p).ahead);
+        if !known && speed::draft(&m, &s.models_dir).is_none() {
+            self.enqueue_ahead(id);
+        }
+    }
+
+    async fn work_ahead(&self, model: &str, id: &str, cancel: &CancellationToken) {
+        let m = self.catalog.read().get(model).cloned();
+        let r = match m {
+            Some(m) => {
+                self.fetch_ahead(&m, cancel, &mut |n, of, v| {
+                    self.patch(id, cancel, |p| (p.done, p.total, p.speed) = (n, of, v))
+                })
+                .await
+            }
+            None => Ok(false),
+        };
+        if cancel.is_cancelled() {
+            return;
+        }
+        if let Err(e) = &r {
+            tracing::warn!("no speed-up for {model}: {e:#}");
+        }
+        // It is an extra. Without it the model works all the same, so there is nothing to report.
+        self.jobs.lock().retain(|j| j.p.id != id);
+        self.emit(Event::Downloads {
+            items: self.progress(),
+        });
+        self.emit(Event::Changed);
     }
 
     async fn fetch_engine(&self, e: Engine, id: &str, cancel: &CancellationToken) -> Result<()> {
@@ -1787,7 +2103,7 @@ impl Core {
         if e == Engine::Text {
             self.stage.unload().await;
         }
-        let b = engines::resolve_backend(self.settings().backend, &self.hw);
+        let b = engines::resolve_backend(self.settings().backend, &self.pc());
         let mut m = Meter::new(0);
         engines::install(&self.http, &self.paths, e, b, cancel, &mut |n, t| {
             if m.tick(n) {
@@ -1913,6 +2229,7 @@ impl Core {
                 project,
                 created: now(),
                 updated: now(),
+                pinned: false,
                 messages: vec![],
             },
         };
@@ -1921,31 +2238,128 @@ impl Core {
             parts.push(self.attach(&f)?);
         }
         parts.push(Part::Text { text });
-        c.messages.push(Message {
-            id: new_id(),
-            role: "user".into(),
-            parts,
-            created: now(),
-            model: None,
-            changed: vec![],
-            undone: false,
-        });
+        c.messages.push(Message::new("user", parts));
         self.begin(c, plan)
     }
 
     /// Drops the last answer and asks again.
-    pub fn retry(self: &Arc<Self>, chat: &str, route: Option<Route>) -> Result<Chat> {
+    pub fn retry(
+        self: &Arc<Self>,
+        chat: &str,
+        route: Option<Route>,
+        model: Option<String>,
+    ) -> Result<Chat> {
         let mut c = store::load_chat(&self.paths, chat)?;
         while c.messages.last().is_some_and(|m| m.role != "user") {
             c.messages.pop();
         }
         anyhow::ensure!(!c.messages.is_empty(), "There is nothing to try again");
         let ask = c.messages.last().map(|m| m.text()).unwrap_or_default();
-        self.begin(c, route.map(|r| conductor::plan_for(r, &ask)))
+        let mut plan = route.map(|r| conductor::plan_for(r, &ask));
+        if let Some(id) = model {
+            self.installed_model(&id)?;
+            let mut p = plan.unwrap_or_else(|| conductor::plan_for(Role::Chat, &ask));
+            p.model = Some(id);
+            plan = Some(p);
+        }
+        self.begin(c, plan)
+    }
+
+    /// Changes one of the user's messages and asks again from there.
+    pub fn edit(self: &Arc<Self>, chat: &str, message: &str, text: &str) -> Result<Chat> {
+        let mut c = store::load_chat(&self.paths, chat)?;
+        let at = c
+            .messages
+            .iter()
+            .position(|m| m.id == message && m.role == "user")
+            .context("This message no longer exists")?;
+        let text = text.trim();
+        let mut parts: Vec<Part> = c.messages[at].parts.clone();
+        parts.retain(|p| !matches!(p, Part::Text { .. }));
+        anyhow::ensure!(!text.is_empty() || !parts.is_empty(), "Write a message first");
+        parts.push(Part::Text { text: text.into() });
+        if at == 0 && c.title == conductor::title_from(&c.messages[0].text()) {
+            c.title = conductor::title_from(text);
+        }
+        c.messages.truncate(at);
+        c.messages.push(Message::new("user", parts));
+        self.begin(c, None)
+    }
+
+    /// A second chat that goes on from one of the messages, without touching the first.
+    pub fn fork(&self, chat: &str, message: &str) -> Result<Chat> {
+        let mut c = store::load_chat(&self.paths, chat)?;
+        let at = c.messages.iter().position(|m| m.id == message).context("This message no longer exists")?;
+        c.messages.truncate(at + 1);
+        c.id = new_id();
+        c.title = format!("{} (copy)", c.title.trim_end_matches(" (copy)"));
+        c.pinned = false;
+        (c.created, c.updated) = (now(), now());
+        for m in &mut c.messages {
+            // The files on the disk belong to the first chat, so only that one can undo them.
+            m.id = new_id();
+            m.changed.clear();
+            for p in &mut m.parts {
+                match p {
+                    // Deleting one chat must not take the attachments of the other.
+                    Part::Attachment { path, .. } if path.starts_with(self.paths.attachments()) => {
+                        let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or("txt".into());
+                        let to = self.paths.attachments().join(format!("{}.{ext}", new_id()));
+                        if std::fs::copy(&*path, &to).is_ok() {
+                            *path = to;
+                        }
+                    }
+                    Part::Offer { status, plan, .. } if status == "waiting" || status == "downloading" => {
+                        *status = "declined".into();
+                        *plan = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        store::save_chat(&self.paths, &c)?;
+        self.emit(Event::Changed);
+        Ok(c)
+    }
+
+    pub fn pin_chat(&self, id: &str, pinned: bool) -> Result<()> {
+        anyhow::ensure!(!self.turns.lock().contains_key(id), "Wait for the answer to finish first");
+        let mut c = store::load_chat(&self.paths, id)?;
+        c.pinned = pinned;
+        store::save_chat(&self.paths, &c)
+    }
+
+    /// Keeps a picture from the clipboard so it can be attached.
+    pub fn paste_image(&self, bytes: &[u8], ext: &str) -> Result<PathBuf> {
+        let ext = match ext {
+            "jpeg" => "jpg",
+            e if ["png", "jpg", "webp", "gif", "bmp"].contains(&e) => e,
+            _ => bail!("This kind of picture cannot be pasted"),
+        };
+        anyhow::ensure!(!bytes.is_empty(), "The clipboard is empty");
+        anyhow::ensure!(bytes.len() < 25_000_000, "This picture is too big. The limit is 25 MB.");
+        let dir = self.paths.pasted();
+        std::fs::create_dir_all(&dir)?;
+        // What was pasted but never sent does not stay for ever.
+        for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if old.is_some_and(|t| t > Duration::from_secs(86_400)) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+        let p = dir.join(format!("Pasted picture {}.{ext}", &new_id()[..4]));
+        std::fs::write(&p, bytes)?;
+        Ok(p)
+    }
+
+    /// Reads an answer aloud again without adding it to the chat.
+    pub async fn read_aloud(&self, text: &str, cancel: &CancellationToken) -> Result<ImageInfo> {
+        self.speak(SpeechRequest { text: text.into(), ..Default::default() }, None, cancel).await
     }
 
     fn begin(self: &Arc<Self>, mut c: Chat, plan: Option<Plan>) -> Result<Chat> {
         self.stop_finding();
+        self.ready_stop.lock().cancel();
         let cancel = CancellationToken::new();
         {
             let mut t = self.turns.lock();
@@ -1995,29 +2409,32 @@ impl Core {
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_lowercase();
-        let kind = if ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&ext.as_str()) {
-            "image"
+        let picture = ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&ext.as_str());
+        let new = |ext: &str| self.paths.attachments().join(format!("{}.{ext}", new_id()));
+        // A copy, so the chat still makes sense after the original moves.
+        let (kind, path) = if picture {
+            let to = new(&ext);
+            std::fs::copy(f, &to)?;
+            ("image", to)
+        } else if documents::knows(&ext) {
+            let text = documents::text(f).with_context(|| format!("{name} could not be read"))?;
+            let to = new("txt");
+            std::fs::write(&to, text)?;
+            ("file", to)
         } else {
-            "file"
-        };
-        if kind == "file" {
             let b = std::fs::read(f)?;
             anyhow::ensure!(
                 !b.iter().take(8000).any(|c| *c == 0),
-                "{name} is not a text file or a picture."
+                "Lumus cannot read {name}. Pictures, PDFs, Word, Excel and PowerPoint files and anything with plain text work."
             );
-        }
-        // A copy, so the chat still makes sense after the original moves.
-        let dest = self.paths.attachments().join(format!(
-            "{}.{}",
-            new_id(),
-            if ext.is_empty() { "txt" } else { &ext }
-        ));
-        std::fs::copy(f, &dest)?;
+            let to = new(if ext.is_empty() { "txt" } else { &ext });
+            std::fs::write(&to, b)?;
+            ("file", to)
+        };
         Ok(Part::Attachment {
             name,
             kind: kind.into(),
-            path: dest,
+            path,
         })
     }
 

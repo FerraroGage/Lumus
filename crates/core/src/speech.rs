@@ -37,6 +37,15 @@ pub fn voice_number(want: &str, usual: u32) -> u32 {
 /// Markdown signs, links and emoji make no sense out loud, and the engine on Windows
 /// only takes plain letters.
 pub fn speakable(s: &str) -> String {
+    words(s, fold)
+}
+
+/// The same for voices that know every language.
+pub(crate) fn readable(s: &str) -> String {
+    words(s, |c, out| out.push(c))
+}
+
+fn words(s: &str, letter: fn(char, &mut String)) -> String {
     let mut out = String::with_capacity(s.len());
     let mut code = false;
     for line in s.lines() {
@@ -59,7 +68,7 @@ pub fn speakable(s: &str) -> String {
                 '*' | '_' | '`' | '[' => {}
                 ']' if it.peek() == Some(&'(') => while it.next().is_some_and(|c| c != ')') {},
                 ']' => {}
-                _ => fold(c, &mut out),
+                _ => letter(c, &mut out),
             }
         }
         if !out.ends_with(['.', '!', '?', ':', ';', ',', '\n']) {
@@ -170,13 +179,24 @@ pub async fn speak(
     on: impl FnMut(u32, u32),
 ) -> Result<ImageInfo> {
     let (text, sound) = record(paths, engine, m, text, voice, models_dir, cancel, on).await?;
+    put_down(paths, &sound, &text, &m.name, voice)
+}
+
+/// A recording that a service made, given as a WAV file.
+pub(crate) fn keep(paths: &Paths, wav: &[u8], text: &str, by: &str) -> Result<ImageInfo> {
+    let mut sound = Wav::default();
+    sound.add(wav)?;
+    put_down(paths, &sound, text, by, 0)
+}
+
+fn put_down(paths: &Paths, sound: &Wav, text: &str, by: &str, voice: u32) -> Result<ImageInfo> {
     let path = paths.images().join(format!("{}-voice{voice}.wav", now()));
     std::fs::write(&path, sound.bytes())?;
     let info = ImageInfo {
         kind: MediaKind::Audio,
         path: path.clone(),
-        prompt: crate::tools::shorten(&text, 2000),
-        model: m.name.clone(),
+        prompt: crate::tools::shorten(text, 2000),
+        model: by.into(),
         seed: voice as i64,
         created: now(),
         seconds: sound.seconds(),

@@ -4,11 +4,12 @@
 use crate::catalog::{FileKind, Role};
 use crate::images::{self, ImageRequest};
 use crate::llm::{self, Delta, Reply};
-use crate::settings::{new_id, EditMode};
+use crate::settings::{new_id, EditMode, Thinking};
 use crate::speech::SpeechRequest;
-use crate::store::{now, save_chat, Ask, Chat, Choice, ImageInfo, MediaKind, Message, Part, Plan};
+use crate::store::{now, save_chat, Ask, Chat, Choice, ImageInfo, MediaKind, Message, Part, Plan, Stats};
 use crate::tools;
-use crate::{connect, team, Core, Decision, Doing, Event, Route};
+use crate::speed::Lane;
+use crate::{compare, connect, memory, shelf, team, Core, Decision, Doing, Event, Route};
 use anyhow::{bail, Result};
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -68,6 +69,7 @@ pub fn plan_for(r: impl Into<Route>, ask: &str) -> Plan {
     let r = match r.into() {
         Route::Team => return plan("team"),
         Route::Connect => return plan("connect"),
+        Route::Compare => return plan("compare"),
         Route::One(r) => r,
     };
     match r {
@@ -98,6 +100,9 @@ pub fn plan_for(r: impl Into<Route>, ask: &str) -> Plan {
 const ROUTES: [&str; 9] = [
     "chat", "code", "image", "video", "speech", "models", "team", "self", "connect",
 ];
+
+/// Longer messages are work for the big model, whatever the router thinks of them.
+const LONG: usize = 5000;
 
 fn role_of(route: &str) -> Role {
     match route {
@@ -313,15 +318,7 @@ fn new_project(base: &Path, title: &str) -> Result<PathBuf> {
 
 /// Runs a whole turn. The user's message is already the last one in `chat`.
 pub async fn run(core: Arc<Core>, chat: Chat, given: Option<Plan>, cancel: CancellationToken) {
-    let msg = Message {
-        id: new_id(),
-        role: "assistant".into(),
-        parts: vec![],
-        created: now(),
-        model: None,
-        changed: vec![],
-        undone: false,
-    };
+    let msg = Message::new("assistant", vec![]);
     let id = chat.id.clone();
     core.emit(Event::Message {
         chat: id.clone(),
@@ -413,6 +410,7 @@ async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> 
         "team" => return team::run(t, cancel).await,
         "connect" => return connect::turn::run(t, &plan, cancel).await,
         "self" => return change_prompt(t, cancel).await,
+        "compare" => return compare::run(t, cancel).await,
         _ => {}
     }
     match role {
@@ -454,7 +452,9 @@ async fn turn(t: &mut Turn, given: Option<Plan>, cancel: &CancellationToken) -> 
         }
         Role::Speech => speak(t, plan, cancel).await,
         Role::Code => code(t, None, None, cancel).await.map(|_| ()),
-        Role::Chat | Role::Listen | Role::Embed => answer(t, plan.hard, cancel).await,
+        Role::Chat | Role::Listen | Role::Embed => {
+            answer(t, plan.hard, plan.model.as_deref(), cancel).await
+        }
     }
 }
 
@@ -698,8 +698,23 @@ pub(crate) async fn picture(
 
 async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
     let core = t.core.clone();
-    let recent: Vec<String> = t
-        .chat
+    let body = route_body(&core, &t.chat);
+    let l = core.load_for(false, Some(&t.chat.id)).await?;
+    core.status(&t.chat.id, Doing::Read, "Reading your message");
+    let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
+    drop(l);
+    // A wrong guess here should never cost the user their answer.
+    Ok(parse_plan(&r.text).unwrap_or_else(|| {
+        tracing::warn!(
+            "routing answer was not usable: {}",
+            tools::shorten(&r.text, 300)
+        );
+        plan("chat")
+    }))
+}
+
+fn route_body(core: &Core, chat: &Chat) -> Value {
+    let recent: Vec<String> = chat
         .messages
         .iter()
         .rev()
@@ -707,9 +722,9 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
         .take(3)
         .map(|m| format!("{}: {}", m.role, tools::shorten(&for_history(m), 600)))
         .collect();
-    let last = t.chat.messages.last().map(for_history).unwrap_or_default();
+    let last = chat.messages.last().map(for_history).unwrap_or_default();
     let mut u = String::new();
-    if t.chat.project.is_some() {
+    if chat.project.is_some() {
         u.push_str("A project folder is open.\n");
     }
     if !recent.is_empty() {
@@ -722,7 +737,7 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
     ));
     let s = core.settings();
     let mut routes = ROUTES.to_vec();
-    let links = connect::turn::rules(&core);
+    let links = connect::turn::rules(core);
     routes.retain(|r| {
         (*r != "connect" || links.is_some())
             && (*r != "team" || s.team)
@@ -758,24 +773,12 @@ async fn decide(t: &mut Turn, cancel: &CancellationToken) -> Result<Plan> {
     if !ids.is_empty() {
         schema["properties"]["connector"] = json!({"type": "string", "enum": ids});
     }
-    let body = json!({
+    json!({
         "messages": [{"role": "system", "content": rules}, {"role": "user", "content": u}],
-        "temperature": 0.2, "max_tokens": 500,
+        "temperature": 0.2, "max_tokens": 500, "id_slot": Lane::Route as u32,
         "chat_template_kwargs": {"enable_thinking": false},
         "response_format": {"type": "json_schema", "json_schema": {"name": "plan", "strict": true, "schema": schema}},
-    });
-    let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
-    core.status(&t.chat.id, Doing::Read, "Reading your message");
-    let r = llm::chat(&core.local, &l, body, cancel, |_| {}).await?;
-    drop(l);
-    // A wrong guess here should never cost the user their answer.
-    Ok(parse_plan(&r.text).unwrap_or_else(|| {
-        tracing::warn!(
-            "routing answer was not usable: {}",
-            tools::shorten(&r.text, 300)
-        );
-        plan("chat")
-    }))
+    })
 }
 
 fn parse_plan(s: &str) -> Option<Plan> {
@@ -920,23 +923,54 @@ fn user_content(m: &Message, vision: bool) -> Value {
     json!(pics)
 }
 
-pub(crate) fn history(chat: &Chat, system: String, vision: bool, budget: usize) -> Vec<Value> {
-    let mut msgs: Vec<Value> = vec![];
-    let mut used = system.len() / 3;
-    for (n, m) in chat.messages.iter().rev().enumerate() {
-        let v = if m.role == "user" {
-            json!({"role":"user","content": user_content(m, vision)})
-        } else {
-            json!({"role":"assistant","content": for_history(m)})
-        };
-        used += llm::estimate(&v);
-        // The newest message always goes in; the engine reports it if that alone is too long.
-        if n > 0 && used > budget {
-            break;
+/// A guess at the size of a message without reading its files.
+fn weigh(m: &Message) -> usize {
+    let files: usize = m
+        .parts
+        .iter()
+        .map(|p| match p {
+            Part::Attachment { kind, .. } if kind == "image" => 1200,
+            Part::Attachment { path, .. } => {
+                path.metadata().map_or(0, |m| (m.len() as usize).min(60_000) / 3)
+            }
+            _ => 0,
+        })
+        .sum();
+    let words = if m.role == "user" { m.text() } else { for_history(m) };
+    words.len() / 3 + 8 + files
+}
+
+/// Where the part of a chat starts that the model still gets to see. When a chat grows too long
+/// a good piece goes at once. Dropping a little with every message would change the start each
+/// time, and the model would have to read all of it again.
+fn first_seen(sizes: &[usize], budget: usize) -> usize {
+    let (mut from, mut sum) = (0, 0);
+    for (i, n) in sizes.iter().enumerate() {
+        sum += n;
+        if sum > budget {
+            while from < i && sum > budget * 6 / 10 {
+                sum -= sizes[from];
+                from += 1;
+            }
         }
-        msgs.push(v);
     }
-    msgs.reverse();
+    from
+}
+
+pub(crate) fn history(chat: &Chat, system: String, vision: bool, budget: usize) -> Vec<Value> {
+    let sizes: Vec<usize> = chat.messages.iter().map(weigh).collect();
+    // The newest message always goes in; the engine reports it if that alone is too long.
+    let from = first_seen(&sizes, budget.saturating_sub(system.len() / 3));
+    let mut msgs: Vec<Value> = chat.messages[from..]
+        .iter()
+        .map(|m| {
+            if m.role == "user" {
+                json!({"role":"user","content": user_content(m, vision)})
+            } else {
+                json!({"role":"assistant","content": for_history(m)})
+            }
+        })
+        .collect();
     // Chat templates of several models refuse a conversation that opens with an answer.
     while msgs.first().is_some_and(|m| m["role"] == "assistant") {
         msgs.remove(0);
@@ -960,9 +994,145 @@ pub(crate) fn system(core: &Core, base: &str) -> String {
     p
 }
 
-pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken) -> Result<()> {
+/// What the chat model may do besides answering, and what it is told about that.
+fn extras(core: &Core) -> (String, Vec<Value>) {
+    let s = core.settings();
+    let (mut rules, mut specs) = (String::new(), vec![]);
+    if s.ask_me {
+        rules.push_str(ASK_PROMPT);
+        specs.push(tools::ask_spec());
+    }
+    if s.memory {
+        rules.push_str(memory::PROMPT);
+        specs.extend(memory::specs());
+    }
+    if !s.shelf.is_empty() {
+        rules.push_str(shelf::PROMPT);
+        specs.push(shelf::spec());
+    }
+    (rules, specs)
+}
+
+/// The system prompt of the chat without its tools.
+fn chat_rules(core: &Core) -> String {
+    let rules = match core.own() {
+        Some(m) if !m.prompt.trim().is_empty() => m.prompt,
+        _ => own_or(&core.settings().chat_prompt, CHAT_PROMPT).to_string(),
+    };
+    let mut rules = system(core, &rules);
+    rules.push_str(&core.known_facts().unwrap_or_default());
+    rules
+}
+
+/// Lets the model read what the next message will start with, while the user still writes it.
+pub(crate) async fn read_ahead(core: &Arc<Core>, chat: Option<&str>) -> Result<()> {
+    let cancel = CancellationToken::new();
+    *core.ready_stop.lock() = cancel.clone();
+    let l = core.load_for(false, None).await?;
+    if l.lanes < 2 || cancel.is_cancelled() {
+        return Ok(());
+    }
+    let mut c = match chat {
+        Some(id) => crate::store::load_chat(&core.paths, id)?,
+        None => Chat::default(),
+    };
+    c.messages.push(Message::new("user", vec![Part::Text { text: ".".into() }]));
+    let mut route = route_body(core, &c);
+    if let Some(b) = route.as_object_mut() {
+        b.remove("response_format");
+    }
+    let (more, specs) = extras(core);
+    let budget = l.context as usize * 6 / 10;
+    let mut body = json!({"messages": history(&c, chat_rules(core) + &more, l.vision, budget), "id_slot": Lane::Chat as u32});
+    thinking(&mut body, 0);
+    if !specs.is_empty() {
+        body["tools"] = json!(specs);
+    }
+    for mut b in [body, route] {
+        b["max_tokens"] = json!(1);
+        llm::chat(&core.local, &l, b, &cancel, |_| {}).await?;
+    }
+    Ok(())
+}
+
+/// The model for an answer: the one the user named, or the small or the big one.
+async fn answerer(t: &Turn, hard: bool, model: Option<&str>) -> Result<crate::stage::Lease> {
     let core = t.core.clone();
-    let l = core.load(Role::Chat, None, Some(&t.chat.id)).await?;
+    let id = Some(t.chat.id.as_str());
+    if let Some(m) = model {
+        return core.load(Role::Chat, Some(m), id).await;
+    }
+    let last = t.chat.messages.last();
+    let has = |kind: &str| {
+        last.is_some_and(|m| m.parts.iter().any(|p| matches!(p, Part::Attachment { kind: k, .. } if k == kind)))
+    };
+    let long = last.is_some_and(|m| m.text().len() > LONG);
+    let hard = match core.settings().thinking {
+        Thinking::Low => false,
+        Thinking::High => true,
+        _ => hard || long || has("file"),
+    };
+    if has("image") {
+        // Whichever of the two can look at it, the fitting one first.
+        let sees = |id: &Option<String>| {
+            let m = match id {
+                Some(id) => core.installed_model(id),
+                None => core.pick(Role::Chat),
+            };
+            m.is_ok_and(|m| m.files.iter().any(|f| f.kind == FileKind::Vision))
+        };
+        for h in [hard, !hard] {
+            let m = core.model_for(h).await;
+            if sees(&m) {
+                return core.load(Role::Chat, m.as_deref(), id).await;
+            }
+        }
+    }
+    core.load_for(hard, id).await
+}
+
+/// Follows an answer as it comes and times it.
+pub(crate) struct Watch {
+    began: Instant,
+    first: Option<Duration>,
+}
+
+impl Watch {
+    pub fn new() -> Self {
+        Self {
+            began: Instant::now(),
+            first: None,
+        }
+    }
+    pub fn word(&mut self) {
+        self.first.get_or_insert_with(|| self.began.elapsed());
+    }
+    pub fn stats(&self, r: &Reply) -> Stats {
+        let all = self.began.elapsed();
+        let writing = all.saturating_sub(self.first.unwrap_or(all)).as_secs_f32();
+        let n = |k: &str| r.timings[k].as_f64();
+        // A service does not count for us, so this is about four letters for each piece.
+        let guess = (r.text.len() + r.thinking.len()) as f32 / 4.0;
+        let tokens = n("predicted_n").map_or(guess, |n| n as f32);
+        Stats {
+            first: self.first.unwrap_or(all).as_secs_f32(),
+            seconds: all.as_secs_f32(),
+            tokens: tokens as u32,
+            speed: n("predicted_per_second")
+                .map_or_else(|| if writing > 0.2 { tokens / writing } else { 0.0 }, |n| n as f32),
+        }
+    }
+}
+
+pub(crate) async fn answer(
+    t: &mut Turn,
+    hard: bool,
+    model: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let core = t.core.clone();
+    let mut watch = Watch::new();
+    let l = answerer(t, hard, model).await?;
     t.msg.model = Some(l.name.clone());
     let budget = core
         .settings()
@@ -970,17 +1140,12 @@ pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken)
         .budget(if hard { 2048 } else { 0 }, l.context);
     core.status(&t.chat.id, Doing::Read, "Reading the chat");
     let own = core.own();
-    let rules = match &own {
-        Some(m) if !m.prompt.trim().is_empty() => m.prompt.clone(),
-        _ => own_or(&core.settings().chat_prompt, CHAT_PROMPT).to_string(),
-    };
-    let mut asks = core.settings().ask_me;
-    let mut rules = system(&core, &rules);
-    if asks {
-        rules.push_str(ASK_PROMPT);
-    }
+    let rules = chat_rules(&core);
+    let (more, specs) = extras(&core);
+    let mut can = !specs.is_empty();
     let mut body = json!({
-        "messages": history(&t.chat, rules, l.vision, l.context as usize * 6 / 10),
+        "messages": history(&t.chat, format!("{rules}{more}"), l.vision, l.context as usize * 6 / 10),
+        "id_slot": Lane::Chat as u32,
     });
     if let Some(m) = &own {
         t.msg.model = Some(format!("{} ({})", m.name, l.name));
@@ -989,34 +1154,48 @@ pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken)
         }
     }
     thinking(&mut body, budget);
-    if asks {
-        body["tools"] = json!([tools::ask_spec()]);
+    if can {
+        body["tools"] = json!(specs);
     }
     let mut round = 0;
+    let mut stats = Stats::default();
     let r = loop {
         let before = t.msg.parts.len();
         let r = llm::chat(&core.local, &l, body.clone(), cancel, |d| match d {
-            Delta::Text(s) => t.append(false, s),
-            Delta::Thinking(s) => t.append(true, s),
-            _ => {}
+            Delta::Text(s) => {
+                watch.word();
+                t.append(false, s)
+            }
+            Delta::Thinking(s) => {
+                watch.word();
+                t.append(true, s)
+            }
+            Delta::Reading(n) => core.status(&t.chat.id, Doing::Read, &format!("Reading the chat, {n}%")),
+            Delta::Tool(..) => {}
         })
         .await;
         let r = match r {
             // Some models were made without tools and refuse a request that has any.
             Err(e)
-                if asks && round == 0 && !cancel.is_cancelled() && t.msg.parts.len() == before =>
+                if can && round == 0 && !cancel.is_cancelled() && t.msg.parts.len() == before =>
             {
                 tracing::warn!("asking without tools: {e:#}");
-                asks = false;
-                if let Some(s) = body["messages"][0]["content"].as_str() {
-                    body["messages"][0]["content"] = json!(s.replace(ASK_PROMPT, ""));
-                }
+                can = false;
+                body["messages"][0]["content"] = json!(rules);
                 body.as_object_mut().map(|b| b.remove("tools"));
                 continue;
             }
             r => r?,
         };
-        if r.calls.is_empty() || !asks {
+        if let (Some(by), None) = (&r.by, &own) {
+            t.msg.model = Some(by.clone());
+        }
+        let now = watch.stats(&r);
+        stats = Stats {
+            tokens: stats.tokens + now.tokens,
+            ..now
+        };
+        if r.calls.is_empty() || !can {
             break r;
         }
         let calls: Vec<Value> = r
@@ -1028,41 +1207,96 @@ pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken)
                 json!({"id": call_id(&c.id, round, i), "type":"function","function":{"name": c.name, "arguments": args}})
             })
             .collect();
-        let mut more = vec![json!({"role":"assistant","content": r.text, "tool_calls": calls})];
+        let mut news = vec![json!({"role":"assistant","content": r.text, "tool_calls": calls})];
         for (i, c) in r.calls.iter().enumerate() {
             let a = serde_json::from_str::<Value>(&c.arguments).unwrap_or_default();
-            let out = if c.name == "ask_user" {
-                ask_user(t, &a, cancel).await
-            } else {
-                Err(anyhow::anyhow!("There is no tool called {}", c.name))
-            };
+            let out = chat_tool(t, &c.name, &a, cancel).await;
             if cancel.is_cancelled() {
                 bail!("stopped");
             }
             let text = out.unwrap_or_else(|e| format!("Error: {e:#}"));
-            more.push(
+            news.push(
                 json!({"role":"tool","tool_call_id": call_id(&c.id, round, i), "content": text}),
             );
         }
         if let Some(m) = body["messages"].as_array_mut() {
-            m.extend(more);
+            m.extend(news);
         }
         round += 1;
         if round >= MAX_ASKS {
             body["tool_choice"] = json!("none");
-            asks = false;
+            can = false;
         }
-        core.status(&t.chat.id, Doing::Read, "Reading your answer");
+        let asked = r.calls.iter().any(|c| c.name == "ask_user");
+        core.status(&t.chat.id, Doing::Read, if asked { "Reading your answer" } else { "Thinking it over" });
     };
+    t.msg.stats = Some(stats);
     if r.cut_off {
         t.push(Part::Error {
             text: "The answer was cut off because the chat has filled the model's memory.".into(),
             hint: Some("Start a new chat, or raise the context size in Settings.".into()),
         });
-    } else if r.text.trim().is_empty() {
+    } else if r.text.trim().is_empty() && !t.msg.parts.iter().any(|p| matches!(p, Part::Text { .. })) {
         bail!("The model gave an empty answer. Try again, or pick another model.");
     }
     Ok(())
+}
+
+/// The few tools of the chat model. None of them can change a file or reach the internet.
+async fn chat_tool(t: &mut Turn, name: &str, a: &Value, cancel: &CancellationToken) -> Result<String> {
+    if name == "ask_user" {
+        return ask_user(t, a, cancel).await;
+    }
+    let core = t.core.clone();
+    let s = core.settings();
+    let text = |k: &str| a[k].as_str().unwrap_or("").trim().to_string();
+    let mut show = |title: String, output: String| {
+        t.push(Part::Tool {
+            id: new_id(),
+            name: name.into(),
+            title,
+            status: "done".into(),
+            output,
+            diff: None,
+        });
+    };
+    match name {
+        "remember" if s.memory => Ok(match core.remember(&text("fact"))? {
+            Some(f) => {
+                show(format!("Remembered: {f}"), String::new());
+                "Remembered. Now answer the user.".into()
+            }
+            None => "You already knew that. Now answer the user.".into(),
+        }),
+        "forget" if s.memory => {
+            let gone = core.forget(&text("fact"))?;
+            for f in &gone {
+                show(format!("Forgot: {f}"), String::new());
+            }
+            Ok(if gone.is_empty() {
+                "Nothing like that was remembered.".into()
+            } else {
+                "Forgotten. Now answer the user.".into()
+            })
+        }
+        "look_up" if !s.shelf.is_empty() => {
+            let ask = text("words");
+            core.status(&t.chat.id, Doing::Read, "Looking through your files");
+            let hits = core.look_up(&ask).await?;
+            let out = shelf::report(&hits);
+            let title = format!("Looked up \"{}\"", tools::shorten(&ask, 80));
+            t.push(Part::Tool {
+                id: new_id(),
+                name: name.into(),
+                title,
+                status: "done".into(),
+                output: out.clone(),
+                diff: None,
+            });
+            Ok(out)
+        }
+        _ => bail!("There is no tool called {name}"),
+    }
 }
 
 /// Makes the folder for a chat that has none yet.
@@ -1117,6 +1351,7 @@ pub(crate) async fn code(
     let mut msgs: Vec<Value> = vec![];
     let mut empty = 0;
     let mut repeat: (String, usize) = Default::default();
+    let mut by: Option<String> = None;
     for step in 0..MAX_STEPS {
         // Held for one answer at a time, so drawing a picture in between can use the card.
         let l = core.load(Role::Code, helper, Some(&t.chat.id)).await?;
@@ -1135,6 +1370,9 @@ pub(crate) async fn code(
             }
         }
         compact(&mut msgs, l.context as usize * 7 / 10);
+        if let (Some(by), None) = (&by, helper) {
+            t.msg.model = Some(by.clone());
+        }
         core.status(
             &t.chat.id,
             Doing::Read,
@@ -1168,9 +1406,11 @@ pub(crate) async fn code(
                     core.status(&id, Doing::Write, &what);
                 }
             }
+            Delta::Reading(n) => core.status(&id, Doing::Read, &format!("Reading, {n}%")),
         })
         .await?;
         drop(l);
+        by = r.by.clone().or(by);
 
         if r.calls.is_empty() {
             if r.cut_off {
@@ -1248,8 +1488,13 @@ pub(crate) fn call_id(id: &str, step: usize, i: usize) -> String {
 pub(crate) fn compact(msgs: &mut [Value], budget: usize) {
     let mut total: usize = msgs.iter().map(llm::estimate).sum();
     let last = msgs.len().saturating_sub(6);
+    if total <= budget {
+        return;
+    }
+    // A good piece at once. Every change makes the model read all that follows again.
+    let goal = budget * 3 / 4;
     for m in msgs[..last].iter_mut() {
-        if total <= budget {
+        if total <= goal {
             return;
         }
         let before = llm::estimate(m);

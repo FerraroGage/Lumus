@@ -122,6 +122,84 @@ pub struct Live {
     pub model: Option<String>,
 }
 
+/// A small model answers what is easy, a big one what is hard.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sizes {
+    pub on: bool,
+    /// Empty means that Lumus picks.
+    pub quick: Option<String>,
+    pub strong: Option<String>,
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Self {
+            on: true,
+            quick: None,
+            strong: None,
+        }
+    }
+}
+
+/// A text the user can call up by typing a slash and its name.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shortcut {
+    pub name: String,
+    pub text: String,
+}
+
+fn shortcuts() -> Vec<Shortcut> {
+    [
+        ("summarize", "Summarize this in a few short points, the most important first:\n\n"),
+        ("explain", "Explain this simply, with one example from everyday life:\n\n"),
+        ("quiz", "Quiz me on this. Ask one question at a time, wait for my answer, then tell me if it was right and why:\n\n"),
+        ("flashcards", "Make flashcards from this as a table with two columns, question and answer:\n\n"),
+        ("proofread", "Correct spelling and grammar in this text. Keep my words and my tone, and list what you changed:\n\n"),
+        ("todo", "Turn this into a to-do list with the next step first:\n\n"),
+    ]
+    .map(|(n, t)| Shortcut {
+        name: n.into(),
+        text: t.into(),
+    })
+    .to_vec()
+}
+
+/// How the app looks and moves.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Look {
+    /// Name of the colors.
+    pub color: String,
+    /// A color of the user's own for buttons and highlights, as #rrggbb.
+    pub accent: Option<String>,
+    /// serif | sans, for the answers.
+    pub letters: String,
+    /// How big everything is, in percent.
+    pub size: u32,
+    /// full | calm | off
+    pub motion: String,
+    /// The lamp on its cord in the corner.
+    pub lamp: bool,
+    /// How long an answer took and how quick it was, below each one.
+    pub speed: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            color: "clay".into(),
+            accent: None,
+            letters: "serif".into(),
+            size: 100,
+            motion: "full".into(),
+            lamp: true,
+            speed: true,
+        }
+    }
+}
+
 /// A model with a character of its own: another model with a system prompt that goes before
 /// everything that is said to it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -141,6 +219,15 @@ pub struct OwnModel {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub theme: String,
+    pub look: Look,
+    /// Enter sends a message. Otherwise it starts a new line and Ctrl+Enter sends.
+    pub enter_sends: bool,
+    /// Opens the last chat at the start, and not a new one.
+    pub last_chat: bool,
+    /// Reads every answer aloud as soon as it is done.
+    pub read_answers: bool,
+    /// The button of Lumus in the taskbar blinks when an answer is done in the background.
+    pub blink: bool,
     pub models_dir: PathBuf,
     pub projects_dir: PathBuf,
     pub backend: Backend,
@@ -173,6 +260,26 @@ pub struct Settings {
     pub main_card: Option<String>,
     /// Read the chosen models into spare memory ahead of time, so switching is quick.
     pub keep_ready: bool,
+    /// Installed models up to this many gigabytes are read into memory too, after the chosen ones.
+    pub ready_gb: u32,
+    pub sizes: Sizes,
+    /// Lets models guess several words ahead where they can.
+    pub write_ahead: bool,
+    /// Keeps chats in half the graphics memory, with a little less precision.
+    pub small_memory: bool,
+    /// Loads the model and reads the chat while the user still writes.
+    pub get_ready: bool,
+    /// Models may keep facts about the user for later chats.
+    pub memory: bool,
+    /// Folders and files the chat may look things up in.
+    pub shelf: Vec<PathBuf>,
+    pub shortcuts: Vec<Shortcut>,
+    /// Models that answer when the user wants to compare. Empty means the first three.
+    pub compare: Vec<String>,
+    /// AI services on the internet the user joined, in the order they are asked.
+    pub services: Vec<crate::services::Joined>,
+    /// When questions may go there.
+    pub cloud: crate::services::Use,
     /// Connectors the user added, and the ids of all that are turned on.
     pub connectors: Vec<Connector>,
     pub connected: Vec<String>,
@@ -196,6 +303,8 @@ pub struct Settings {
     /// Answers on the port of Ollama in its language, for programs that only know that. Without
     /// a key, as Ollama has none, so never beyond this PC.
     pub ollama: bool,
+    /// The app on a phone may use the models of this PC.
+    pub phone: crate::phones::Phone,
     pub gateway_token: String,
     pub hf_token: String,
     pub check_updates: bool,
@@ -208,6 +317,11 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: "system".into(),
+            look: Look::default(),
+            enter_sends: true,
+            last_chat: true,
+            read_answers: false,
+            blink: true,
             models_dir: PathBuf::new(),
             projects_dir: Paths::projects_default(),
             backend: Backend::Auto,
@@ -233,6 +347,17 @@ impl Default for Settings {
             cards: Cards::Share,
             main_card: None,
             keep_ready: true,
+            ready_gb: 8,
+            sizes: Sizes::default(),
+            write_ahead: true,
+            small_memory: false,
+            get_ready: true,
+            memory: true,
+            shelf: vec![],
+            shortcuts: shortcuts(),
+            compare: vec![],
+            services: vec![],
+            cloud: Default::default(),
             connectors: vec![],
             connected: vec![],
             browser: None,
@@ -246,6 +371,7 @@ impl Default for Settings {
             gateway_port: 4517,
             network: false,
             ollama: false,
+            phone: Default::default(),
             gateway_token: String::new(),
             hf_token: String::new(),
             check_updates: true,

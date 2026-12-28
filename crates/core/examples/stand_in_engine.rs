@@ -31,6 +31,8 @@ fn sse(events: Vec<Value>) -> Response {
         .unwrap()
 }
 
+const HELP: &str = "-np, --parallel N  --kv-unified, --no-kv-unified  --cache-idle-slots, --no-cache-idle-slots  --cache-ram N  --spec-type none,draft-mtp,ngram-mod  --spec-draft-n-max N  --spec-draft-model  -ub, --ubatch-size N  -ctk, --cache-type-k TYPE  --moe-cache-fit";
+
 /// The real engine carries the names of the model families it runs.
 static FAMILIES: &[u8] = b"\0testfamily\0";
 
@@ -39,7 +41,10 @@ fn text(s: &str) -> Response {
         .split_inclusive(' ')
         .map(|w| json!({"choices":[{"delta":{"content": w}}]}))
         .collect();
-    v.push(json!({"choices":[{"delta":{},"finish_reason":"stop"}]}));
+    // Guessing ahead makes this one quicker, so there is something to find when it is measured.
+    let quick = if arg("--spec-draft-n-max").is_some() { 60.0 } else { 40.0 };
+    let t = json!({"prompt_n": 100, "prompt_per_second": 900.0, "predicted_n": v.len(), "predicted_per_second": quick});
+    v.push(json!({"choices":[{"delta":{},"finish_reason":"stop"}], "timings": t}));
     sse(v)
 }
 
@@ -53,7 +58,19 @@ fn tool(name: &str, args: Value) -> Response {
     ])
 }
 
+/// The tools the chat model has. Everything else belongs to the coding model or a service.
+const CHAT_TOOLS: [&str; 4] = ["ask_user", "remember", "forget", "look_up"];
+
 async fn chat(Json(q): Json<Value>) -> Response {
+    // With several places to work in, every request has to say which one it wants.
+    if arg("-np").is_some_and(|n| n != "1") {
+        assert!(q["id_slot"].as_u64().is_some_and(|n| n < 3), "no place: {q}");
+    } else {
+        assert!(q.get("id_slot").is_none());
+    }
+    if q["max_tokens"] == 1 {
+        return text("a");
+    }
     let msgs = q["messages"].as_array().cloned().unwrap_or_default();
     let last = msgs.last().cloned().unwrap_or_default();
     let said = last["content"].as_str().unwrap_or("").to_lowercase();
@@ -141,10 +158,22 @@ async fn chat(Json(q): Json<Value>) -> Response {
     }
     let only_asks = q["tools"]
         .as_array()
-        .is_some_and(|t| t.iter().all(|t| t["function"]["name"] == "ask_user"));
+        .is_some_and(|t| t.iter().all(|t| CHAT_TOOLS.iter().any(|n| t["function"]["name"] == *n)));
     if only_asks {
         let done = msgs.iter().filter(|m| m["role"] == "tool").count();
-        if said.contains("interview me") || (0 < done && done < 2) {
+        if said.contains("remember that") && done == 0 {
+            let fact = said.rsplit("remember that").next().unwrap_or("").trim();
+            return tool("remember", json!({"fact": fact}));
+        }
+        if said.contains("in my notes") && done == 0 {
+            return tool("look_up", json!({"words": "canal opened"}));
+        }
+        if said.contains("what do you know about me") {
+            return text(rules.rsplit("earlier chats.").next().unwrap_or(""));
+        }
+        let asked = msgs.iter().any(|m| m["tool_calls"][0]["function"]["name"] == "ask_user");
+        let may_ask = q["tools"].to_string().contains("ask_user");
+        if may_ask && said.contains("interview me") || (asked && done < 2) {
             return tool(
                 "ask_user",
                 json!({"questions": [{"question": format!("Question {}?", done + 1), "options": ["Red", "Blue"]}]}),
@@ -284,6 +313,7 @@ async fn main() {
     match args.first().map(String::as_str) {
         Some(lumus_core::proc::UNSEEN) => lumus_core::proc::unseen_main(),
         Some("--version") => return println!("2.1.0 (Claude Code)"),
+        Some("--help") => return println!("{HELP}"),
         #[cfg(windows)]
         Some("--desktop") => return println!("{}", desktop()),
         Some("auth") => return println!("{}", json!({"loggedIn": true})),

@@ -1,7 +1,7 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Clone, Debug, Serialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Gpu {
     /// Stays the same between starts, so a choice of card can be saved.
@@ -11,7 +11,7 @@ pub struct Gpu {
     pub vram_mb: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hardware {
     pub cpu: String,
@@ -27,6 +27,22 @@ pub struct Hardware {
 }
 
 impl Hardware {
+    fn file(paths: &crate::paths::Paths) -> std::path::PathBuf {
+        paths.root.join("this-pc.json")
+    }
+
+    /// What was found the last time Lumus looked.
+    pub fn remembered(paths: &crate::paths::Paths) -> Option<Self> {
+        let h: Self = serde_json::from_slice(&std::fs::read(Self::file(paths)).ok()?).ok()?;
+        (h.ram_mb > 0).then_some(h)
+    }
+
+    pub fn remember(&self, paths: &crate::paths::Paths) {
+        if let Ok(b) = serde_json::to_vec(self) {
+            let _ = crate::paths::write_atomic(&Self::file(paths), &b);
+        }
+    }
+
     pub fn detect() -> Self {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();

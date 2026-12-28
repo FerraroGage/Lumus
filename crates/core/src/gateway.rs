@@ -31,7 +31,7 @@ pub fn is_local_host(h: &HeaderMap) -> bool {
     name == "127.0.0.1" || name == "localhost"
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
@@ -298,6 +298,10 @@ async fn count(State(core): State<Arc<Core>>, body: Bytes) -> Response {
 async fn completions(State(core): State<Arc<Core>>, body: Bytes) -> Response {
     forward(core, "/v1/chat/completions", body).await
 }
+/// The same for a phone, which has its own way in.
+pub(crate) async fn complete(core: Arc<Core>, body: Value) -> Response {
+    forward(core, "/v1/chat/completions", Bytes::from(body.to_string())).await
+}
 async fn plain(State(core): State<Arc<Core>>, body: Bytes) -> Response {
     forward(core, "/v1/completions", body).await
 }
@@ -543,6 +547,10 @@ async fn ask(core: Arc<Core>, path: &'static str, mut v: Value) -> Result<Answer
             )
         })?;
     v["model"] = json!(lease.model);
+    if lease.lanes > 1 && v.get("id_slot").is_none() {
+        // Not in the place of the chat, which would have to be read again.
+        v["id_slot"] = json!(crate::speed::Lane::Work as u32);
+    }
     asked.dress(path, &mut v);
     settle_system(&mut v);
     let from = core

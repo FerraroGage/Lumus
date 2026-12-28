@@ -21,6 +21,8 @@ pub struct Reply {
     pub cut_off: bool,
     /// What the engine measured, when it says so.
     pub timings: Value,
+    /// Who answered, when that was only settled on the way.
+    pub by: Option<String>,
     stage: Stage,
     /// The end of what came in, while it could still be part of a tag.
     held: String,
@@ -119,7 +121,7 @@ fn shape(s: &Value) -> String {
 }
 
 /// For models that cannot be held to a format: asks for it in words.
-fn ask_in_words(body: &mut Value) -> bool {
+pub(crate) fn ask_in_words(body: &mut Value) -> bool {
     let Some(f) = body
         .as_object_mut()
         .and_then(|b| b.remove("response_format"))
@@ -142,6 +144,8 @@ pub enum Delta<'a> {
     Thinking(&'a str),
     /// A tool call is being written; carries its name and size so far.
     Tool(&'a str, usize),
+    /// How much of a long text the model has read so far, out of a hundred.
+    Reading(u8),
 }
 
 /// Rough token count, good enough for trimming history before the engine does the real one.
@@ -188,6 +192,15 @@ pub async fn chat(
 ) -> Result<Reply> {
     body["stream"] = json!(true);
     body["model"] = json!(l.model);
+    if l.lanes > 1 {
+        // Only the chat and the choice of a model have a place of their own.
+        if body.get("id_slot").is_none() {
+            body["id_slot"] = json!(crate::speed::Lane::Work as u32);
+        }
+        body["return_progress"] = json!(true);
+    } else if let Some(b) = body.as_object_mut() {
+        b.remove("id_slot");
+    }
     let mut in_words = false;
     let r = loop {
         let r = request(http, l, &body, cancel).await?;
@@ -212,7 +225,8 @@ pub async fn chat(
                 .unwrap_or("unknown engine error")
         );
     };
-    let mut out = Reply::default();
+    let by = r.headers().get(crate::services::BY).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let mut out = Reply { by, ..Default::default() };
     let mut s = r.bytes_stream();
     let mut buf: Vec<u8> = vec![];
     'read: loop {
@@ -269,9 +283,19 @@ fn absorb(out: &mut Reply, v: &Value, on: &mut impl FnMut(Delta)) {
     if v["timings"].is_object() {
         out.timings = v["timings"].clone();
     }
+    let p = &v["prompt_progress"];
+    if let (Some(all), Some(done)) = (p["total"].as_u64(), p["processed"].as_u64()) {
+        let known = p["cache"].as_u64().unwrap_or(0);
+        // A short text is read before anybody could look at a number.
+        if all.saturating_sub(known) > 1500 {
+            on(Delta::Reading((done * 100 / all.max(1)).min(100) as u8));
+        }
+    }
     let c = &v["choices"][0];
     let d = &c["delta"];
-    if let Some(t) = d["reasoning_content"].as_str().filter(|t| !t.is_empty()) {
+    // The engine here says reasoning_content, several services say reasoning.
+    let thought = d["reasoning_content"].as_str().or(d["reasoning"].as_str());
+    if let Some(t) = thought.filter(|t| !t.is_empty()) {
         out.thinking.push_str(t);
         on(Delta::Thinking(t));
     }

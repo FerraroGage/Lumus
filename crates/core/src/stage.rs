@@ -1,4 +1,5 @@
-//! Holds the text models that are loaded: one, or one on each of two graphics cards.
+//! Holds the text models that are loaded: one, or one on each of two graphics cards, and a
+//! small one for quick work beside them.
 //! Requests share a model; putting a different one in its place waits for them to
 //! finish, then swaps.
 
@@ -7,6 +8,7 @@ use crate::catalog::{FileKind, Model};
 use crate::engines::Installed;
 use crate::proc;
 use crate::settings::Backend;
+use crate::speed::Start;
 use anyhow::{bail, Context, Result};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -20,6 +22,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 pub(crate) type Tail = Arc<Mutex<VecDeque<String>>>;
+
+const ASIDE: usize = 2;
 
 /// Where a model goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +50,24 @@ impl Place {
             only,
         }
     }
+    /// The small model that stays loaded whatever the others do.
+    pub fn aside(only: Option<Only>) -> Self {
+        Self {
+            slot: ASIDE,
+            whole: false,
+            only,
+        }
+    }
+    pub fn is_aside(&self) -> bool {
+        self.slot == ASIDE
+    }
+    /// Whether two models here would use the same card.
+    fn meets(&self, other: &Place) -> bool {
+        match (&self.only, &other.only) {
+            (Some(a), Some(b)) => a.1.split(',').any(|n| b.1.split(',').any(|m| m == n)),
+            _ => true,
+        }
+    }
 }
 
 pub struct Loaded {
@@ -56,6 +78,11 @@ pub struct Loaded {
     pub url: String,
     pub key: String,
     pub vision: bool,
+    /// How many requests it keeps apart. One means that everything goes through the same place.
+    pub lanes: u32,
+    /// How it was meant to start. It may have needed the plain way in the end.
+    wanted: Start,
+    plain: bool,
     /// None when it runs on another computer.
     child: Option<Mutex<Child>>,
     tail: Tail,
@@ -63,15 +90,18 @@ pub struct Loaded {
 
 impl Loaded {
     /// A model that runs somewhere else and is reached through `url`.
-    pub fn elsewhere(i: &crate::remote::Info, url: String, key: String) -> Self {
+    pub fn elsewhere(id: &str, i: &crate::remote::Info, url: String, key: String) -> Self {
         Self {
             place: Place::whole(None),
-            model: crate::remote::ID.into(),
+            model: id.into(),
             name: i.model.clone(),
             context: i.context,
             url,
             key,
             vision: i.vision,
+            lanes: 1,
+            wanted: Start::plain(),
+            plain: false,
             child: None,
             tail: Default::default(),
         }
@@ -79,6 +109,10 @@ impl Loaded {
     fn alive(&self) -> bool {
         let running = |c: &Mutex<Child>| matches!(c.lock().try_wait(), Ok(None));
         self.child.as_ref().is_none_or(running)
+    }
+    /// The quick way did not work, so it runs the plain way.
+    pub fn fell_back(&self) -> bool {
+        self.plain
     }
     /// Numbers of the graphics cards it is held to, the main one first.
     pub fn cards(&self) -> Option<&str> {
@@ -144,7 +178,7 @@ impl Slot {
 
 #[derive(Default)]
 pub struct Stage {
-    slots: [Slot; 2],
+    slots: [Slot; 3],
     loading: AtomicUsize,
 }
 
@@ -152,7 +186,7 @@ pub type Lease = OwnedRwLockReadGuard<Option<Loaded>, Loaded>;
 
 /// Holds a graphics card, or all of them, with no text model on it.
 pub struct Cleared {
-    _guards: (Guard, Option<Guard>),
+    _guards: (Guard, Option<Guard>, Option<Guard>),
 }
 
 struct Loading<'a>(&'a AtomicUsize);
@@ -206,7 +240,10 @@ impl Stage {
     /// Locks a place for changing it, together with everything that is in its way. Always locks
     /// the first slot before the second, so two callers cannot wait for each other.
     async fn hold(&self, p: &Place) -> (Guard, Option<Guard>) {
-        let [first, second] = &self.slots;
+        let [first, second, aside] = &self.slots;
+        if p.slot == ASIDE {
+            return (aside.write().await, None);
+        }
         if p.whole {
             let a = first.write().await;
             return (a, Some(second.write().await));
@@ -236,6 +273,7 @@ impl Stage {
         models_dir: &Path,
         context: u32,
         place: &Place,
+        start: &Start,
         on_load: impl Fn(&str),
     ) -> Result<Lease> {
         let slot = &self.slots[place.slot];
@@ -245,8 +283,14 @@ impl Stage {
         } else {
             context
         };
-        let fits =
-            |l: &Loaded| l.model == m.id && l.context >= context && l.place == *place && l.alive();
+        let fits = |l: &Loaded| {
+            l.model == m.id
+                && l.context >= context
+                && l.place == *place
+                // One with more room than needed was started for something longer. It stays.
+                && (l.wanted == *start || l.context > context)
+                && l.alive()
+        };
         let r = slot.model.clone().read_owned().await;
         if r.as_ref().is_some_and(fits) {
             return Ok(OwnedRwLockReadGuard::map(r, |s| {
@@ -264,7 +308,7 @@ impl Stage {
             }
             self.loading.fetch_add(1, Ordering::SeqCst);
             let _loading = Loading(&self.loading);
-            let l = start(m, engine, models_dir, context, place).await?;
+            let l = begin(m, engine, models_dir, context, place, start).await?;
             *slot.current.lock() = Some(Current {
                 id: l.model.clone(),
                 name: l.name.clone(),
@@ -286,7 +330,46 @@ impl Stage {
         if let Some(b) = &mut b {
             self.slots[1].stop(b).await;
         }
-        Cleared { _guards: (a, b) }
+        let small = &self.slots[ASIDE];
+        let meets = |c: &Current| p.slot != ASIDE && c.place.meets(p);
+        let mut c = None;
+        if small.current.lock().as_ref().is_some_and(meets) {
+            let mut g = small.write().await;
+            small.stop(&mut g).await;
+            c = Some(g);
+        }
+        Cleared { _guards: (a, b, c) }
+    }
+
+    /// Whether this model is loaded, wherever that is.
+    pub fn has(&self, id: &str) -> bool {
+        self.slots
+            .iter()
+            .any(|s| s.current.lock().as_ref().is_some_and(|c| c.id == id))
+    }
+
+    /// Whether anything was used a short while ago or is at work right now.
+    pub fn recent(&self, within: Duration) -> bool {
+        self.slots.iter().any(|s| {
+            s.current.lock().is_some() && (s.last_used.lock().elapsed() < within || s.busy())
+        })
+    }
+
+    /// The same for everything except this model.
+    pub fn others_recent(&self, id: &str) -> bool {
+        self.slots.iter().any(|s| {
+            let other = s.current.lock().as_ref().is_some_and(|c| c.id != id);
+            other && (s.last_used.lock().elapsed() < Duration::from_secs(180) || s.busy())
+        })
+    }
+
+    /// Takes the small model away, for a big one that needs all of the room.
+    pub async fn drop_aside(&self) {
+        let s = &self.slots[ASIDE];
+        if s.current.lock().is_some() {
+            let mut g = s.write().await;
+            s.stop(&mut g).await;
+        }
     }
 
     pub async fn unload(&self) {
@@ -331,12 +414,37 @@ fn watch(r: impl tokio::io::AsyncRead + Unpin + Send + 'static, tail: Tail) {
     });
 }
 
-async fn start(
+/// Starts a model the quick way. One that does not run like that still runs the plain way.
+async fn begin(
     m: &Model,
     engine: &Installed,
     models_dir: &Path,
     context: u32,
     place: &Place,
+    how: &Start,
+) -> Result<Loaded> {
+    let plain = Start::plain();
+    match run(m, engine, models_dir, context, place, how).await {
+        Ok(l) => Ok(l),
+        Err(e) if *how == plain => Err(e),
+        Err(e) => {
+            tracing::warn!("{} did not start with {:?}: {e:#}", m.id, how.args);
+            let mut l = run(m, engine, models_dir, context, place, &plain).await?;
+            // Or the next message would try all of it again.
+            l.wanted = how.clone();
+            l.plain = true;
+            Ok(l)
+        }
+    }
+}
+
+async fn run(
+    m: &Model,
+    engine: &Installed,
+    models_dir: &Path,
+    context: u32,
+    place: &Place,
+    how: &Start,
 ) -> Result<Loaded> {
     let weights = m
         .path_of(FileKind::Model, models_dir)
@@ -355,13 +463,12 @@ async fn start(
         &port.to_string(),
         "-c",
         &context.to_string(),
-        "-np",
-        "1",
         "--jinja",
         "--no-webui",
         "--alias",
         &m.id,
     ]);
+    cmd.args(&how.args);
     // The key goes through the environment so it does not show in the process list.
     cmd.env("LLAMA_API_KEY", &key);
     if let Some((var, cards)) = &place.only {
@@ -380,9 +487,10 @@ async fn start(
         cmd.current_dir(d);
     }
     tracing::info!(
-        "loading {} with {context} tokens of context on {:?}",
+        "loading {} with {context} tokens of context on {:?}: {}",
         m.id,
-        place.only
+        place.only,
+        how.args.join(" ")
     );
     let (child, tail, url) = boot(cmd, m, port).await?;
     Ok(Loaded {
@@ -393,6 +501,9 @@ async fn start(
         url,
         key,
         vision: vision.is_some(),
+        lanes: how.lanes,
+        wanted: how.clone(),
+        plain: false,
         child: Some(Mutex::new(child)),
         tail,
     })

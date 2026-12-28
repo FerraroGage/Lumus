@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { act, byId, call, overview, page, toast } from "./state";
 import { pickFolder } from "./chat";
+import { Sign } from "./brands";
 import { Working } from "./doing";
 import { Button, copy } from "./ui";
 import type { ClaudeStatus } from "./types";
@@ -80,7 +81,8 @@ export function ClaudeCode() {
     <section>
       <h2>Claude Code</h2>
       {o.gatewayError && <div class="err">{o.gatewayError}</div>}
-      <div class="line">
+      <div class="line signed">
+        <Sign id="claudecode" name="Claude Code" />
         <div>
           <b>Use your models in Claude Code</b>{s?.toolsAdded && <span class="have-it">On</span>}
           <p>{about}</p>

@@ -40,7 +40,13 @@ async fn overview(core: C<'_>) -> R<Overview> {
 }
 
 #[tauri::command]
-async fn set_settings(app: AppHandle, core: C<'_>, settings: Settings) -> R<()> {
+async fn set_settings(app: AppHandle, core: C<'_>, mut settings: Settings) -> R<()> {
+    // These change only through their own commands, which may finish while the page still
+    // shows the old ones.
+    let now = core.settings();
+    settings.services = now.services;
+    settings.connected = now.connected;
+    settings.connectors = now.connectors;
     say(core.set_settings(settings).await)?;
     crate::live::follow_settings(&app).await;
     Ok(())
@@ -192,8 +198,125 @@ async fn send(
 }
 
 #[tauri::command]
-async fn retry(core: C<'_>, chat: String, route: Option<Route>) -> R<Chat> {
-    say(core.retry(&chat, route))
+async fn retry(
+    core: C<'_>,
+    chat: String,
+    route: Option<Route>,
+    model: Option<String>,
+) -> R<Chat> {
+    say(core.retry(&chat, route, model))
+}
+
+#[tauri::command]
+async fn edit(core: C<'_>, chat: String, message: String, text: String) -> R<Chat> {
+    say(core.edit(&chat, &message, &text))
+}
+
+#[tauri::command]
+async fn fork(core: C<'_>, chat: String, message: String) -> R<Chat> {
+    say(core.fork(&chat, &message))
+}
+
+#[tauri::command]
+fn pin_chat(core: C<'_>, id: String, pinned: bool) -> R<()> {
+    say(core.pin_chat(&id, pinned))
+}
+
+#[tauri::command]
+async fn search_chats(core: C<'_>, ask: String) -> R<Vec<store::Found>> {
+    let c = core.inner().clone();
+    blocking(move || Ok(store::search_chats(&c.paths, &ask))).await
+}
+
+#[tauri::command]
+fn export_chat(core: C<'_>, id: String, to: PathBuf) -> R<()> {
+    let c = say(store::load_chat(&core.paths, &id))?;
+    std::fs::write(to, store::as_markdown(&c)).map_err(|e| format!("Could not save the file: {e}"))
+}
+
+/// A picture from the clipboard, such as one from the Snipping Tool.
+#[tauri::command]
+async fn paste_image(core: C<'_>, data: String, ext: String) -> R<PathBuf> {
+    use base64::Engine as _;
+    let b = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| e.to_string())?;
+    say(core.paste_image(&b, &ext))
+}
+
+static READING: Mutex<Option<CancellationToken>> = Mutex::new(None);
+
+#[tauri::command]
+async fn read_aloud(core: C<'_>, text: String) -> R<ImageInfo> {
+    let t = CancellationToken::new();
+    if let Some(old) = READING.lock().unwrap().replace(t.clone()) {
+        old.cancel();
+    }
+    let r = core.read_aloud(&text, &t).await;
+    if !t.is_cancelled() {
+        *READING.lock().unwrap() = None;
+    }
+    say(r)
+}
+
+#[tauri::command]
+fn stop_reading() {
+    if let Some(t) = READING.lock().unwrap().take() {
+        t.cancel();
+    }
+}
+
+/// The user is writing, so the model may load and read the chat already.
+#[tauri::command]
+async fn get_ready(core: C<'_>, chat: Option<String>) -> R<()> {
+    core.inner().get_ready(chat.as_deref()).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn tune(core: C<'_>, id: String) -> R<lumus_core::speed::Tuned> {
+    say(core.tune(&id).await)
+}
+
+#[tauri::command]
+fn stop_tuning(core: C<'_>) {
+    core.stop_tuning()
+}
+
+#[tauri::command]
+fn remember(core: C<'_>, text: String) -> R<()> {
+    say(core.remember(&text).map(|_| ()))
+}
+
+/// An empty text takes the line out.
+#[tauri::command]
+fn edit_memory(core: C<'_>, id: String, text: Option<String>) -> R<()> {
+    say(core.edit_memory(&id, text.as_deref()))
+}
+
+#[tauri::command]
+fn clear_memory(core: C<'_>) -> R<()> {
+    say(core.clear_memory())
+}
+
+#[tauri::command]
+async fn join_service(core: C<'_>, id: String, key: Option<String>, url: Option<String>) -> R<()> {
+    say(core.join_service(&id, key, url).await)
+}
+
+#[tauri::command]
+async fn leave_service(core: C<'_>, id: String) -> R<()> {
+    say(core.leave_service(&id).await)
+}
+
+#[tauri::command]
+async fn pick_service_model(core: C<'_>, id: String, model: String) -> R<()> {
+    say(core.pick_service_model(&id, &model).await)
+}
+
+#[tauri::command]
+fn new_phone_key(core: C<'_>) -> R<()> {
+    say(core.new_phone_key())
 }
 
 #[tauri::command]
@@ -338,6 +461,14 @@ async fn remote_copied() -> R<Option<String>> {
         Ok(t.ok().filter(|t| lumus_core::remote::parse(t).is_ok()))
     })
     .await
+}
+
+/// Comes to the front again once the link from the notebook arrived.
+#[tauri::command]
+fn come_back(window: tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
 }
 
 #[tauri::command]
@@ -505,6 +636,24 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         busy,
         send,
         retry,
+        edit,
+        fork,
+        pin_chat,
+        search_chats,
+        export_chat,
+        paste_image,
+        read_aloud,
+        stop_reading,
+        get_ready,
+        tune,
+        stop_tuning,
+        remember,
+        edit_memory,
+        clear_memory,
+        join_service,
+        leave_service,
+        pick_service_model,
+        new_phone_key,
         answer_offer,
         stop,
         reply,
@@ -529,6 +678,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         show_browser,
         remote_connect,
         remote_copied,
+        come_back,
         remote_disconnect,
         remote_stop,
         claude_status,

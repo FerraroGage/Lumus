@@ -1,7 +1,7 @@
 import type { Info, Link, Said } from "./client";
 
 export interface Chat { id: string; title: string; updated: number; messages: Said[]; /** The profile it is with. Lumus when there is none. */ as?: string; /** An answer that is still being collected. */ job?: string; /** Who collects it: "far" for the borrowed graphics card, or a model on the phone. */ on?: string }
-export interface Saved { link: Link; info: Info }
+export interface Saved { link: Link; info: Info; /** The model of the PC that answers. Lumus there picks one when it is empty. */ model?: string }
 
 const open = new Promise<IDBDatabase>((ok, no) => {
   const r = indexedDB.open("lumus", 1);

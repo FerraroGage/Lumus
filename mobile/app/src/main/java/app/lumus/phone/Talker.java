@@ -1,5 +1,7 @@
 package app.lumus.phone;
 
+import androidx.annotation.OptIn;
+
 import com.google.ai.edge.litertlm.Backend;
 import com.google.ai.edge.litertlm.Content;
 import com.google.ai.edge.litertlm.Contents;
@@ -7,6 +9,7 @@ import com.google.ai.edge.litertlm.Conversation;
 import com.google.ai.edge.litertlm.ConversationConfig;
 import com.google.ai.edge.litertlm.Engine;
 import com.google.ai.edge.litertlm.EngineConfig;
+import com.google.ai.edge.litertlm.ExperimentalApi;
 import com.google.ai.edge.litertlm.ExperimentalFlags;
 import com.google.ai.edge.litertlm.Message;
 import com.google.ai.edge.litertlm.MessageCallback;
@@ -60,6 +63,7 @@ final class Talker implements AutoCloseable {
     volatile boolean stop;
 
     /** With guess, a small part of the model writes ahead and the rest only checks. That needs a model made for it. */
+    @OptIn(markerClass = ExperimentalApi.class)
     Talker(String model, Chip chip, boolean guess, boolean sees, int context, String cache, int threads, String libraries) {
         Backend on = switch (chip) {
             case PROCESSOR -> new Backend.CPU(threads, null);

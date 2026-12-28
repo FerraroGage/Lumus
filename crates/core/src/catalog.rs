@@ -76,6 +76,8 @@ pub enum FileKind {
     Connectors,
     /// Another piece the engine finds by its file name.
     Part,
+    /// Guesses the next words for a text model, which then only checks them.
+    Draft,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

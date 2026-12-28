@@ -53,20 +53,27 @@ fn main() {
             let core = Core::new(root.clone(), move |e| match &e {
                 lumus_core::Event::Live { what } => live::show(&h, what, &e),
                 _ => {
+                    if matches!(e, lumus_core::Event::TurnDone { .. }) {
+                        blink(&h);
+                    }
                     let _ = h.emit_to("main", "core", e);
                 }
             })?;
             let scope = app.asset_protocol_scope();
             scope.allow_directory(core.paths.images(), false)?;
             scope.allow_directory(core.paths.attachments(), false)?;
+            scope.allow_directory(core.paths.pasted(), false)?;
             let c = core.clone();
             tauri::async_runtime::spawn(async move { c.start() });
             tauri::async_runtime::spawn(lumus_core::update::keep_current(core.clone()));
+            let dark = core.settings().theme == "dark";
             app.manage(core);
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Lumus")
                 .inner_size(1240.0, 800.0)
                 .min_inner_size(760.0, 540.0)
+                // What shows before the page has painted, instead of a white flash.
+                .background_color(if dark { (35, 30, 25).into() } else { (250, 247, 240).into() })
                 // The UI only ever shows its own pages; links open in the browser.
                 .on_navigation(|u| {
                     matches!(u.scheme(), "tauri" | "about")
@@ -109,6 +116,19 @@ fn main() {
             commands::fatal(&format!("Lumus could not start.\n\n{e}"));
             std::process::exit(1);
         }
+    }
+}
+
+/// Shows in the taskbar that an answer is done, when Lumus is not in front.
+fn blink(app: &tauri::AppHandle) {
+    let wanted = app
+        .try_state::<std::sync::Arc<Core>>()
+        .is_some_and(|c| c.settings().blink);
+    let Some(w) = app.get_webview_window("main").filter(|_| wanted) else {
+        return;
+    };
+    if !w.is_focused().unwrap_or(true) {
+        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
     }
 }
 

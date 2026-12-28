@@ -9,8 +9,21 @@ export interface Model {
   id: string; name: string; maker: string; summary: string; roles: Role[]; uncensored: boolean; license: string; params: string;
   moe: boolean; looped: boolean; waits: boolean; maxContext: number; files: ModelFile[]; custom: boolean; externalPath: string | null;
   image: { steps: number; cfg: number; width: number; height: number; fromPicture: boolean } | null;
-  size: number; needMb: number; fit: Fit; installed: boolean;
+  size: number; needMb: number; fit: Fit; installed: boolean; ahead: boolean; tuned: Tuned | null;
 }
+/** Words per second, reading and writing. */
+export interface Pace { read: number; write: number }
+export interface Tuned { before: Pace; after: Pace; tune: { ahead: number; batch: number; smallMemory: boolean; expertCache: boolean } }
+export interface Tuning { model: string; done: number; of: number; text: string; first: Pace | null; best: Pace | null }
+export interface Fact { id: string; text: string; created: number }
+export interface Named { id: string; name: string }
+export interface Joined { id: string; model: string; models: Named[]; url: string | null }
+/** An AI service on the internet. */
+export interface Service { id: string; name: string; kind: "chat" | "voice"; keys: string; about: string; privacy: string; ownAddress: boolean; joined: Joined | null; resting: number | null }
+export interface PhoneView { on: boolean; away: boolean; code: string | null; link: string | null; open: boolean; trouble: string | null; seen: number | null; name: string | null }
+export type Motion = "full" | "calm" | "off";
+export interface Look { color: string; accent: string | null; letters: "serif" | "sans"; size: number; motion: Motion; lamp: boolean; speed: boolean }
+export interface Shortcut { name: string; text: string }
 export type Effort = "auto" | "low" | "medium" | "high";
 export type Doing = "load" | "read" | "think" | "write" | "plan" | "draw" | "film" | "speak" | "browse" | "connect" | "run" | "download" | "wait";
 export type ConnectorKind = { type: "browser" } | { type: "claude" } | { type: "http"; url: string; token: boolean } | { type: "local"; command: string; args: string[] };
@@ -20,10 +33,10 @@ export interface Can { editFiles: boolean; runCommands: boolean; draw: boolean; 
 export interface Free { commands: boolean; prompt: boolean; sites: boolean; all: boolean }
 export interface Live { on: boolean; wake: boolean; model: string | null }
 export interface Settings {
-  theme: "system" | "light" | "dark"; modelsDir: string; projectsDir: string; backend: Backend;
+  theme: "system" | "light" | "dark"; look: Look; enterSends: boolean; lastChat: boolean; readAnswers: boolean; blink: boolean; modelsDir: string; projectsDir: string; backend: Backend;
   conductor: string | null; coder: string | null; image: string | null; video: string | null; speech: string | null; voice: number;
   context: number; claudeContext: number; editMode: "ask" | "auto"; thinking: Effort; instructions: string; chatPrompt: string; codePrompt: string;
-  can: Can; free: Free; live: Live; wholePc: boolean; askMe: boolean; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
+  can: Can; free: Free; live: Live; wholePc: boolean; askMe: boolean; team: boolean; cards: "share" | "apart" | "one"; mainCard: string | null; keepReady: boolean; readyGb: number; sizes: { on: boolean; quick: string | null; strong: string | null }; writeAhead: boolean; smallMemory: boolean; getReady: boolean; memory: boolean; shelf: string[]; shortcuts: Shortcut[]; compare: string[]; cloud: "picked" | "hard" | "all"; phone: { on: boolean; away: boolean }; browser: string | null; unseen: boolean; teamLead: string | null; teamHelpers: string[]; idleMinutes: number;
   ownModels: OwnModel[]; own: string | null; network: boolean; ollama: boolean;
   gatewayPort: number; gatewayToken: string; hfToken: string; checkUpdates: boolean; findModels: boolean; setupDone: boolean;
 }
@@ -38,7 +51,7 @@ export interface Overview {
   settings: Settings; models: Model[];
   engines: { engine: "text" | "image" | "speech"; tag: string; backend: Backend; exe: string }[];
   downloads: Download[]; loaded: string | null; ready: string[]; remote: { model: string; context: number; vision: boolean; gpu: string | null; idle: number; up: boolean } | null; inUse: Picks; starter: Picks; starterUncensored: Picks;
-  freeSpace: number | null; canSee: boolean; connectors: ConnectorView[]; finds: { checked: number; list: Find[] }; finding: boolean; browsers: { id: string; name: string }[]; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null; ollamaError: string | null; networkAddress: string | null;
+  freeSpace: number | null; canSee: boolean; connectors: ConnectorView[]; finds: { checked: number; list: Find[] }; finding: boolean; tuning: Tuning | null; pair: { quick: string; strong: string } | null; memories: Fact[]; services: Service[]; phone: PhoneView; browsers: { id: string; name: string }[]; chatPrompt: string; codePrompt: string; dataDir: string; gatewayError: string | null; ollamaError: string | null; networkAddress: string | null;
 }
 export interface ImageInfo { kind: "image" | "video" | "audio"; seconds: number; path: string; prompt: string; negative: string; model: string; width: number; height: number; steps: number; seed: number; created: number }
 export type ToolStatus = "running" | "waiting" | "done" | "failed" | "denied";
@@ -46,7 +59,7 @@ export interface Ask { question: string; options: string[]; many: boolean; answe
 export type Part =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
-  | { type: "handoff"; to: Role | "team" | "connect"; model: string }
+  | { type: "handoff"; to: Role | "team" | "connect" | "compare"; model: string }
   | { type: "step"; title: string; job: string; model: string; status: "running" | "done" | "failed"; output: string }
   | { type: "tool"; id: string; name: string; title: string; status: ToolStatus; output: string; diff: string | null }
   | ({ type: "image" } & ImageInfo)
@@ -54,9 +67,10 @@ export type Part =
   | { type: "question"; id: string; status: "waiting" | "done" | "skipped"; asks: Ask[] }
   | { type: "attachment"; name: string; kind: "image" | "file"; path: string }
   | { type: "error"; text: string; hint: string | null };
-export interface Message { id: string; role: "user" | "assistant"; parts: Part[]; created: number; model: string | null; changed: string[]; undone: boolean }
-export interface Chat { id: string; title: string; project: string | null; created: number; updated: number; messages: Message[] }
-export interface ChatInfo { id: string; title: string; project: string | null; updated: number }
+export interface Message { id: string; role: "user" | "assistant"; parts: Part[]; created: number; model: string | null; changed: string[]; undone: boolean; stats?: { first: number; seconds: number; tokens: number; speed: number } | null }
+export interface Chat { id: string; title: string; project: string | null; created: number; updated: number; pinned?: boolean; messages: Message[] }
+export interface ChatInfo { id: string; title: string; project: string | null; updated: number; pinned?: boolean }
+export interface Found { id: string; title: string; updated: number; text: string }
 export interface ClaudeStatus { installed: boolean; canAdd: boolean; version: string | null; path: string | null; toolsAdded: boolean; toolsStale: boolean }
 export interface Update { version: string; notes: string; url: string; automatic: boolean }
 export interface HubRepo { id: string; downloads: number; likes: number; gated: boolean }
@@ -75,5 +89,6 @@ export type CoreEvent =
   | { type: "downloads"; items: Download[] }
   | { type: "changed" }
   | { type: "resumed"; chat: Chat }
+  | { type: "tuning"; now: Tuning }
   | { type: "updateReady"; update: Update }
   | { type: "updating"; done: number; total: number };

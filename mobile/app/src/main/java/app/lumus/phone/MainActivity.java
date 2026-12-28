@@ -38,6 +38,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -75,7 +78,7 @@ public class MainActivity extends Activity {
     private Voice voice;
     private Eleven eleven;
     private Fish fish;
-    private final ExecutorService net = Executors.newSingleThreadExecutor(), updates = Executors.newSingleThreadExecutor();
+    private final ExecutorService net = Executors.newSingleThreadExecutor(), updates = Executors.newSingleThreadExecutor(), near = Executors.newCachedThreadPool();
 
     /** The process with the models. It may end at any time. */
     private Messenger models;
@@ -289,6 +292,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         voice.close();
         net.shutdownNow();
+        near.shutdownNow();
         updates.shutdownNow();
         Update.ear = null;
         unbindService(line);
@@ -325,6 +329,39 @@ public class MainActivity extends Activity {
             if (c == null || c.getItemCount() == 0) return "";
             String t = String.valueOf(c.getItemAt(0).coerceToText(MainActivity.this));
             return t.contains("lumus://connect") ? t : "";
+        }
+
+        /** Asks Lumus on a PC in the same network. The answer comes as an event with the same number. */
+        @JavascriptInterface
+        public void near(String ask, String place, String pin, String key, String method, String path, String body, int millis) {
+            near.execute(() -> {
+                JSONObject e = new JSONObject();
+                try {
+                    e.put("type", "near").put("ask", ask);
+                    try {
+                        Near.Answer a = Near.ask(place, pin, key, Build.MODEL, method, path, body, millis);
+                        e.put("status", a.status).put("text", a.text);
+                    } catch (IOException | GeneralSecurityException x) {
+                        e.put("error", String.valueOf(x.getMessage()));
+                    }
+                } catch (JSONException x) {
+                    Log.e("Lumus", "near", x);
+                    return;
+                }
+                runOnUiThread(() -> tell(e.toString()));
+            });
+        }
+
+        /** Opens the scanner of Google Play services. It needs no camera permission, and only the text comes back. */
+        @JavascriptInterface
+        public void scan() {
+            runOnUiThread(() -> GmsBarcodeScanning.getClient(MainActivity.this, new GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build())
+                    .startScan()
+                    .addOnSuccessListener(b -> tell("scanned", "text", String.valueOf(b.getRawValue())))
+                    .addOnFailureListener(x -> {
+                        Log.w("Lumus", "scan", x);
+                        tell("scanned", "error", "The scanner did not open. Point the camera app of your phone at the code instead.");
+                    }));
         }
 
         @JavascriptInterface

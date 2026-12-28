@@ -23,7 +23,7 @@ for manifest in ["Cargo.toml", "installer/Cargo.toml"]:
             add(f'{p["name"]} {p["version"]}', p["license"], pathlib.Path(p["manifest_path"]).parent)
 
 for pkg in ["preact", "@preact/signals", "@preact/signals-core", "marked", "dompurify", "highlight.js", "@tauri-apps/api",
-            "@tauri-apps/plugin-dialog", "@fontsource-variable/source-serif-4", "@fontsource-variable/hanken-grotesk", "@fontsource/jetbrains-mono"]:
+            "@tauri-apps/plugin-dialog", "simple-icons", "@fontsource-variable/source-serif-4", "@fontsource-variable/hanken-grotesk", "@fontsource/jetbrains-mono"]:
     d = root / "ui/node_modules" / pkg
     j = json.loads((d / "package.json").read_text())
     add(f'{pkg} {j["version"]}', j.get("license"), d)

@@ -570,6 +570,8 @@ pub async fn hub_files(http: &reqwest::Client, repo: &str, token: &str) -> Resul
             }
             let kind = if l.contains("mmproj") {
                 FileKind::Vision
+            } else if l.rsplit('/').next().is_some_and(|n| n.starts_with("mtp-")) {
+                FileKind::Draft
             } else {
                 FileKind::Model
             };

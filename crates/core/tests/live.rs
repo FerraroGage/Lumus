@@ -80,6 +80,35 @@ async fn chats_with_a_real_model() {
     .expect("answer took too long");
     println!("{:?}", m.parts);
     assert!(!m.parts.iter().any(|p| matches!(p, Part::Error { .. })));
+
+    // A long chat is read once. The next question must not make the engine read it all again,
+    // also not after the longer request that decides who answers.
+    let long = (1..=170).map(|n| format!("Box {n} holds {} spoons.", n * 7 % 31)).collect::<Vec<_>>().join(" ");
+    let mut waits = vec![];
+    let mut chat = None;
+    for q in [format!("Keep this list in mind and say OK. {long}"), "How many spoons are in box 3?".into(), "And in box 5?".into()] {
+        let c = core.send(chat.clone(), q, vec![], None, Some(Role::Chat.into())).unwrap();
+        let m = tokio::time::timeout(Duration::from_secs(400), async {
+            loop {
+                if let Some(Event::TurnDone { message, chat, .. }) = rx.recv().await {
+                    if chat == c.id {
+                        return message;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("answer took too long");
+        let s = m.stats.expect("every answer is timed");
+        println!("first word after {:.1} s, {:.0} tokens a second", s.first, s.speed);
+        waits.push(s.first);
+        while core.busy().contains(&c.id) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        core.get_ready(Some(&c.id)).await;
+        chat = Some(c.id);
+    }
+    assert!(waits[1] < waits[0] / 2.0 && waits[2] < waits[0] / 2.0, "the chat was read again: {waits:?}");
     core.shutdown().await;
 }
 
@@ -309,4 +338,50 @@ async fn serves_other_programs_for_real() {
         core.hear(&wav, &CancellationToken::new()).await.unwrap()
     );
     core.shutdown().await;
+}
+
+/// The connectors that need no account answer at their addresses.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn open_connectors_answer() {
+    let t = tempfile::tempdir().unwrap();
+    let core = Core::new(t.path().into(), |_| {}).unwrap();
+    let mut bad = vec![];
+    for id in ["exa", "deepwiki", "context7", "huggingface"] {
+        let go = core.connect(id, None, |u| println!("{id} wants a sign-in at {u}"));
+        match tokio::time::timeout(Duration::from_secs(40), go).await {
+            Ok(Ok(())) => println!("{id} is connected"),
+            Ok(Err(e)) => bad.push(format!("{id}: {e:#}")),
+            Err(_) => bad.push(format!("{id}: no answer")),
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Every service still lives at its address. Without a key they say no, but not that nothing is there.
+#[tokio::test]
+#[ignore]
+async fn services_live_at_their_addresses() {
+    use lumus_core::services::{Kind, KNOWN};
+    let http = lumus_core::downloads::client();
+    let mut bad = vec![];
+    for k in KNOWN.iter().filter(|k| !k.own_address) {
+        let url = match (k.kind, k.id) {
+            (Kind::Voice, "elevenlabs") => format!("{}/v1/voices", k.url),
+            (Kind::Voice, _) => format!("{}/model?self=true", k.url),
+            _ => format!("{}/models", k.url),
+        };
+        let mut r = http.get(&url).timeout(Duration::from_secs(30));
+        // One that needs no key has to answer without one.
+        if !k.keys.is_empty() {
+            r = r.bearer_auth("not-a-key");
+        }
+        match r.send().await.map(|r| r.status().as_u16()) {
+            Ok(s @ (401 | 403)) if k.keys.is_empty() => bad.push(format!("{}: {s} without a key", k.id)),
+            Ok(s @ (200 | 400 | 401 | 403 | 429)) => println!("{}: {s}", k.id),
+            Ok(s) => bad.push(format!("{}: {s} at {url}", k.id)),
+            Err(e) => bad.push(format!("{}: {e}", k.id)),
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
