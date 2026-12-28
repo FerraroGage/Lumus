@@ -43,6 +43,8 @@ dependencies {
     implementation "com.microsoft.onnxruntime:onnxruntime-android:1.32.0"
     // Scans the code that Lumus shows on the PC.
     implementation "com.google.android.gms:play-services-code-scanner:16.1.0"
+    // Says that a part of the engine that may still change is used on purpose.
+    implementation "androidx.annotation:annotation-experimental:1.4.1"
     testImplementation "junit:junit:4.13.2"
 }
 

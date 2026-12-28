@@ -75,13 +75,15 @@ export function showLast() {
   } catch { /* Then it waits for the real one. */ }
 }
 let kept = 0;
+let saving = 0;
 export const refresh = async () => {
   const o = await call<Overview>("overview");
   fresh.value = true;
   clearTimeout(kept);
   kept = window.setTimeout(() => keepShown(o), 800);
   batch(() => {
-    overview.value = o;
+    // A change that is still on its way stays on the screen, or the next one would undo it.
+    overview.value = saving && overview.value ? { ...o, settings: overview.value.settings } : o;
     downloads.value = o.downloads;
     tuning.value = o.tuning;
   });
@@ -98,7 +100,9 @@ export async function saveSettings(patch: Partial<Settings>) {
   const inUse = { ...overview.value!.inUse };
   for (const k of ["conductor", "coder", "image", "video", "speech"] as const) if (patch[k] && byId(patch[k])?.installed) inUse[k] = patch[k];
   overview.value = { ...overview.value!, settings: next, inUse };
+  saving++;
   await act("set_settings", { settings: next });
+  saving--;
   await refresh();
 }
 

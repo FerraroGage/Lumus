@@ -393,6 +393,9 @@ impl Core {
         [&mut s.conductor, &mut s.coder, &mut s.speech, &mut s.team_lead, &mut s.sizes.quick, &mut s.sizes.strong, &mut s.live.model]
             .into_iter()
             .for_each(gone);
+        let stays = |m: &String| *m != own && (chat_left || m != ID);
+        s.compare.retain(stays);
+        s.team_helpers.retain(stays);
         if !chat_left {
             s.cloud = Use::Picked;
         }
