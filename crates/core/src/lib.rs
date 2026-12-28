@@ -191,6 +191,7 @@ pub struct Core {
     jobs: Mutex<Vec<Job>>,
     wake: Notify,
     waiting: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
+    asking: Mutex<HashMap<String, oneshot::Sender<Vec<String>>>>,
     /// "Always" answers. They last until the app closes, per chat.
     grants: Mutex<HashSet<(String, String)>>,
     turns: Mutex<HashMap<String, CancellationToken>>,
@@ -225,6 +226,8 @@ pub struct ModelView {
     pub need_mb: u64,
     pub fit: Fit,
     pub installed: bool,
+    /// The engine cannot run this kind of model yet.
+    pub waits: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -334,6 +337,7 @@ impl Core {
             jobs: Default::default(),
             wake: Notify::new(),
             waiting: Default::default(),
+            asking: Default::default(),
             grants: Default::default(),
             turns: Default::default(),
             preview: OnceCell::new(),
@@ -778,6 +782,14 @@ impl Core {
         Ok(info)
     }
 
+    /// Turns the borrowed card off and forgets it.
+    pub async fn stop_remote(&self) -> Result<()> {
+        if let Some(r) = self.remote_state() {
+            remote::stop(self, &r).await?;
+        }
+        self.disconnect_remote()
+    }
+
     pub fn disconnect_remote(&self) -> Result<()> {
         *self.remote.write() = None;
         self.vault.set(remote::SECRET, None)?;
@@ -830,6 +842,7 @@ impl Core {
                         context: 0,
                         vision: false,
                         gpu: None,
+                        idle: 0.0,
                     },
                     up: false,
                 })
@@ -1307,6 +1320,10 @@ impl Core {
                     need_mb: m.need_mb(),
                     fit: m.fit(&hw),
                     installed: m.installed(&s.models_dir),
+                    waits: m.needs.as_deref().is_some_and(|k| {
+                        !engines::installed(&self.paths, Engine::Text)
+                            .is_some_and(|e| engines::knows(&e, k))
+                    }),
                     model: m.clone(),
                 })
                 .chain(self.remote_model().map(|model| ModelView {
@@ -1314,6 +1331,7 @@ impl Core {
                     need_mb: 0,
                     fit: Fit::Great,
                     installed: true,
+                    waits: false,
                     model,
                 }))
                 .collect(),
@@ -1462,6 +1480,8 @@ impl Core {
             license: "See the model page".into(),
             params: String::new(),
             moe: finds::moe(&p.repo),
+            looped: false,
+            needs: None,
             max_context: 0,
             files,
             image: (p.role == Role::Image).then(checkpoint_defaults),
@@ -1503,6 +1523,8 @@ impl Core {
             license: "See where you got it".into(),
             params: String::new(),
             moe: false,
+            looped: false,
+            needs: None,
             max_context: 0,
             files: vec![ModelFile {
                 repo: "local/file".into(),
@@ -1813,6 +1835,19 @@ impl Core {
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().insert(id.into(), tx);
         rx
+    }
+
+    pub(crate) fn wait_for_reply(&self, id: &str) -> oneshot::Receiver<Vec<String>> {
+        let (tx, rx) = oneshot::channel();
+        self.asking.lock().insert(id.into(), tx);
+        rx
+    }
+
+    /// What the user answered to the questions of a model, in their order. Empty skips them.
+    pub fn reply(&self, id: &str, answers: Vec<String>) {
+        if let Some(tx) = self.asking.lock().remove(id) {
+            let _ = tx.send(answers);
+        }
     }
 
     pub fn answer(&self, id: &str, d: Decision) {

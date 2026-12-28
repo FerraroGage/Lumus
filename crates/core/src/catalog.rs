@@ -144,6 +144,12 @@ pub struct Model {
     /// Mixture-of-experts models stay usable with part of the weights in system memory.
     #[serde(default)]
     pub moe: bool,
+    /// Runs some of its layers several times for each word.
+    #[serde(default)]
+    pub looped: bool,
+    /// A kind of model that the released engine did not know when this list was made.
+    #[serde(default)]
+    pub needs: Option<String>,
     #[serde(default)]
     pub max_context: u32,
     pub files: Vec<ModelFile>,
@@ -341,6 +347,7 @@ pub fn offer<'a>(
         .filter(|m| {
             m.has(role)
                 && !m.custom
+                && m.needs.is_none()
                 && !installed(m)
                 && m.fit(hw) != Fit::No
                 && (m.uncensored || !uncensored)
@@ -362,7 +369,7 @@ pub fn recommend(models: &[Model], hw: &Hardware, uncensored: bool) -> Starter {
     let pick = |role: Role, ok: &dyn Fn(&Model) -> bool| {
         let c: Vec<&Model> = models
             .iter()
-            .filter(|m| !m.custom && m.has(role) && ok(m))
+            .filter(|m| !m.custom && m.needs.is_none() && m.has(role) && ok(m))
             .collect();
         c.iter()
             .find(|m| m.fit(hw) == Fit::Great)

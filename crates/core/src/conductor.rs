@@ -6,7 +6,7 @@ use crate::images::{self, ImageRequest};
 use crate::llm::{self, Delta, Reply};
 use crate::settings::{new_id, EditMode};
 use crate::speech::SpeechRequest;
-use crate::store::{now, save_chat, Chat, Choice, ImageInfo, MediaKind, Message, Part, Plan};
+use crate::store::{now, save_chat, Ask, Chat, Choice, ImageInfo, MediaKind, Message, Part, Plan};
 use crate::tools;
 use crate::{connect, team, Core, Decision, Doing, Event, Route};
 use anyhow::{bail, Result};
@@ -20,6 +20,11 @@ use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 const MAX_STEPS: usize = 60;
+
+const ASK_PROMPT: &str = "\n\nWhen you need to know something from the user before you can help, call the ask_user tool instead of writing the question. When the user wants to be interviewed or asked questions, call ask_user again and again, one to three questions at a time, each building on the last answers, until you know enough. Then sum up what you learned. Do not ask when you can simply answer.";
+
+/// How often a chat model may ask in one answer. Enough for a long interview.
+const MAX_ASKS: usize = 20;
 
 pub const CHAT_PROMPT: &str = "You are the assistant in Lumus, an app that runs AI models on the user's own computer. Answer directly and plainly. Use Markdown when it helps. If you are not sure about something, say so.
 
@@ -337,6 +342,12 @@ pub async fn run(core: Arc<Core>, chat: Chat, given: Option<Plan>, cancel: Cance
             if let Part::Step { status, .. } = &mut t.msg.parts[i] {
                 if status == "running" {
                     *status = "failed".into();
+                    t.sync(i);
+                }
+            }
+            if let Part::Question { status, .. } = &mut t.msg.parts[i] {
+                if status == "waiting" {
+                    *status = "skipped".into();
                     t.sync(i);
                 }
             }
@@ -777,6 +788,78 @@ fn parse_plan(s: &str) -> Option<Plan> {
 }
 
 /// Earlier turns as plain text, with tool work reduced to one line each.
+fn answers(asks: &[Ask]) -> String {
+    asks.iter()
+        .map(|a| {
+            let said = if a.answer.is_empty() {
+                "(no answer, decide yourself)"
+            } else {
+                &a.answer
+            };
+            format!("Question: {}\nAnswer of the user: {said}", a.question)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Shows the questions of a model in the chat and waits for what the user says.
+async fn ask_user(t: &mut Turn, a: &Value, cancel: &CancellationToken) -> Result<String> {
+    // Small models like to leave the list out and send a single question.
+    let one = [a.clone()];
+    let list = a["questions"].as_array().map_or(&one[..], |v| v);
+    let text = |v: &Value| tools::shorten(v.as_str().unwrap_or("").trim(), 600);
+    let asks: Vec<Ask> = list
+        .iter()
+        .map(|q| {
+            let mut options: Vec<String> = vec![];
+            for o in q["options"].as_array().into_iter().flatten().map(text) {
+                if !o.is_empty() && !options.contains(&o) && options.len() < 6 {
+                    options.push(o);
+                }
+            }
+            Ask {
+                question: text(if q.is_string() { q } else { &q["question"] }),
+                options,
+                many: q["many"].as_bool().unwrap_or(false),
+                answer: String::new(),
+            }
+        })
+        .filter(|q| !q.question.is_empty())
+        .take(4)
+        .collect();
+    if asks.is_empty() {
+        bail!("questions is missing");
+    }
+    let id = new_id();
+    let rx = t.core.wait_for_reply(&id);
+    let i = t.push(Part::Question {
+        id,
+        status: "waiting".into(),
+        asks,
+    });
+    t.core
+        .status(&t.chat.id, Doing::Wait, "Waiting for your answer");
+    let said = tokio::select! {
+        _ = cancel.cancelled() => bail!("stopped"),
+        r = rx => r.unwrap_or_default(),
+    };
+    let Part::Question { status, asks, .. } = &mut t.msg.parts[i] else {
+        bail!("not a question")
+    };
+    for (q, s) in asks.iter_mut().zip(said) {
+        q.answer = tools::shorten(s.trim(), 8000);
+    }
+    let any = asks.iter().any(|q| !q.answer.is_empty());
+    *status = if any { "done" } else { "skipped" }.into();
+    let out = if any {
+        answers(asks)
+    } else {
+        "The user skipped the questions. Go on with your best guess and do not ask again.".into()
+    };
+    t.sync(i);
+    Ok(out)
+}
+
 pub(crate) fn for_history(m: &Message) -> String {
     let mut out: Vec<String> = vec![];
     for p in &m.parts {
@@ -796,6 +879,7 @@ pub(crate) fn for_history(m: &Message) -> String {
             Part::Image(i) if i.kind == MediaKind::Audio => out.push("[read this out loud]".into()),
             Part::Image(i) => out.push(format!("[made a {}: {}]", i.kind.word(), i.prompt)),
             Part::Offer { .. } => out.push("[offered to download a model]".into()),
+            Part::Question { asks, .. } => out.push(answers(asks)),
             Part::Attachment { name, kind, .. } => out.push(format!("[attached {kind}: {name}]")),
             _ => {}
         }
@@ -890,8 +974,13 @@ pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken)
         Some(m) if !m.prompt.trim().is_empty() => m.prompt.clone(),
         _ => own_or(&core.settings().chat_prompt, CHAT_PROMPT).to_string(),
     };
+    let mut asks = core.settings().ask_me;
+    let mut rules = system(&core, &rules);
+    if asks {
+        rules.push_str(ASK_PROMPT);
+    }
     let mut body = json!({
-        "messages": history(&t.chat, system(&core, &rules), l.vision, l.context as usize * 6 / 10),
+        "messages": history(&t.chat, rules, l.vision, l.context as usize * 6 / 10),
     });
     if let Some(m) = &own {
         t.msg.model = Some(format!("{} ({})", m.name, l.name));
@@ -900,12 +989,71 @@ pub(crate) async fn answer(t: &mut Turn, hard: bool, cancel: &CancellationToken)
         }
     }
     thinking(&mut body, budget);
-    let r = llm::chat(&core.local, &l, body, cancel, |d| match d {
-        Delta::Text(s) => t.append(false, s),
-        Delta::Thinking(s) => t.append(true, s),
-        _ => {}
-    })
-    .await?;
+    if asks {
+        body["tools"] = json!([tools::ask_spec()]);
+    }
+    let mut round = 0;
+    let r = loop {
+        let before = t.msg.parts.len();
+        let r = llm::chat(&core.local, &l, body.clone(), cancel, |d| match d {
+            Delta::Text(s) => t.append(false, s),
+            Delta::Thinking(s) => t.append(true, s),
+            _ => {}
+        })
+        .await;
+        let r = match r {
+            // Some models were made without tools and refuse a request that has any.
+            Err(e)
+                if asks && round == 0 && !cancel.is_cancelled() && t.msg.parts.len() == before =>
+            {
+                tracing::warn!("asking without tools: {e:#}");
+                asks = false;
+                if let Some(s) = body["messages"][0]["content"].as_str() {
+                    body["messages"][0]["content"] = json!(s.replace(ASK_PROMPT, ""));
+                }
+                body.as_object_mut().map(|b| b.remove("tools"));
+                continue;
+            }
+            r => r?,
+        };
+        if r.calls.is_empty() || !asks {
+            break r;
+        }
+        let calls: Vec<Value> = r
+            .calls
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let args = if serde_json::from_str::<Value>(&c.arguments).is_ok_and(|v| v.is_object()) { c.arguments.clone() } else { "{}".into() };
+                json!({"id": call_id(&c.id, round, i), "type":"function","function":{"name": c.name, "arguments": args}})
+            })
+            .collect();
+        let mut more = vec![json!({"role":"assistant","content": r.text, "tool_calls": calls})];
+        for (i, c) in r.calls.iter().enumerate() {
+            let a = serde_json::from_str::<Value>(&c.arguments).unwrap_or_default();
+            let out = if c.name == "ask_user" {
+                ask_user(t, &a, cancel).await
+            } else {
+                Err(anyhow::anyhow!("There is no tool called {}", c.name))
+            };
+            if cancel.is_cancelled() {
+                bail!("stopped");
+            }
+            let text = out.unwrap_or_else(|e| format!("Error: {e:#}"));
+            more.push(
+                json!({"role":"tool","tool_call_id": call_id(&c.id, round, i), "content": text}),
+            );
+        }
+        if let Some(m) = body["messages"].as_array_mut() {
+            m.extend(more);
+        }
+        round += 1;
+        if round >= MAX_ASKS {
+            body["tool_choice"] = json!("none");
+            asks = false;
+        }
+        core.status(&t.chat.id, Doing::Read, "Reading your answer");
+    };
     if r.cut_off {
         t.push(Part::Error {
             text: "The answer was cut off because the chat has filled the model's memory.".into(),
@@ -959,6 +1107,7 @@ pub(crate) async fn code(
         tools::shorten(&tools::list(&root, "")?, 4000)
     );
 
+    let asks = helper.is_none() && task.is_none() && core.settings().ask_me;
     let ctx = core.settings().context as usize;
     let mut msgs: Vec<Value> = vec![];
     let mut empty = 0;
@@ -990,7 +1139,12 @@ pub(crate) async fn code(
                 "Working"
             },
         );
-        let mut body = json!({"messages": msgs, "tools": tools::specs(&can), "temperature": 0.6});
+        let mut specs = tools::specs(&can);
+        // A helper works for the lead model, which knows what the user wants.
+        if let (true, Some(s)) = (asks, specs.as_array_mut()) {
+            s.push(tools::ask_spec());
+        }
+        let mut body = json!({"messages": msgs, "tools": specs, "temperature": 0.6});
         thinking(&mut body, core.settings().thinking.budget(3072, l.context));
         let mut told = 0;
         let id = t.chat.id.clone();
@@ -1059,6 +1213,7 @@ pub(crate) async fn code(
                 bail!("stopped");
             }
             let out = match serde_json::from_str::<Value>(&c.arguments) {
+                Ok(a) if asks && c.name == "ask_user" => ask_user(t, &a, cancel).await,
                 Ok(a) if a.is_object() => use_tool(t, &root, &c.name, &a, cancel).await,
                 _ if r.cut_off => Err(anyhow::anyhow!("The call was cut off because it was too long. Write the file in smaller pieces.")),
                 _ => Err(anyhow::anyhow!("The arguments were not valid JSON. Try again.")),
@@ -1200,9 +1355,12 @@ pub(crate) async fn approve(
     i: usize,
     cancel: &CancellationToken,
 ) -> Result<Decision> {
-    let Part::Tool { id, .. } = &t.msg.parts[i] else {
+    let Part::Tool { id, name, .. } = &t.msg.parts[i] else {
         bail!("not a tool")
     };
+    if t.core.settings().free.covers(name) {
+        return Ok(Decision::Allow);
+    }
     let rx = t.core.wait_for(id);
     t.tool(i, "waiting", None);
     t.core.status(&t.chat.id, Doing::Wait, "Waiting for you");

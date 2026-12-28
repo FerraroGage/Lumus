@@ -48,7 +48,7 @@ Windows 10 or 11, 64-bit, and 16 GB of memory. A graphics card with 8 GB or more
 
 Everything you make is kept in the Library.
 
-**Models.** The Models page marks each one as running well, running slowly or too big for your PC. There are uncensored versions of several chat models. You can search Hugging Face for any other GGUF model or add a file you already have.
+**Models.** The Models page marks each one as running well, running slowly or too big for your PC. You can sort them by speed, quality, download size, memory, or quality and speed for the size. Quality and speed there are estimates, not tests. There are uncensored versions of several chat models. You can search Hugging Face for any other GGUF model or add a file you already have.
 
 **New models.** The top of the Models page shows popular new models that run on your PC, picked by your chat model with a remark on each. Nothing downloads until you press Get. Nobody has tested them with Lumus.
 
@@ -82,8 +82,9 @@ If a model does not load on both cards, Lumus uses the main one.
 - **Connect** adds your local models to your normal Claude Code, in the terminal or the Claude desktop app. Then ask Claude for what you need, for example "draw a title screen and save it in assets", and it makes pictures, clips, speech and game sounds on your PC and puts them in your project. It opens Lumus when it needs it and never replaces a file that is already there. If you have neither, it opens the installer of Claude Code first.
 - **Choose a folder** starts Claude Code on your local coding model. This only affects the window it opens.
 
-**Remote GPU.** Chat and code with a model that runs on another computer's graphics card, such as one from Google Colab. Press Connect under Remote GPU on the Connectors page and follow the three steps: open [the notebook](https://colab.research.google.com/github/FerraroGage/Lumus/blob/main/remote/Lumus_GPU.ipynb), press play, and paste its link into Lumus. Claude Code uses that model too. Pictures, videos and speech stay on your PC, and if the other computer goes away, your own models answer.
+**Borrow a GPU.** Chat and code with a model that runs on another computer's graphics card. On the Connectors page, press Connect under Remote GPU, open Google Colab from there, press play, copy the link and come back. Lumus connects by itself. Kaggle works too, and any Linux computer with an NVIDIA card. The model is picked to fit the card. Claude Code uses it too. Pictures, videos and speech stay on your PC, and if the other computer goes away, your own models answer.
 
+- It stops after 30 minutes without a question, to save your free hours, or when you press **Stop GPU**. On Kaggle, also press **Stop session** there.
 - Google limits using Colab from other apps, above all on its free plan, and can stop the session or restrict your account. Read [its rules](https://research.google.com/colaboratory/faq.html) first.
 - Colab sessions end by themselves, and each start gives a new link.
 - Have your own Linux computer with an NVIDIA card? Run `python3 remote/lumus_remote.py --model owner/repository/file.gguf` there.
@@ -105,6 +106,10 @@ To make it the assistant, open Settings in the app, press Make Lumus the assista
 Open the downloaded file on the phone and allow your browser to install apps when Android asks. It needs Android 8 or newer, a 64-bit phone and at least 3 GB of memory, or 6 GB for pictures. Videos, connectors and work on project files need the PC.
 
 **Your own models.** On the Models page, press **Make one** to give a model you have a name and a prompt of its own, such as a tutor or an editor. Chat with it from the menu under the message box, or use it from other programs by its name.
+
+**Questions and a queue.** Lumus can ask you things before it starts, with answers to pick from. Write "interview me" for a longer round. While it is answering, you can already write the next messages; they are sent one after another.
+
+**Without asking.** Under this heading in Settings you can let Lumus run commands, open websites, change its own system prompt or do everything without a question. All of it is off at first.
 
 **Dictation.** Press the microphone in the message box, speak, and press it again. The model for it is a 670 MB download, understands 25 European languages and runs on your PC. The recording is not kept.
 

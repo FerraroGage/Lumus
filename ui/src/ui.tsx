@@ -48,8 +48,8 @@ export function Choice<T extends string>({ value, options, onChange, label }: { 
   );
 }
 
-export const Switch = ({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) => (
-  <button type="button" role="switch" aria-checked={on} aria-label={label} class={`switch${on ? " on" : ""}`} onClick={() => onChange(!on)}>
+export const Switch = ({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) => (
+  <button type="button" role="switch" disabled={disabled} aria-checked={on} aria-label={label} class={`switch${on ? " on" : ""}`} onClick={() => onChange(!on)}>
     <span />
   </button>
 );

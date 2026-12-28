@@ -4,7 +4,10 @@ It starts llama.cpp, puts a small server with a private key in front of it, and 
 Cloudflare quick tunnel to that server. Quick tunnels hold back streamed answers and cut
 long silences, so the apps collect an answer in pieces instead of keeping one long request.
 
-    python lumus_remote.py --model unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf
+    python3 lumus_remote.py
+
+It picks a model that fits the card, or takes the one you name with --model. After half an
+hour without a question it stops, so a borrowed card does not use up its hours for nothing.
 
 Needs Linux, Python 3.9 or newer and nothing else.
 """
@@ -19,6 +22,12 @@ MOST_JOBS = 16
 # A phone stops asking while its screen is off, so an answer carries on for a while.
 FORGOTTEN = 300
 KEPT = 1800
+# From how much graphics memory on, in GB: name, model, picture reader. The first that fits is used.
+FITS = [
+    (22, "Qwen3.8 27B", "unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_M.gguf", "unsloth/Qwen3.8-27B-GGUF/mmproj-F16.gguf"),
+    (10, "Qwen3.5 9B", "unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf", "unsloth/Qwen3.5-9B-GGUF/mmproj-F16.gguf"),
+    (0, "Qwen3.5 4B", "unsloth/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf", "unsloth/Qwen3.5-4B-GGUF/mmproj-F16.gguf"),
+]
 
 
 def say(*a):
@@ -99,10 +108,12 @@ class Desk:
     def __init__(self, upstream, upstream_key, info):
         self.upstream, self.upstream_key, self.info = upstream, upstream_key, info
         self.jobs, self.lock = {}, threading.Lock()
+        self.used, self.stop = time.time(), threading.Event()
 
     def start(self, id, path, body):
         """Starting the same id twice is one job, so an app can safely try again."""
         self.tidy()
+        self.used = time.time()
         with self.lock:
             if id in self.jobs:
                 return True
@@ -120,6 +131,13 @@ class Desk:
                     j.stop()
                 elif j.done and idle > KEPT:
                     del self.jobs[id]
+
+    def idle(self):
+        """Seconds since the last question was asked or answered."""
+        with self.lock:
+            if any(not j.done for j in self.jobs.values()):
+                self.used = time.time()
+        return time.time() - self.used
 
     def find(self, id):
         with self.lock:
@@ -187,6 +205,10 @@ def serve(desk, key, port=0):
         def do_POST(self):
             if not self.allowed():
                 return
+            if self.path == "/lumus/stop":
+                self.close_connection = True
+                self.answer(200, {})
+                return desk.stop.set()
             size = self.headers.get("Content-Length", "")
             if not size.isdigit() or int(size) > MOST_BODY:
                 self.close_connection = True
@@ -326,11 +348,32 @@ def engine():
 
 
 def card():
+    """Name of the graphics card and the memory of all cards together, in GB."""
     try:
-        o = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, timeout=30)
-        return o.stdout.strip().splitlines()[0].strip() if o.returncode == 0 and o.stdout.strip() else None
+        o = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30)
+        rows = [l.rsplit(",", 1) for l in o.stdout.strip().splitlines() if "," in l]
+        if o.returncode or not rows:
+            return None, 0
+        return rows[0][0].strip(), sum(int(m) for _, m in rows if m.strip().isdigit()) / 1024
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return None, 0
+
+
+def pick(memory):
+    return next(f[1:] for f in FITS if memory >= f[0])
+
+
+def give_back():
+    """Ends the session at Colab, so its graphics card is free again."""
+    if "google.colab" in sys.modules:
+        try:
+            from google.colab import runtime
+            say("Giving the graphics card back to Colab.")
+            runtime.unassign()
+        except Exception as e:
+            say(f"Close this session yourself, under Runtime, Disconnect and delete runtime ({e}).")
+    elif os.environ.get("KAGGLE_KERNEL_RUN_TYPE"):
+        say("Press Stop session in Kaggle too. Until then it goes on counting your hours.")
 
 
 def free_port():
@@ -391,13 +434,20 @@ def link(url, key):
     return "lumus://connect?" + urllib.parse.urlencode({"url": url, "key": key})
 
 
+# A notebook may forbid the newer way to copy, so the old one goes first.
+COPY = ("const t=document.createElement('textarea');t.value=this.dataset.l;document.body.append(t);t.select();"
+        "let ok=document.execCommand('copy');t.remove();"
+        "const done=()=>this.textContent='Copied. Now go back to Lumus.';"
+        "ok?done():navigator.clipboard.writeText(this.dataset.l).then(done,()=>this.textContent='Copy the line above instead')")
+
+
 def show(l, info):
     say("\n" + "=" * 60 + f"\n{info['model']} is ready on {info['gpu'] or 'the processor'}.\n\nYour private link, for Lumus on your PC and your phone:\n\n{l}\n")
     say("Anyone with this link can use this machine. It stops working when this stops.\n" + "=" * 60)
     if "google.colab" in sys.modules or "ipykernel" in sys.modules:
         try:
             from IPython.display import HTML, display
-            display(HTML(f'<button data-l="{html.escape(l)}" style="font-size:16px;padding:10px 18px" onclick="navigator.clipboard.writeText(this.dataset.l);this.textContent=\'Copied\'">Copy the link</button>'))
+            display(HTML(f'<button data-l="{html.escape(l)}" style="font-size:16px;padding:10px 18px" onclick="{COPY}">Copy the link</button>'))
             subprocess.run([sys.executable, "-m", "pip", "install", "-q", "segno"], check=True)
             import segno
             say("Or scan this with your phone's camera:")
@@ -408,18 +458,22 @@ def show(l, info):
 
 def main(argv=None):
     a = argparse.ArgumentParser()
-    a.add_argument("--model", required=True, help="owner/repository/file.gguf on Hugging Face, or a file on this machine")
+    a.add_argument("--model", default="", help="owner/repository/file.gguf on Hugging Face, or a file on this machine. Without it, one that fits is picked")
     a.add_argument("--vision", default="", help="the file that lets it see pictures, in the same way")
     a.add_argument("--name", default="")
     a.add_argument("--context", type=int, default=32768)
+    a.add_argument("--idle", type=float, default=30, help="stop after this many minutes without a question, 0 for never")
     a.add_argument("--cpu", action="store_true", help="run without a graphics card")
     a.add_argument("--engine", help="path of an existing llama-server")
     a.add_argument("--no-tunnel", action="store_true", help="only reachable from this machine")
     a = a.parse_args(argv)
 
-    gpu = card()
+    gpu, memory = card()
     if not gpu and not a.cpu:
-        sys.exit("This machine has no graphics card turned on. In Colab, open Runtime, Change runtime type, choose T4 GPU, save, and run this again.")
+        sys.exit("This machine has no graphics card turned on. In Colab, open Runtime, Change runtime type, choose T4 GPU, save, and run this again. In Kaggle, choose GPU T4 x2 under Settings, Accelerator.")
+    if not a.model:
+        a.name, a.model, a.vision = pick(memory)
+        say(f"{a.name} fits this machine.")
 
     def get(m, what):
         if not m or os.path.isfile(m):
@@ -435,8 +489,8 @@ def main(argv=None):
     model, vision = get(a.model, "Model"), get(a.vision, "Picture reader")
     name = a.name or os.path.basename(model).rsplit(".", 1)[0]
     p, port, inner = start_model(exe, model, vision, a.context, a.cpu)
-    info = {"app": "lumus-remote", "version": 1, "model": name, "context": a.context, "vision": bool(vision), "gpu": gpu}
-    key, t = secrets.token_hex(32), None
+    info = {"app": "lumus-remote", "version": 1, "model": name, "context": a.context, "vision": bool(vision), "gpu": gpu, "idle": a.idle}
+    key, t, over = secrets.token_hex(32), None, False
     desk = Desk(port, inner, info)
     s = serve(desk, key)
     try:
@@ -444,10 +498,16 @@ def main(argv=None):
         if not a.no_tunnel:
             t, url = open_tunnel(s.server_address[1])
         show(link(url, key), info)
+        if a.idle:
+            say(f"It stops by itself after {a.idle:g} minutes without a question.")
         while p.poll() is None and (t is None or t.poll() is None):
             desk.tidy()
-            time.sleep(5)
-        say("The model stopped." if p.poll() is not None else "The tunnel closed.", "Run this again for a new link.")
+            if desk.stop.wait(min(5, a.idle * 60 or 5)) or (a.idle and desk.idle() > a.idle * 60):
+                over = True
+                say("Stopped from Lumus." if desk.stop.is_set() else f"Nobody asked anything for {a.idle:g} minutes, so it stopped.", "Run this again for a new link.")
+                break
+        else:
+            say("The model stopped." if p.poll() is not None else "The tunnel closed.", "Run this again for a new link.")
     except KeyboardInterrupt:
         say("Stopped.")
     finally:
@@ -455,6 +515,8 @@ def main(argv=None):
         for x in (t, p):
             if x:
                 x.kill()
+    if over:
+        give_back()
 
 
 if __name__ == "__main__":

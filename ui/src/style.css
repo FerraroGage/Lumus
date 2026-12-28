@@ -245,6 +245,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14p
 .crew label { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 3px; }
 .crew span { font-size: 14px; color: var(--muted); flex: 1; padding-bottom: 9px; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 8px; }
+.sort { display: flex; align-items: center; gap: 8px; white-space: nowrap; } .sort select { width: auto; }
 .toggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
 .models { border-top: 1px solid var(--line); margin-top: 12px; }
 .model { display: grid; grid-template-columns: minmax(0, 1fr) 150px 120px; gap: 6px 18px; align-items: center; padding: 14px 2px; border-bottom: 1px solid var(--line); }
@@ -419,3 +420,7 @@ dialog.out { animation: away .14s ease-in forwards; } dialog.out::backdrop { opa
 .own-models .model-act { flex-wrap: wrap; justify-content: flex-end; } .own-form { display: grid; gap: 14px; } .own-form label { display: grid; gap: 6px; font-size: 14px; } .own-form textarea { resize: vertical; }
 .mic { display: inline-flex; } .mic.on button { color: var(--on-clay); background: var(--clay); animation: glow 1.4s ease-in-out infinite alternate; } .mic.busy { opacity: .5; }
 .own-models .model-act { grid-column: 2 / -1; gap: 6px; } .own-form footer { display: flex; gap: 8px; justify-content: flex-end; }
+.command { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.question { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 14px 16px; display: grid; gap: 16px; } .question fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 9px; min-width: 0; } .question legend { font-weight: 500; padding: 0; margin-bottom: 9px; } .question small { color: var(--muted); font-weight: 400; } .question .picks { display: flex; flex-wrap: wrap; gap: 7px; } .question .btn.small { white-space: normal; text-align: left; } .question .picks .on { border-color: var(--text); background: var(--text); color: var(--bg); } .question .acts { display: flex; gap: 7px; margin: 0; }
+.asked { margin: 0; padding-left: 14px; border-left: 2px solid var(--line-2); } .asked dt { color: var(--muted); font-size: 14px; } .asked dd { margin: 0 0 9px; } .asked dd:last-child { margin: 0; }
+.queue { margin: 0 6px 8px; font-size: 14px; } .queue p { color: var(--muted); display: flex; align-items: center; gap: 10px; margin: 0 0 4px; } .queue ol { list-style: none; margin: 0; padding: 0; max-height: 132px; overflow: auto; } .queue li { display: flex; align-items: center; gap: 6px; } .queue li > button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 0; } .queue li > button:first-child:hover { text-decoration: underline; }

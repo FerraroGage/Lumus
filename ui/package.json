@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:mobile": "tsc --noEmit && vite build --config vite.mobile.config.ts",
-    "test": "node --test tests/"
+    "test": "node --test \"tests/*.test.ts\""
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^5.3.1",

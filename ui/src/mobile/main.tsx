@@ -1,4 +1,4 @@
-import { NOTEBOOK } from "../notebook";
+import { KAGGLE, NOTEBOOK } from "../notebook";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { batch, computed, effect, signal } from "@preact/signals";
@@ -6,8 +6,9 @@ import "../style.css";
 import "./mobile.css";
 import { Icon, Mark, type IconName } from "../icons";
 import { render as markdown } from "../markdown";
-import { cancel, follow, info, messages, parseLink, Refused, start, type Said } from "./client";
+import { cancel, follow, halt, info, messages, parseLink, Refused, start, type Said } from "./client";
 import * as hub from "./hub";
+import * as rank from "../rank";
 import * as local from "./local";
 import * as profiles from "./profiles";
 import { chats as load, drop, keep, newId, save, saved, type Chat } from "./store";
@@ -224,6 +225,19 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
     }
     setWait(false);
   };
+  // The link was copied in the browser, so it is there when this page is looked at again.
+  useEffect(() => {
+    let tried = window.LumusPhone?.paste() ?? "";
+    const back = () => {
+      const t = document.hasFocus() ? window.LumusPhone?.paste() ?? "" : "";
+      if (!t || t === tried) return;
+      tried = t;
+      setText(t);
+      void go(t);
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, []);
   const paste = () => {
     const t = window.LumusPhone?.paste() ?? "";
     if (!t) return setErr("There is no Lumus link on the clipboard. Press Copy the link in the notebook first.");
@@ -236,17 +250,18 @@ function Connect({ given, onDone }: { given: string; onDone?: () => void }) {
       <h1>Connect a GPU</h1>
       <p>Lumus can also chat with a bigger model that runs on a borrowed graphics card, such as one from Google Colab.</p>
       <ol>
-        <li>Open <a href={NOTEBOOK}>the Lumus notebook</a>, here or on a computer.</li>
-        <li>Pick a model, press play and wait for the link.</li>
-        <li>Copy the link and come back here.</li>
+        <li>Open Google Colab and sign in.</li>
+        <li>Press the play button and wait a few minutes.</li>
+        <li>Press Copy the link and come back. Lumus connects by itself.</li>
       </ol>
-      {window.LumusPhone && <button type="button" class="btn primary big" disabled={wait} onClick={paste}>{wait ? "Connecting" : "Paste link"}</button>}
+      <a class="btn primary big" href={NOTEBOOK}>Open Google Colab</a>
+      {window.LumusPhone && <button type="button" class="btn" disabled={wait} onClick={paste}>{wait ? "Connecting" : "Paste link"}</button>}
       <form onSubmit={(e) => { e.preventDefault(); void go(text); }}>
         <input aria-label="Link" placeholder="lumus://connect?..." autocomplete="off" autocapitalize="off" spellcheck={false} value={text} onInput={(e) => setText(e.currentTarget.value)} />
         <button type="submit" class="btn" disabled={wait || !text.trim()}>Connect</button>
       </form>
       {err && <p class="err" role="alert">{err}</p>}
-      <p class="hint">What you type goes to that computer through a Cloudflare tunnel. Google limits using Colab from other apps, above all on its free plan, and can stop it or restrict your account. <a href="https://research.google.com/colaboratory/faq.html">Read the rules</a> first.</p>
+      <p class="hint">It stops after 30 minutes without a question, to save your free hours. <a href={KAGGLE}>Kaggle</a> works too: there, first choose GPU T4 x2 and turn on Internet under Settings. What you type goes to that computer through a Cloudflare tunnel. Google limits using Colab from other apps, above all on its free plan, and can stop it or restrict your account. <a href="https://research.google.com/colaboratory/faq.html">Read the rules</a> first.</p>
       {onDone && <button type="button" class="btn quiet" onClick={onDone}>Cancel</button>}
     </div>
   );
@@ -329,6 +344,26 @@ const Page = ({ title, children }: { title: string; children: preact.ComponentCh
 
 const CHIPS: Record<local.Chip, string> = { processor: "processor", graphics: "graphics chip", ai: "AI chip" };
 const hunting = signal(false);
+/** How the lists of models are sorted. */
+const order = signal<rank.Order>(((o) => (o && o in rank.ORDERS && o !== "downloads" ? o as rank.Order : "best"))(localStorage.getItem("order")));
+const HERE: rank.Order[] = ["best", "speed", "quality", "both", "dense", "light", "size", "memory"];
+const THERE: rank.Order[] = ["downloads", "speed", "quality", "both", "dense", "light", "size"];
+const Sort = ({ value, all, onChange }: { value: rank.Order; all: rank.Order[]; onChange: (o: rank.Order) => void }) => (
+  <label class="field"><b>Sort by</b>
+    <select value={value} onChange={(e) => onChange(e.currentTarget.value as rank.Order)}>{all.map((o) => <option key={o} value={o}>{rank.ORDERS[o].name}</option>)}</select>
+    {value !== "best" && <small class="hint">{rank.ORDERS[value].about}{value === "size" || value === "memory" || value === "downloads" ? "" : ` ${rank.ESTIMATED}`}</small>}
+  </label>
+);
+const traits = (m: local.Model): rank.Traits => ({
+  kind: m.job === "chat" ? 0 : 1, size: local.size(m), params: rank.billions(m.name) ?? rank.billions(m.files[0].path), quality: m.quality, speed: m.job === "chat" ? local.speeds.value[m.id] : undefined,
+  steps: m.steps, uncensored: hub.uncensored(m.id), fit: local.fit(m, local.specs!), memory: m.least,
+});
+/** The guesses that a list was sorted by. */
+function Guess({ t, all }: { t: rank.Traits; all: rank.Traits[] }) {
+  const q = rank.quality(t), rate = rank.pace(all), s = !t.speed && t.kind === 0 && rate ? rank.speed(t, rate) : null;
+  const text = [q !== null && `quality about ${q} of 100`, s && `about ${s < 10 ? s.toFixed(1) : Math.round(s)} words a second`].filter(Boolean).join(", ");
+  return text ? <small>{`Estimate: ${text}`}</small> : null;
+}
 /** Whether the search looks for models that refuse less. */
 const free = signal(localStorage.getItem("uncensored") === "1");
 /** The model that is being timed, and how far that is. */
@@ -357,6 +392,7 @@ function Hunt() {
   const [asked, setAsked] = useState("");
   const [list, setList] = useState<hub.Hit[]>([]);
   const [only, setOnly] = useState<"quick" | "all" | "sees">("quick");
+  const [by, setBy] = useState<rank.Order>("downloads");
   const [shown, setShown] = useState(20);
   const [wait, setWait] = useState(true);
   const [err, setErr] = useState("");
@@ -399,7 +435,9 @@ function Hunt() {
     else { if (text.trim()) setOnly("all"); void look(text); }
   };
   useEffect(() => { void look(""); return () => stop.current?.abort(); }, []);
-  const fits = list.filter((h) => (only === "quick" ? h.size !== null && h.size <= hub.QUICK : only === "sees" ? h.sees : true));
+  const trait = (h: hub.Hit): rank.Traits => ({ kind: 0, size: null, params: h.size, uncensored: h.free, downloads: h.loads });
+  const timed = local.mine.value.map(traits);
+  const fits = rank.sort(list.filter((h) => (only === "quick" ? h.size !== null && h.size <= hub.QUICK : only === "sees" ? h.sees : true)), by, trait);
   return (
     <div class="talk-phone over" role="dialog" aria-label="Find a model">
       <header class="top"><Button icon="x" label="Close" onClick={() => (hunting.value = false)} /><div><b>Find a model</b></div><span class="round" /></header>
@@ -422,9 +460,10 @@ function Hunt() {
         ) : (
           <>
             <div class="ways">{([["quick", "Quick ones"], ["all", "All"], ["sees", "See pictures"]] as const).map(([k, t]) => <button type="button" class={`btn small${only === k ? " primary" : ""}`} aria-pressed={only === k} key={k} onClick={() => { setOnly(k); setShown(20); }}>{t}</button>)}</div>
+            <Sort value={by} all={THERE} onChange={(o) => { setBy(o); setShown(20); }} />
             {fits.slice(0, shown).map((h) => (
               <article class="model-phone model-found" key={h.repo}>
-                <div><b>{h.name}</b><small>{hub.about(h)}</small></div>
+                <div><b>{h.name}</b><small>{hub.about(h)}</small>{by !== "downloads" && by !== "size" && <Guess t={trait(h)} all={timed} />}</div>
                 <button type="button" class="btn small" aria-label={`Open ${h.name}`} onClick={() => void open(h.repo)}>Open</button>
               </article>
             ))}
@@ -449,6 +488,8 @@ function Card({ m }: { m: local.Model }) {
       <p>{m.text}</p>
       <small>{m.maker}, {local.gb(local.size(m))}, {m.license}{m.sees ? ", sees pictures" : ""}{hub.uncensored(m.id) ? ", uncensored" : ""}</small>
       {have && ran && <small>Last time on the {CHIPS[ran.chip]}, first word after {ran.wait} s</small>}
+      {order.value !== "best" && order.value !== "size" && order.value !== "memory" && <Guess t={traits(m)} all={local.mine.value.map(traits)} />}
+      {order.value === "memory" && <small>Needs a phone with {m.least} GB of memory, better {m.well} GB</small>}
       <Progress m={m} />
       <div class="ways">
         {have && (used ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => local.choose(m.job, m.id)}>Use</button>)}
@@ -464,14 +505,19 @@ function Card({ m }: { m: local.Model }) {
 }
 
 function Models() {
-  const list = (f: (m: local.Model) => boolean | undefined) => local.all.value.filter(f).map((m) => <Card key={m.id} m={m} />);
+  const list = (f: (m: local.Model) => boolean | undefined) => rank.sort(local.all.value.filter(f), order.value, traits).map((m) => <Card key={m.id} m={m} />);
   const far = conn.value;
   return (
     <Page title="Models">
       <Device />
-      <h2>Quick chat models</h2>{list((m) => m.job === "chat" && m.quick)}
-      <h2>Slower chat models</h2>{list((m) => m.job === "chat" && !m.quick && !m.own)}
-      <h2>From Hugging Face</h2>{list((m) => m.own)}
+      <Sort value={order.value} all={HERE} onChange={(o) => { order.value = o; localStorage.setItem("order", o); }} />
+      {order.value === "best" ? (
+        <>
+          <h2>Quick chat models</h2>{list((m) => m.job === "chat" && m.quick)}
+          <h2>Slower chat models</h2>{list((m) => m.job === "chat" && !m.quick && !m.own)}
+          <h2>From Hugging Face</h2>{list((m) => m.own)}
+        </>
+      ) : <><h2>Chat models</h2>{list((m) => m.job === "chat")}<h2>From Hugging Face</h2></>}
       <p>Search for more, or paste the link of a model.</p>
       <div class="ways"><button type="button" class="btn small" onClick={() => (hunting.value = true)}>Find a model</button></div>
       <h2>Pictures</h2>{list((m) => m.job === "picture")}
@@ -484,6 +530,7 @@ function Models() {
             <div class="ways">
               {who.value?.far ? <span class="used"><Icon name="check" />In use</span> : <button type="button" class="btn small" onClick={() => local.choose("chat", "far")}>Use</button>}
               <button type="button" class="btn small" onClick={() => (linking.value = "")}>New link</button>
+              {up.value === "yes" && <button type="button" class="btn small" onClick={() => void halt(far.link).then(() => { save(null); conn.value = null; tell("The GPU is off."); }, () => tell("The GPU did not confirm that it stopped. Stop it in the notebook."))}>Stop GPU</button>}
               <button type="button" class="btn small quiet" onClick={() => { save(null); conn.value = null; }}>Disconnect</button>
             </div>
           </>

@@ -1,3 +1,4 @@
+import { billions } from "../rank";
 import { MODELS, ramOf, specs, type File, type Model } from "./local";
 
 /** Chat models on Hugging Face in the one kind of file that runs on a phone, .litertlm. */
@@ -48,11 +49,6 @@ export function made(path: string): "ai" | "any" | "no" {
   return !pixel ? "any" : pixel === mine() ? "ai" : "no";
 }
 
-/** Billions of parameters, going by the name. */
-export function billions(name: string): number | null {
-  const m = [...name.matchAll(/(?:^|[-_ .]|(?<=-)e)(\d+(?:\.\d+)?)(b|m)(?=$|[-_ .])/gi)][0];
-  return m ? (m[2].toLowerCase() === "m" ? +m[1] / 1000 : +m[1]) : null;
-}
 const sees = (name: string, tag?: string) => /(?:^|[-_])(?:vl|vlm|vision)(?=$|[-_.])|gemma-?(?:3n|4)|smolvlm|minicpm-v/i.test(name) || tag === "image-text-to-text";
 const tidy = (name: string) => name.replace(/[-_]?litert(?:[-_]?lm)?$/i, "").replace(/[-_]/g, " ").trim();
 

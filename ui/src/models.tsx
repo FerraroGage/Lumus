@@ -6,6 +6,7 @@ import { count, gb, left, size } from "./format";
 import { Working } from "./doing";
 import { Icon } from "./icons";
 import { OwnModels } from "./own";
+import * as rank from "./rank";
 import { Button, Choice, confirm, Dialog, IconButton, Meter, Switch } from "./ui";
 import type { Download, Find, HubFile, HubRepo, Model, Picks, Role } from "./types";
 
@@ -15,6 +16,20 @@ const JOB: Record<Role, keyof Picks> = { chat: "conductor", code: "coder", image
 const isText = (r: Role) => r === "chat" || r === "code";
 const tab = signal<"all" | "mine" | "more" | Role>("all");
 const uncensoredOnly = signal(false);
+const order = signal<rank.Order>(((o) => (o && o in rank.ORDERS ? o as rank.Order : "best"))(localStorage.getItem("lumus.order")));
+const KINDS: Role[] = ["chat", "code", "image", "video", "speech", "listen", "embed"];
+const traits = (m: Model): rank.Traits => ({
+  // Chat and coding models are the same kind.
+  kind: Math.max(1, Math.min(...m.roles.map((r) => KINDS.indexOf(r)))), size: m.size, params: rank.billions(m.params) ?? rank.billions(m.name),
+  steps: m.image?.steps, moe: m.moe, looped: m.looped, uncensored: m.uncensored, fit: m.fit, memory: m.needMb,
+});
+/** What the list is sorted by, where it is not on the row anyway. */
+function sortedBy(m: Model): string | null {
+  if (order.value === "best" || order.value === "size") return null;
+  if (order.value === "memory") return `Needs about ${gb(m.needMb)} of memory`;
+  const q = rank.quality(traits(m));
+  return q === null ? null : `Quality about ${q} of 100`;
+}
 
 export function Progress({ d }: { d: Download }) {
   const go = (action: string) => void act("download_action", { id: d.id, action });
@@ -77,11 +92,13 @@ function Row({ m }: { m: Model }) {
       <div class="model-main">
         <h3>{m.name}{m.uncensored && <em>Uncensored</em>}</h3>
         <p>{m.summary}</p>
-        <p class="facts"><span>{m.maker}</span>{m.params && <span>{m.params}</span>}<span>{m.roles.map((r) => ROLE[r]).join(", ")}</span>{m.files.some((f) => f.kind === "vision") && <span>Sees pictures</span>}<span>{m.license}</span></p>
+        {m.waits && <p class="warn">The engine cannot run this kind of model yet. Once it can, an engine update unlocks it here.</p>}
+        <p class="facts"><span>{m.maker}</span>{m.params && <span>{m.params}</span>}<span>{m.roles.map((r) => ROLE[r]).join(", ")}</span>{m.files.some((f) => f.kind === "vision") && <span>Sees pictures</span>}<span>{m.license}</span>{sortedBy(m) && <span>{sortedBy(m)}</span>}</p>
       </div>
       <div class={`fit ${m.fit}`}><span class="lamp" />{FIT[m.fit]}<small>{size(m.size)}</small></div>
       <div class="model-act">
         {m.installed ? <><span class="have-it"><Icon name="check" size={15} />Installed</span><IconButton icon="trash" label={`Remove ${m.name}`} onClick={remove} /></>
+          : m.waits ? !downloadOf("engine-text") && <Button small onClick={() => void act("download_engine", { engine: "text" })}>Update engine</Button>
           : !working && <Button small icon="down" kind={m.fit === "great" ? "primary" : "plain"} disabled={m.fit === "no"} title={m.fit === "no" ? `Needs about ${gb(m.needMb)} of memory` : undefined} onClick={() => void act("download", { ids: [m.id] })}>Get</Button>}
       </div>
       {working && <Progress d={d} />}
@@ -228,19 +245,31 @@ function Finds() {
   );
 }
 
+/** Models that go over some of their layers several times. */
+function Looped() {
+  const list = models.value.filter((m) => m.looped && !m.installed);
+  if (!list.length) return null;
+  return (
+    <section class="finds" aria-label="Looped models">
+      <header><h2>Looped models</h2><p>They run some of their layers several times for each word. That gives better answers for their size and takes longer.</p></header>
+      <ul class="models">{list.map((m) => <Row key={m.id} m={m} />)}</ul>
+    </section>
+  );
+}
+
 export function ModelsPage() {
   const o = overview.value!;
   const [hub, setHub] = useState(false);
   const [file, setFile] = useState<string | null>(null);
   const t = tab.value;
   const cards = o.hardware.gpus.filter((g) => g.vramMb >= 2048);
-  const order = { great: 0, slow: 1, no: 2 };
-  const list = models.value
+  const fits = { great: 0, slow: 1, no: 2 };
+  const list = rank.sort(models.value
     .filter((m) => m.id !== "remote")
-    .filter((m) => (t === "all" ? true : t === "mine" ? m.installed || !!downloadOf(m.id) : t === "more" ? m.roles.some((r) => r === "listen" || r === "embed") : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
+    .filter((m) => (t === "all" ? !m.looped || m.installed : t === "mine" ? m.installed || !!downloadOf(m.id) : t === "more" ? m.roles.some((r) => r === "listen" || r === "embed") : m.roles.includes(t)) && (!uncensoredOnly.value || m.uncensored))
     .map((m, i) => ({ m, i }))
-    .sort((a, b) => order[a.m.fit] - order[b.m.fit] || a.i - b.i)
-    .map((x) => x.m);
+    .sort((a, b) => fits[a.m.fit] - fits[b.m.fit] || a.i - b.i)
+    .map((x) => x.m), order.value, traits);
   const engines = downloads.value.filter((d) => d.id.startsWith("engine-") && d.status !== "done");
   const pick = async () => {
     const p = (await open({ title: "Choose a model file", filters: [{ name: "Model files", extensions: ["gguf", "safetensors", "ckpt"] }] })) as string | null;
@@ -261,12 +290,15 @@ export function ModelsPage() {
       <OwnModels />
       <BetterVideo />
       <Finds />
+      <Looped />
       {engines.map((d) => <div class="engine-dl"><b>{d.name}</b><Progress d={d} /></div>)}
       <div class="filters">
         <Choice label="Show" value={t} onChange={(v) => (tab.value = v)} options={[{ value: "all", label: "All" }, { value: "chat", label: "Chat" }, { value: "code", label: "Coding" }, { value: "image", label: "Pictures" }, { value: "video", label: "Video" }, { value: "speech", label: "Voice" }, { value: "more", label: "Other" }, { value: "mine", label: "On this PC" }]} />
         <label class="toggle"><Switch label="Uncensored only" on={uncensoredOnly.value} onChange={(v) => (uncensoredOnly.value = v)} />Uncensored only</label>
+        <label class="sort">Sort by<select value={order.value} onChange={(e) => { order.value = e.currentTarget.value as rank.Order; localStorage.setItem("lumus.order", order.value); }}>{(["best", "speed", "quality", "both", "dense", "light", "size", "memory"] as rank.Order[]).map((k) => <option key={k} value={k}>{rank.ORDERS[k].name}</option>)}</select></label>
       </div>
       {uncensoredOnly.value && <p class="hint">These answer things most models refuse. They can also be wrong or offensive with full confidence, so use your own judgment.</p>}
+      {order.value !== "best" && <p class="hint">{rank.ORDERS[order.value].about}{order.value !== "size" && order.value !== "memory" && " Quality and speed are estimates from the size and kind of each model, not tests."}</p>}
       <ul class="models">{list.map((m) => <Row key={m.id} m={m} />)}</ul>
       {list.length === 0 && <p class="none">{t === "mine" ? "Nothing downloaded yet." : "No model matches."}</p>}
       {hub && <HubDialog onClose={() => setHub(false)} />}

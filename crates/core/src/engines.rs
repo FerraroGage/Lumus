@@ -244,6 +244,32 @@ pub fn installed(paths: &Paths, engine: Engine) -> Option<Installed> {
     i.exe.is_file().then_some(i)
 }
 
+/// Whether an engine can run this kind of model. The names of all kinds are inside its library.
+pub fn knows(i: &Installed, kind: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static SEEN: Mutex<Option<HashMap<(PathBuf, String), bool>>> = Mutex::new(None);
+    let key = (i.exe.clone(), kind.to_string());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = seen.get_or_insert_with(HashMap::new);
+    if let Some(k) = seen.get(&key) {
+        return *k;
+    }
+    let name = [b"\0", kind.as_bytes(), b"\0"].concat();
+    let known = i
+        .exe
+        .parent()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().contains("llama"))
+        .filter_map(|f| std::fs::read(f.path()).ok())
+        .any(|b| b.windows(name.len()).any(|w| w == name));
+    seen.insert(key, known);
+    known
+}
+
 pub async fn install(
     http: &reqwest::Client,
     paths: &Paths,

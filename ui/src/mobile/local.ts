@@ -15,6 +15,8 @@ export interface Model {
   well: number; least: number;
   sees?: boolean; thinks?: boolean; graphics?: boolean; coder?: boolean;
   filling?: number; steps?: number;
+  /** From 1 to 99, where the size of the model says nothing. */
+  quality?: number;
   /** Small or made for speed. */
   quick?: boolean;
   /** Only for the AI chip of a phone, and of which. */
@@ -109,7 +111,7 @@ export const MODELS: Model[] = [
     files: [file("Qwen3.5-0.8B-VL_int8.litertlm", "litert-community/Qwen3.5-0.8B", "c35e1d1b0a855f085b3ddd970061b0a409293c47", "Qwen3.5-0.8B-VL_int8.litertlm", 1303724032, "7413f51eafb82e7cf0b707fa506eddfc76c10433b26fa8f0dc2f051970d2feb5")],
   },
   {
-    id: "sdxs", name: "SDXS DreamShaper", maker: "IDKiro", job: "picture", license: "OpenRAIL++", well: 8, least: 6, filling: 49407, steps: 1,
+    id: "sdxs", name: "SDXS DreamShaper", maker: "IDKiro", job: "picture", license: "OpenRAIL++", well: 8, least: 6, filling: 49407, steps: 1, quality: 40,
     text: "The quick one. Draws in a single step.",
     files: [
       file("sdxs-text.onnx", TINY.repo, TINY.at, "text_encoder/model.onnx", 246307621, "fc1e701fcb8b2c880a9944381b22ad997297a5b63e1bf5cbe64b4ffe744615ca"),
@@ -118,7 +120,7 @@ export const MODELS: Model[] = [
     ],
   },
   {
-    id: "sd-turbo", name: "SD Turbo", maker: "Stability AI", job: "picture", license: "Stability community licence", well: 8, least: 6, filling: 0, steps: 3,
+    id: "sd-turbo", name: "SD Turbo", maker: "Stability AI", job: "picture", license: "Stability community licence", well: 8, least: 6, filling: 0, steps: 3, quality: 50,
     text: "More natural light and shapes, in three steps. Takes several times as long.",
     files: [
       file("sd-turbo-text.onnx", "Younicorn/sd-turbo-ONNX", "3b71040a97eafd002705827e5b191a239a292970", "onnx/text_encoder_q8.onnx", 342318320, "701c57714bc56de485d9bc662349865c0f75928bfa62101501a8fc84a9171817"),

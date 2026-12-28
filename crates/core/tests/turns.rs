@@ -719,11 +719,55 @@ async fn rewrites_its_own_prompt_only_when_allowed_and_agreed() {
     w.finish(&c, Decision::Allow).await;
     assert!(w.core.settings().chat_prompt.contains("pirate"));
 
+    // The user can also let it do this without a question. Other things are still asked.
+    let mut s = w.core.settings();
+    s.chat_prompt = String::new();
+    s.free.prompt = true;
+    assert!(!s.free.covers("run_command") && !s.free.covers("download"));
+    w.core.set_settings(s).await.unwrap();
+    let c = w.send(ask);
+    let (_, asked) = w.finish(&c, Decision::Deny).await;
+    assert_eq!(asked, 0);
+    assert!(w.core.settings().chat_prompt.contains("pirate"));
+
     // Saving the built-in text means "use the built-in one".
     let mut s = w.core.settings();
     s.chat_prompt = w.core.overview().chat_prompt.into();
     w.core.set_settings(s).await.unwrap();
     assert_eq!(w.core.settings().chat_prompt, "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn asks_the_user_and_goes_on_with_the_answers() {
+    let mut w = world().await;
+    let c = w.send("Interview me about colours");
+    let mut n = 0;
+    let m = loop {
+        match w.rx.recv().await.unwrap() {
+            Event::Part {
+                part: Part::Question { id, status, asks },
+                ..
+            } if status == "waiting" => {
+                assert_eq!(asks[0].options, ["Red", "Blue"]);
+                n += 1;
+                let said = if n == 1 { vec!["Green".into()] } else { vec![] };
+                w.core.reply(&id, said);
+            }
+            Event::TurnDone { chat, message, .. } if chat == c.id => break message,
+            _ => {}
+        }
+    };
+    assert_eq!(n, 2);
+    assert!(m.text().contains("Noted: The user skipped"), "{}", m.text());
+    let said = serde_json::to_string(&m).unwrap();
+    assert!(said.contains("Green") && said.contains("skipped"), "{said}");
+
+    let mut s = w.core.settings();
+    s.ask_me = false;
+    w.core.set_settings(s).await.unwrap();
+    let c = w.send("Interview me about colours");
+    let (m, _) = w.finish(&c, Decision::Deny).await;
+    assert!(!kinds(&m).iter().any(|k| k == "question"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

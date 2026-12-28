@@ -244,6 +244,87 @@
    "maxContext": 262144
   },
   {
+   "id": "inkling-2-mini",
+   "name": "Inkling 2 Mini",
+   "maker": "Thinking Machines",
+   "summary": "Runs its middle layers three times for each word, so it thinks deeper than its size. For chat and code.",
+   "roles": [
+    "chat",
+    "code"
+   ],
+   "license": "Apache 2.0",
+   "params": "26B",
+   "moe": true,
+   "looped": true,
+   "files": [
+    {
+     "repo": "unsloth/Inkling-2-Mini-GGUF",
+     "path": "Inkling-2-Mini-UD-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 16610544608
+    },
+    {
+     "repo": "unsloth/Inkling-2-Mini-GGUF",
+     "path": "mmproj-F16.gguf",
+     "kind": "vision",
+     "size": 639348160
+    }
+   ],
+   "maxContext": 1048576
+  },
+  {
+   "id": "dory-2-4b",
+   "name": "Dory 2.0 4B",
+   "maker": "NVIDIA",
+   "summary": "A small research model that goes over its middle layers one to four times. Good at reasoning and code for its size.",
+   "roles": [
+    "chat",
+    "code"
+   ],
+   "license": "OpenMDW 1.1",
+   "params": "4B",
+   "looped": true,
+   "needs": "dory2",
+   "files": [
+    {
+     "repo": "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF",
+     "path": "NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16.gguf",
+     "kind": "model",
+     "size": 8243634912
+    }
+   ],
+   "maxContext": 262144
+  },
+  {
+   "id": "sensenova-loop-9b",
+   "name": "SenseNova Loop 9B",
+   "maker": "SenseNova",
+   "summary": "A looped model that fits an 8 GB card and also sees pictures.",
+   "roles": [
+    "chat",
+    "code"
+   ],
+   "license": "Apache 2.0",
+   "params": "9B",
+   "looped": true,
+   "needs": "sensenova_loop",
+   "files": [
+    {
+     "repo": "sensenova/SenseNova-Loop-9B-GGUF",
+     "path": "SenseNova-Loop-9B-Q4_K_M.gguf",
+     "kind": "model",
+     "size": 5818631168
+    },
+    {
+     "repo": "sensenova/SenseNova-Loop-9B-GGUF",
+     "path": "mmproj-SenseNova-Loop-9B-F16.gguf",
+     "kind": "vision",
+     "size": 918165984
+    }
+   ],
+   "maxContext": 524288
+  },
+  {
    "id": "huihui-gemma-4-12b",
    "name": "Gemma 4 12B, uncensored",
    "maker": "huihui-ai",
