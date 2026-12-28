@@ -270,7 +270,7 @@ function handle(e: CoreEvent) {
       });
       nudge(-0.6);
       void loadChats();
-      if (settings.value?.readAnswers && current.value?.id === e.chat) done.value = e.message;
+      if (settings.value?.readAnswers && page.value === "chat" && current.value?.id === e.chat) done.value = e.message;
       // After a stop, a problem or an open question about a model, the rest waits until the user says so.
       const end = e.message.parts.at(-1);
       if (queue.value[e.chat] && end && end.type !== "error" && end.type !== "offer") setTimeout(() => void whenFree(e.chat), 50);

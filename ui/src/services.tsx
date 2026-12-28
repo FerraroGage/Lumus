@@ -38,7 +38,7 @@ function Join({ s, onDone }: { s: Service; onDone: () => void }) {
         )}
         {s.ownAddress && <label>Address<input value={url} onInput={(e) => setUrl(e.currentTarget.value)} /></label>}
         {!keyless && <label>Key<input type="password" autocomplete="off" autofocus value={key} onInput={(e) => setKey(e.currentTarget.value)} /></label>}
-        <p class="note"><b>What they see:</b> {s.kind === "voice" ? "" : "The questions you send there, with the chat around them. "}{s.privacy}</p>
+        <p class="note"><b>What they see:</b> {s.kind === "voice" ? "" : "The questions you send there, with the chat around them and what Lumus remembers about you. "}{s.privacy}</p>
         {!keyless && <p class="hint">The key is stored encrypted for your Windows account and only sent to {s.name}.</p>}
         {err && <div class="err" role="alert">{err}</div>}
         <div class="acts"><Button kind="primary" type="submit" disabled={wait || (!keyless && !s.ownAddress && !key.trim())}>{wait && <Working doing="connect" size={16} />}{wait ? "Checking the key" : "Connect"}</Button></div>

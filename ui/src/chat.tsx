@@ -404,6 +404,19 @@ function Composer() {
       if (path) add([path]);
     }
   };
+  // A snip can be pasted wherever the focus is, as long as no other box is being written in.
+  const pasting = useRef(paste);
+  pasting.current = paste;
+  useEffect(() => {
+    const f = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.("input, textarea, select, dialog") && t.id !== "composer") return;
+      void pasting.current(e);
+      box.current?.focus();
+    };
+    document.addEventListener("paste", f);
+    return () => document.removeEventListener("paste", f);
+  }, []);
   // Shortcuts, while the message is only a slash and a word.
   const asked = /^\/([\w-]*)$/.exec(text)?.[1].toLowerCase();
   const cuts = asked === undefined ? [] : s.shortcuts.filter((c) => c.name.startsWith(asked));
@@ -449,7 +462,6 @@ function Composer() {
         )}
         <textarea id="composer" ref={box} rows={1} value={text} aria-label="Message" placeholder={project ? `Ask about ${base(project)}, or say what to change` : "Ask for anything: an answer, a game, a picture, a video, a voice"}
           onInput={(e) => change(e.currentTarget.value)}
-          onPaste={(e) => void paste(e)}
           onKeyDown={(e) => {
             if (cut) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return setSlash((Math.min(slash, cuts.length - 1) + (e.key === "ArrowDown" ? 1 : -1) + cuts.length) % cuts.length); }

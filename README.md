@@ -4,7 +4,7 @@ An app for running AI models on your own PC, with a smaller one for Android phon
 
 **[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** · **[Download for Android](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Android.apk)** · [website](https://ferrarogage.github.io/Lumus/).
 
-![The chat asking whether to download a voice, so it can read a bedtime story aloud](docs/chat.png)
+![A chat in Lumus, with the lamp in the corner lit because a model is loaded](docs/chat.png)
 
 ## How it works
 
