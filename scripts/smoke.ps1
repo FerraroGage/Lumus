@@ -39,6 +39,48 @@ $app = Get-Process lumus
 [void]$app.CloseMainWindow()
 Check ($app.WaitForExit(20000)) "and it closes again"
 
+# Live mode: its window opens over the desktop with the shortcut, and goes away again.
+$file = "$data\settings.json"
+$set = Get-Content $file -Raw | ConvertFrom-Json
+$set.live.on = $true
+$set | ConvertTo-Json -Depth 20 | Set-Content $file -Encoding utf8NoBOM
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Live {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Rect r);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr w, int i);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  public struct Rect { public int L, T, R, B; }
+  public static int Width() { Rect r; IntPtr w = FindWindow(null, "Lumus live"); return w == IntPtr.Zero ? -1 : GetWindowRect(w, out r) ? r.R - r.L : -2; }
+  public static bool InFront() { return GetForegroundWindow() == FindWindow(null, "Lumus live"); }
+  public static bool ClicksPass() { return (GetWindowLong(FindWindow(null, "Lumus live"), -20) & 0x20) != 0; }
+  public static void Press(params byte[] k) { foreach (byte b in k) keybd_event(b, 0, 0, UIntPtr.Zero); Array.Reverse(k); foreach (byte b in k) keybd_event(b, 0, 2, UIntPtr.Zero); }
+}
+"@
+$app = Start-Process "$dir\lumus.exe" -PassThru
+foreach ($i in 1..30) { Start-Sleep 1; if ([Live]::Width() -ge 0) { break } }
+Start-Sleep 4
+$small = [Live]::Width()
+Check ($small -ge 0 -and $small -lt 200) "live mode waits out of the way ($small)"
+[Live]::Press(0x11, 0x12, 0x4C)
+Start-Sleep 3
+$wide = [Live]::Width()
+if ($env:SHOT) {
+  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+  $bmp.Save(($env:SHOT -replace "window", "live"))
+}
+Check ($wide -ge 1000) "the shortcut opens it over the desktop ($wide)"
+Check ([Live]::ClicksPass() -and -not [Live]::InFront()) "it does not get in the way of the mouse and keyboard"
+[Live]::Press(0x1B)
+Start-Sleep 3
+Check ([Live]::Width() -lt 200) "Esc closes it"
+$app.Refresh()
+[void]$app.CloseMainWindow()
+Check ($app.WaitForExit(20000)) "Lumus still closes with live mode on"
+
 # A pretend release with the same installer in it, to see an update arrive and install by itself.
 $fake = Join-Path $env:TEMP "lumus-fake-github"
 New-Item "$fake\repos\FerraroGage\lumus" -ItemType Directory -Force | Out-Null

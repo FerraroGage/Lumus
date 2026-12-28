@@ -444,6 +444,13 @@ pub fn is_stop(said: &str) -> bool {
         || matches!(p.as_str(), "stop it" | "stop that" | "stop talking" | "stop everything" | "cancel" | "cancel that" | "cancel it" | "be quiet" | "quiet" | "shut up" | "never mind" | "nevermind" | "enough" | "thats enough" | "abort")
 }
 
+/// Dictation sometimes drops words, so "yes, but not that one" may arrive as "yes". A recording
+/// that is longer than its words need is no clear answer. The window records about a second of
+/// silence with everything that is said.
+pub fn fits(said: &str, seconds: f32) -> bool {
+    seconds <= 1.6 + 0.45 * words(said).len() as f32
+}
+
 /// Only a clear yes counts, and nothing else may be said with it.
 pub fn is_yes(said: &str) -> bool {
     matches!(
@@ -459,6 +466,12 @@ pub fn is_goodbye(said: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_recording_is_no_short_yes() {
+        assert!(fits("Yes.", 1.6) && fits("Yes, go ahead.", 2.4));
+        assert!(!fits("Yes.", 2.5));
+    }
 
     fn at(kind: &str, name: &str, process: &str) -> Target {
         Target { kind: kind.into(), name: name.into(), process: process.into(), window: "Some window".into(), editable: matches!(kind, "edit"), ..Default::default() }

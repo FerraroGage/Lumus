@@ -385,6 +385,19 @@ fn quiet_parts(all: &[i16], rate: usize) -> Vec<&[i16]> {
     out
 }
 
+/// How long a recording is.
+pub fn seconds(wav: &[u8]) -> Result<f32> {
+    let (rate, v) = Wav::read_mono(wav)?;
+    Ok(v.len() as f32 / rate as f32)
+}
+
+/// The same recording with silence before and after it.
+pub fn with_silence(wav: &[u8], ms: u32) -> Result<Vec<u8>> {
+    let (rate, v) = Wav::read_mono(wav)?;
+    let quiet = vec![0; (rate * ms / 1000) as usize];
+    Ok(Wav::mono(rate, &[&quiet[..], &v, &quiet].concat()).bytes())
+}
+
 /// Joins recordings of the same format, with a short pause between them.
 #[derive(Default)]
 pub(crate) struct Wav {

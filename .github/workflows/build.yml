@@ -76,6 +76,7 @@ jobs:
           path: |
             target/Lumus-Setup-x64.exe
             window.png
+            live.png
 
   phone:
     runs-on: ubuntu-latest

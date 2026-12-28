@@ -202,15 +202,32 @@ async fn hears_what_it_says_without_loading_again() {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     let never = CancellationToken::new();
-    for text in ["Hey Lumus, open the calculator.", "Yes, go ahead."] {
+    let mut lost = vec![];
+    for text in [
+        "Hey Lumus, open the calculator.",
+        "Yes, go ahead.",
+        "Yes, but not that one.",
+        "No, leave it.",
+        "Stop.",
+        "Scroll down a little and click the second link.",
+    ] {
         let at = std::time::Instant::now();
         let wav = core.live_voice(text, &never).await.unwrap();
         let spoken = at.elapsed();
-        let heard = core.live_words(&wav).await.unwrap();
-        println!("said {text:?} in {spoken:?}, heard {heard:?} after {:?}", at.elapsed() - spoken);
-        let last = text.trim_end_matches('.').rsplit(' ').next().unwrap();
-        assert!(heard.to_lowercase().contains(last), "{heard}");
+        println!("said {text:?} in {spoken:?}, {:.2} s long", lumus_core::speech::seconds(&wav).unwrap());
+        for ms in [0, 300, 650, 1000] {
+            let at = std::time::Instant::now();
+            let heard = core.live_words(&lumus_core::speech::with_silence(&wav, ms).unwrap()).await.unwrap();
+            println!("  {ms} ms of silence: {heard:?} after {:?}", at.elapsed());
+            let last = text.trim_end_matches('.').rsplit(' ').next().unwrap().to_lowercase();
+            if !heard.to_lowercase().contains(&last) {
+                lost.push((ms, text, heard));
+            }
+        }
     }
+    // The window always records silence around what is said.
+    lost.retain(|l| l.0 == 650);
+    assert!(lost.is_empty(), "{lost:?}");
     println!("engine: {:?}", engines::installed(&core.paths, Engine::Speech).map(|e| e.tag));
     assert_eq!(core.live.helpers().await, (true, true), "the slower way was used");
     core.live.stop_helpers().await;

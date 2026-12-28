@@ -233,7 +233,9 @@ impl Core {
                 if over || since < Duration::from_millis(700) {
                     return Ok(false);
                 }
-                if click {
+                if !guard::fits(text, speech::seconds(wav)?) {
+                    self.live_now(Now::Doing { text: "I did not catch all of that. Say just yes or no".into() });
+                } else if click {
                     self.live_now(Now::Doing { text: "This one needs a click on Allow".into() });
                 } else {
                     self.live_answer(&id, true);
