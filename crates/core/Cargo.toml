@@ -8,6 +8,7 @@ license.workspace = true
 anyhow = "1"
 async-stream = "0.3"
 axum = { version = "0.8", features = ["multipart"] }
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
 base64 = "0.22"
 bytes = "1"
 dirs = "6"
@@ -15,7 +16,10 @@ flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
 parking_lot = "0.12"
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 rand = "0.9"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+ring = "0.17"
 # The connector library speaks through this newer version.
 web = { package = "reqwest", version = "0.13", default-features = false }
 rmcp = { version = "3.17", default-features = false, features = ["client", "auth", "transport-streamable-http-client-reqwest", "transport-child-process", "reqwest-tls-no-provider"] }

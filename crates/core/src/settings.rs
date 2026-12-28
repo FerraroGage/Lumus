@@ -260,6 +260,8 @@ pub struct Settings {
     /// Answers on the port of Ollama in its language, for programs that only know that. Without
     /// a key, as Ollama has none, so never beyond this PC.
     pub ollama: bool,
+    /// The app on a phone may use the models of this PC.
+    pub phone: crate::phones::Phone,
     pub gateway_token: String,
     pub hf_token: String,
     pub check_updates: bool,
@@ -321,6 +323,7 @@ impl Default for Settings {
             gateway_port: 4517,
             network: false,
             ollama: false,
+            phone: Default::default(),
             gateway_token: String::new(),
             hf_token: String::new(),
             check_updates: true,

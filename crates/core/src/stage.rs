@@ -287,7 +287,8 @@ impl Stage {
             l.model == m.id
                 && l.context >= context
                 && l.place == *place
-                && l.wanted == *start
+                // One with more room than needed was started for something longer. It stays.
+                && (l.wanted == *start || l.context > context)
                 && l.alive()
         };
         let r = slot.model.clone().read_owned().await;

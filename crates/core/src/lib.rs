@@ -20,6 +20,7 @@ pub mod memory;
 pub mod ollama;
 pub mod pair;
 pub mod paths;
+pub mod phones;
 pub mod proc;
 pub mod remote;
 pub mod secrets;
@@ -263,6 +264,7 @@ pub struct Core {
     pub gateway_error: Mutex<Option<String>>,
     pub ollama_error: Mutex<Option<String>>,
     pub live: live::Live,
+    door: phones::Door,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -319,6 +321,7 @@ pub struct Overview {
     pub ollama_error: Option<String>,
     /// Where other devices reach this PC, when they may.
     pub network_address: Option<String>,
+    pub phone: phones::PhoneView,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -422,6 +425,7 @@ impl Core {
             gateway_error: Default::default(),
             ollama_error: Default::default(),
             live: Default::default(),
+            door: Default::default(),
             paths,
         }))
     }
@@ -450,6 +454,7 @@ impl Core {
                 }
             }
         });
+        tokio::spawn(self.clone().mind_the_door());
         tokio::spawn(self.clone().keep_warm());
         tokio::spawn(self.clone().watch_remote());
         let c = self.clone();
@@ -513,6 +518,7 @@ impl Core {
         let cards_changed = old.cards != s.cards || old.main_card != s.main_card;
         let port_changed = old.gateway_port != s.gateway_port || old.network != s.network;
         let ollama_changed = old.ollama != s.ollama;
+        let door_changed = old.phone != s.phone;
         let live_ended = old.live.on && !s.live.on;
         *self.settings.write() = s;
         if live_ended {
@@ -522,6 +528,9 @@ impl Core {
         self.warm_wake.notify_one();
         if port_changed {
             self.gateway_moved.notify_one();
+        }
+        if door_changed {
+            self.door.moved.notify_waiters();
         }
         if ollama_changed {
             self.ollama_moved.notify_one();
@@ -1591,6 +1600,7 @@ impl Core {
             data_dir: self.paths.root.clone(),
             gateway_error: self.gateway_error.lock().clone(),
             ollama_error: self.ollama_error.lock().clone(),
+            phone: self.phone_view(),
             network_address: s.network.then(gateway::address).flatten(),
             settings: s,
         }

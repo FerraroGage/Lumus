@@ -224,3 +224,53 @@ async fn free_services_answer_until_they_are_used_up() {
     w.core.leave_service("freellmapi").await.unwrap();
     assert_eq!(w.core.settings().cloud, Use::Picked);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_connects_with_the_code() {
+    let w = world().await;
+    w.core.start();
+    let mut s = w.core.settings();
+    s.phone.on = true;
+    w.core.set_settings(s).await.unwrap();
+    let mut link = None;
+    for _ in 0..100 {
+        link = w.core.phone_view().link;
+        if link.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let link = link.expect("the door opens");
+    assert!(w.core.phone_view().code.unwrap().starts_with("<svg"));
+    let u = reqwest::Url::parse(&link).unwrap();
+    let get = |k: &str| u.query_pairs().find(|p| p.0 == k).map(|p| p.1.into_owned()).unwrap_or_default();
+    let port = get("lan").split(',').next().unwrap().rsplit(':').next().unwrap().to_string();
+    let base = format!("https://127.0.0.1:{port}");
+    // The phone checks the certificate against the code; here it is enough that there is one.
+    let http = reqwest::Client::builder().danger_accept_invalid_certs(true).build().unwrap();
+    let no = http.get(format!("{base}/lumus/info")).bearer_auth("wrong").send().await.unwrap();
+    assert_eq!(no.status(), 401);
+    assert_eq!(http.get(format!("{base}/v1/models")).bearer_auth(get("key")).send().await.unwrap().status(), 404, "nothing else is behind this door");
+    let i: Value = http.get(format!("{base}/lumus/info")).bearer_auth(get("key")).header("x-lumus-phone", "Pixel").send().await.unwrap().json().await.unwrap();
+    assert_eq!((i["app"].as_str(), i["pc"].as_bool(), i["models"].as_array().map(Vec::len)), (Some("lumus-remote"), Some(true), Some(2)));
+    assert_eq!(w.core.phone_view().name.as_deref(), Some("Pixel"));
+    let job = format!("{base}/lumus/jobs/abcdefgh1");
+    let body = json!({"path": "/v1/chat/completions", "body": {"stream": true, "messages": [{"role": "user", "content": "Hello"}], "chat_template_kwargs": {"enable_thinking": false}}});
+    for _ in 0..2 {
+        assert!(http.post(&job).bearer_auth(get("key")).json(&body).send().await.unwrap().status().is_success());
+    }
+    let (mut at, mut all) = (0, String::new());
+    loop {
+        let p: Value = http.get(format!("{job}?at={at}&wait=5")).bearer_auth(get("key")).send().await.unwrap().json().await.unwrap();
+        all.push_str(p["text"].as_str().unwrap());
+        at = p["at"].as_u64().unwrap();
+        if p["done"] == true {
+            assert_eq!(p["status"], 200);
+            break;
+        }
+    }
+    assert!(all.contains("Dinner") && all.contains("[DONE]"), "{all}");
+    w.core.new_phone_key().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!w.core.phone_view().link.unwrap_or_default().contains(&get("key")));
+}
