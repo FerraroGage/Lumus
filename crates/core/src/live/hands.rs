@@ -759,8 +759,10 @@ mod system {
                         tell(Key::Call);
                     }
                 }
-                let down = GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000 != 0;
-                if down && !held && busy.load(Ordering::Relaxed) && millis() - OWN_ESCAPE.load(Ordering::Relaxed) > 400 {
+                // The lowest bit tells of a tap that was over before this look at it.
+                let key = GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16;
+                let down = key & 0x8000 != 0;
+                if key & 0x8001 != 0 && !held && busy.load(Ordering::Relaxed) && millis() - OWN_ESCAPE.load(Ordering::Relaxed) > 400 {
                     tell(Key::Escape);
                 }
                 held = down;
