@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.12.0
+
+Faster answers
+
+- Models that can guess words ahead now write several at once. The answers stay the same
+- The model that sorts your messages no longer makes the chat model forget what it has read, so long chats answer much sooner
+- A small model answers easy questions and a big one hard ones, by itself. With two graphics cards each keeps its own, ready at the same time
+- Team jobs do the parts that do not need each other at the same time
+- Lumus loads the model and reads the chat while you are still typing
+- Make faster, on the Models page, tries a few ways to run a model on your PC, shows the words per second before and after, and keeps the quickest
+- Smaller models are read into memory when Lumus opens, up to 8 GB each at first, so switching is quick. You can change the limit
+- Lumus opens without waiting for the graphics driver and shows your last chat right away
+- Below each answer you see how quick it was
+
+New in the chat
+
+- Paste pictures, such as snips, with Ctrl+V, and drop files anywhere on the window
+- Attach PDF, Word, PowerPoint, Excel, OpenDocument and e-book files
+- Memory: tell it something about yourself and it knows it in later chats. See, change and delete each line in Settings
+- Your notes: pick folders the chat may search when you ask about them
+- Compare: several models answer the same question side by side
+- Change a message and ask again, answer again with another model, or go on from any answer in a new chat
+- Read any answer aloud, or all of them
+- Type / for shortcuts such as /summarize and /quiz, and write your own in Settings
+- Search the words in all chats, pin chats, save them as a file, and press Ctrl+K to find or do anything
+
+Free AI services and voices, in Connectors
+
+- Google Gemini, Groq, OpenRouter, NVIDIA, Mistral, Cohere, SambaNova, Ollama Cloud, OVHcloud and your own FreeLLMAPI. When one has had enough for the day the next one answers, and then your own models. Each says what it does with your words before you connect it
+- Voices from ElevenLabs and Fish Audio
+- Web search, DeepWiki, Context7 and Hugging Face without an account, and Todoist and Airtable
+- Borrowing a graphics card takes fewer steps: Lumus notices the link as soon as it is copied and connects
+
+Your phone
+
+- Connect the Android app by scanning one code. It then talks straight to your PC in your Wi-Fi, encrypted
+- Also away from home, if you turn it on: through a free Cloudflare tunnel. The phone finds the PC again by itself
+- Pick any model on the PC from the phone
+
+A new look
+
+- The lamp of Lumus hangs on its cord. It lights up while a model is loaded, glows while one works, swings when something happens, and its chain switches between light and dark
+- Eight sets of colors, a color of your own for buttons, bigger or smaller text, and calmer or no movement
+- Settings are in ten parts with a search box
+
+Not tested yet: real speed on graphics cards, the services with real keys, and the phone connection on a real phone.
+
 ## 1.11.0
 
 Only the Windows app is new.

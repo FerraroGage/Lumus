@@ -161,7 +161,7 @@ export function App() {
       const size = settings.value?.look.size ?? 100;
       const zoom = (to: number) => void saveSettings({ look: { ...settings.value!.look, size: Math.max(80, Math.min(150, to)) } });
       if (e.key === "n") newChat();
-      else if (e.key === "k") palette.value = !palette.value;
+      else if (e.key === "k") { if (settings.value?.setupDone) palette.value = !palette.value; }
       else if (e.key === "+" || e.key === "=") zoom(size + 10);
       else if (e.key === "-") zoom(size - 10);
       else if (e.key === "0") zoom(100);
