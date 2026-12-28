@@ -85,14 +85,16 @@ fn main() {
     match app {
         Ok(app) => app.run(|h, e| {
             // The window of live mode must not keep the app going on its own.
-            if let tauri::RunEvent::WindowEvent {
-                label,
-                event: tauri::WindowEvent::Destroyed,
-                ..
-            } = &e
-            {
-                if label == "main" {
-                    live::end(h);
+            if let tauri::RunEvent::WindowEvent { label, event, .. } = &e {
+                match event {
+                    tauri::WindowEvent::Destroyed if label == "main" => live::end(h),
+                    // Nobody can see that window, so whoever closes it means Lumus.
+                    tauri::WindowEvent::CloseRequested { .. } if label == live::WINDOW => {
+                        if let Some(w) = h.get_webview_window("main") {
+                            let _ = w.close();
+                        }
+                    }
+                    _ => {}
                 }
             }
             if let tauri::RunEvent::Exit = e {

@@ -52,6 +52,8 @@ public static class Live {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr w, int i);
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+  public static void Close(string title) { PostMessage(FindWindow(null, title), 0x10, IntPtr.Zero, IntPtr.Zero); }
   public struct Rect { public int L, T, R, B; }
   public static int Width() { Rect r; IntPtr w = FindWindow(null, "Lumus live"); return w == IntPtr.Zero ? -1 : GetWindowRect(w, out r) ? r.R - r.L : -2; }
   public static bool InFront() { return GetForegroundWindow() == FindWindow(null, "Lumus live"); }
@@ -77,9 +79,15 @@ Check ([Live]::ClicksPass() -and -not [Live]::InFront()) "it does not get in the
 [Live]::Press(0x1B)
 Start-Sleep 3
 Check ([Live]::Width() -lt 200) "Esc closes it"
-$app.Refresh()
-[void]$app.CloseMainWindow()
-Check ($app.WaitForExit(20000)) "Lumus still closes with live mode on"
+foreach ($title in "Lumus", "Lumus live") {
+  [Live]::Close($title)
+  Check ($app.WaitForExit(20000)) "closing the window '$title' ends Lumus"
+  if ($title -eq "Lumus") {
+    $app = Start-Process "$dir\lumus.exe" -PassThru
+    foreach ($i in 1..30) { Start-Sleep 1; if ([Live]::Width() -ge 0) { break } }
+    Start-Sleep 4
+  }
+}
 
 # A pretend release with the same installer in it, to see an update arrive and install by itself.
 $fake = Join-Path $env:TEMP "lumus-fake-github"
