@@ -5,7 +5,7 @@ export interface Traits {
   kind: number;
   /** Bytes to download. Null when nobody said. */
   size: number | null;
-  /** Billions of parameters, all of them. */
+  /** Billions of parameters, all of them. Null when they say nothing about the quality. */
   params: number | null;
   quality?: number;
   /** Words a second, measured on this device. */
@@ -41,7 +41,7 @@ export function billions(name: string): number | null {
 export function quality(t: Traits): number | null {
   if (t.quality) return t.quality;
   if (!t.params) return null;
-  const q = 38 + 11.5 * Math.log2(t.params) + (t.looped ? 5 : 0) - (t.uncensored ? 3 : 0) - (t.steps && t.steps <= 8 ? 4 : 0);
+  const q = 38 + 11.5 * Math.log2(t.params) + (t.looped ? 5 : 0) - (t.moe ? 4 : 0) - (t.uncensored ? 3 : 0) - (t.steps && t.steps <= 8 ? 4 : 0);
   return Math.min(99, Math.max(1, Math.round(q)));
 }
 
@@ -65,7 +65,9 @@ export function speed(t: Traits, rate: number): number | null {
 
 /** Above this, more speed hardly matters to someone who reads along. */
 const READING = 10;
+/** GB a second on a phone or a processor, and on a graphics card. */
 const TYPICAL = 35;
+export const CARD = 250;
 function score(t: Traits, by: Order, rate: number): number | null {
   const q = quality(t), s = speed(t, rate), g = gigabytes(t);
   switch (by) {
@@ -81,10 +83,10 @@ function score(t: Traits, by: Order, rate: number): number | null {
   }
 }
 /** Sorted without changing the order of equals. What does not fit comes last, and before it what cannot be judged. */
-export function sort<T>(list: T[], by: Order, traits: (x: T) => Traits): T[] {
+export function sort<T>(list: T[], by: Order, traits: (x: T) => Traits, typical = TYPICAL): T[] {
   if (by === "best") return list;
   const seen = list.map((x, i) => ({ x, i, t: traits(x) }));
-  const rate = pace(seen.map((a) => a.t)) ?? TYPICAL;
+  const rate = pace(seen.map((a) => a.t)) ?? typical;
   const apart = by !== "size" && by !== "memory" && by !== "downloads";
   return seen
     .map((a) => ({ ...a, s: score(a.t, by, rate) }))

@@ -437,7 +437,7 @@ function Hunt() {
   useEffect(() => { void look(""); return () => stop.current?.abort(); }, []);
   const trait = (h: hub.Hit): rank.Traits => ({ kind: 0, size: null, params: h.size, uncensored: h.free, downloads: h.loads });
   const timed = local.mine.value.map(traits);
-  const fits = rank.sort(list.filter((h) => (only === "quick" ? h.size !== null && h.size <= hub.QUICK : only === "sees" ? h.sees : true)), by, trait);
+  const fits = rank.sort(list.filter((h) => (only === "quick" ? h.size !== null && h.size <= hub.QUICK : only === "sees" ? h.sees : true)), by, trait, rank.pace(timed) ?? undefined);
   return (
     <div class="talk-phone over" role="dialog" aria-label="Find a model">
       <header class="top"><Button icon="x" label="Close" onClick={() => (hunting.value = false)} /><div><b>Find a model</b></div><span class="round" /></header>
