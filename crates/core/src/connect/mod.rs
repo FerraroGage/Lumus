@@ -94,6 +94,30 @@ pub fn presets() -> Vec<Connector> {
             Kind::Claude,
         ),
         c(
+            "exa",
+            "Web search",
+            "Searches the web and reads what it finds, through Exa. No account needed.",
+            web("https://mcp.exa.ai/mcp"),
+        ),
+        c(
+            "deepwiki",
+            "DeepWiki",
+            "Explains any public project on GitHub. No account needed.",
+            web("https://mcp.deepwiki.com/mcp"),
+        ),
+        c(
+            "context7",
+            "Context7",
+            "Up-to-date guides for code libraries, so coding models stop guessing. No account needed.",
+            web("https://mcp.context7.com/mcp"),
+        ),
+        c(
+            "huggingface",
+            "Hugging Face",
+            "Finds models, data and papers. No account needed.",
+            web("https://huggingface.co/mcp"),
+        ),
+        c(
             "github",
             "GitHub",
             "Repositories, issues, pull requests and code on GitHub.",
@@ -131,6 +155,18 @@ pub fn presets() -> Vec<Connector> {
             "Canva",
             "Finds and makes designs in Canva.",
             web("https://mcp.canva.com/mcp"),
+        ),
+        c(
+            "todoist",
+            "Todoist",
+            "Your tasks and projects in Todoist.",
+            web("https://ai.todoist.net/mcp"),
+        ),
+        c(
+            "airtable",
+            "Airtable",
+            "Reads and changes your tables in Airtable.",
+            web("https://mcp.airtable.com/mcp"),
         ),
     ]
 }

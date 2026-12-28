@@ -3,6 +3,8 @@
 
 use super::guard::Target;
 use anyhow::{bail, Result};
+#[cfg(windows)]
+use anyhow::Context;
 use parking_lot::Mutex;
 use std::sync::mpsc::{channel, Sender};
 use std::time::Duration;

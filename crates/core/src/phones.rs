@@ -474,7 +474,7 @@ async fn info(State((core, _)): State<Shared>) -> Response {
         "app": "lumus-remote", "version": 1, "pc": true,
         "name": host(), "model": m.name, "context": core.settings().context,
         "vision": m.files.iter().any(|f| f.kind == FileKind::Vision),
-        "gpu": core.hw.cards().next().map(|g| g.name.clone()), "idle": 0,
+        "gpu": core.pc().cards().next().map(|g| g.name.clone()), "idle": 0,
         "models": models, "lan": near(port), "url": core.door.tunnel.lock().clone(),
     }))
     .into_response()

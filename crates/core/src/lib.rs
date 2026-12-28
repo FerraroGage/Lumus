@@ -202,7 +202,9 @@ type Sink = Box<dyn Fn(Event) + Send + Sync>;
 
 pub struct Core {
     pub paths: Paths,
-    pub hw: Hardware,
+    pub hw: RwLock<Arc<Hardware>>,
+    /// The line above is from last time and still has to be checked.
+    hw_old: AtomicBool,
     /// For the internet.
     pub http: reqwest::Client,
     /// For the engines on this machine.
@@ -378,8 +380,20 @@ impl Core {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let vault = secrets::Vault::open(paths.secrets());
         std::fs::create_dir_all(&settings.models_dir).ok();
+        gguf::keep_in(paths.root.join("models-seen.json"));
+        // Asking the graphics driver can take seconds, so the window opens with what was
+        // found last time. `start` looks again.
+        let (hw, known) = match Hardware::remembered(&paths) {
+            Some(h) => (h, true),
+            None => {
+                let h = Hardware::detect();
+                h.remember(&paths);
+                (h, false)
+            }
+        };
         Ok(Arc::new(Self {
-            hw: Hardware::detect(),
+            hw: RwLock::new(Arc::new(hw)),
+            hw_old: AtomicBool::new(known),
             http: downloads::client(),
             local: stage::local_client(),
             stage: Stage::default(),
@@ -432,6 +446,10 @@ impl Core {
 
     /// Background work: the download queue, the gateway and freeing idle memory.
     pub fn start(self: &Arc<Self>) {
+        if self.hw_old.swap(false, Ordering::Relaxed) {
+            let c = self.clone();
+            tokio::task::spawn_blocking(move || c.look_at_the_pc());
+        }
         self.find_unfinished();
         let c = self.clone();
         tokio::spawn(async move { c.work_downloads().await });
@@ -772,7 +790,7 @@ impl Core {
         let room = |card_mb| speed::Room {
             card_mb,
             need_mb,
-            ram_mb: self.hw.ram_mb,
+            ram_mb: self.pc().ram_mb,
             moe: m.moe,
         };
         let aside = self.aside(e).await;
@@ -789,7 +807,7 @@ impl Core {
             None => {
                 let list = self.cards_of(e).await;
                 let all = if list.is_empty() {
-                    self.hw.vram_mb()
+                    self.pc().vram_mb()
                 } else {
                     list.iter().map(|c| c.mb).sum()
                 };
@@ -799,10 +817,26 @@ impl Core {
         (place, room((mb > 0).then_some(mb)))
     }
 
+    /// What is inside this PC, whatever the settings say about using it.
+    pub fn pc(&self) -> Arc<Hardware> {
+        self.hw.read().clone()
+    }
+
+    fn look_at_the_pc(&self) {
+        let now = Hardware::detect();
+        if *self.pc() == now {
+            return;
+        }
+        tracing::info!("this PC changed since last time: {now:?}");
+        now.remember(&self.paths);
+        *self.hw.write() = Arc::new(now);
+        self.emit(Event::Changed);
+    }
+
     /// The PC as models see it with the current settings.
     pub fn hw(&self) -> hardware::Hardware {
         let s = self.settings();
-        let hw = self.hw.clone().with_main(s.main_card.as_deref());
+        let hw = (*self.pc()).clone().with_main(s.main_card.as_deref());
         match s.cards {
             Cards::Share => hw.shared(),
             Cards::Apart => hw.apart(),
@@ -813,7 +847,7 @@ impl Core {
     /// The graphics cards as this engine counts them, the main one first. Empty when there is
     /// nothing to choose.
     async fn cards_of(&self, e: &Installed) -> Vec<cards::Card> {
-        if self.hw.cards().count() < 2 {
+        if self.pc().cards().count() < 2 {
             return vec![];
         }
         // Only the text engine can list the cards; both count them the same way.
@@ -825,7 +859,7 @@ impl Core {
         }
         let mut known = self.cards.lock().await;
         if known.as_ref().is_none_or(|k| k.0 != text.backend) {
-            let found = cards::find(&text, self.hw.gpus.len() + 2).await;
+            let found = cards::find(&text, self.pc().gpus.len() + 2).await;
             if found.is_empty() {
                 return found;
             }
@@ -834,7 +868,7 @@ impl Core {
         let mut list = known.as_ref().map(|k| k.1.clone()).unwrap_or_default();
         drop(known);
         let main = self.settings().main_card;
-        cards::main_first(&mut list, &self.hw.gpus, main.as_deref());
+        cards::main_first(&mut list, &self.pc().gpus, main.as_deref());
         list
     }
 
@@ -1171,7 +1205,7 @@ impl Core {
             list.iter()
                 .map(|c| (c.number.to_string(), c.mb))
                 .collect::<Vec<_>>(),
-            self.hw.gpus.iter().map(|g| &g.name).collect::<Vec<_>>()
+            self.pc().gpus.iter().map(|g| &g.name).collect::<Vec<_>>()
         ]);
         let saved = std::fs::read(&file)
             .ok()
@@ -1211,7 +1245,7 @@ impl Core {
         if let Some(i) = engines::installed(&self.paths, e) {
             return Ok(i);
         }
-        let b = engines::resolve_backend(self.settings().backend, &self.hw);
+        let b = engines::resolve_backend(self.settings().backend, &self.pc());
         let mut meter = Meter::new(0);
         engines::install(
             &self.http,
@@ -1265,8 +1299,8 @@ impl Core {
         let vram = if e.backend == settings::Backend::Cpu {
             0
         } else {
-            mb.or_else(|| self.hw.cards().map(|g| g.vram_mb).min())
-                .unwrap_or_else(|| self.hw.vram_mb())
+            mb.or_else(|| self.pc().cards().map(|g| g.vram_mb).min())
+                .unwrap_or_else(|| self.pc().vram_mb())
                 .max(1)
         };
         let i = images::draw(
@@ -2024,7 +2058,7 @@ impl Core {
     fn offer_ahead(&self, id: &str) {
         let s = self.settings();
         let m = self.catalog.read().get(id).cloned();
-        let Some(m) = m.filter(|m| m.is_text() && s.write_ahead && self.hw.vram_mb() > 0) else {
+        let Some(m) = m.filter(|m| m.is_text() && s.write_ahead && self.pc().vram_mb() > 0) else {
             return;
         };
         let known = m
@@ -2066,7 +2100,7 @@ impl Core {
         if e == Engine::Text {
             self.stage.unload().await;
         }
-        let b = engines::resolve_backend(self.settings().backend, &self.hw);
+        let b = engines::resolve_backend(self.settings().backend, &self.pc());
         let mut m = Meter::new(0);
         engines::install(&self.http, &self.paths, e, b, cancel, &mut |n, t| {
             if m.tick(n) {

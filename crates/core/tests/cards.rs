@@ -58,7 +58,7 @@ async fn world(how: Cards) -> (tempfile::TempDir, Arc<Core>) {
         vram_mb,
         ..Default::default()
     };
-    Arc::get_mut(&mut core).unwrap().hw.gpus =
+    Arc::make_mut(Arc::get_mut(&mut core).unwrap().hw.get_mut()).gpus =
         vec![gpu("Big card", 24576), gpu("Small card", 12288)];
     let mut s = core.settings();
     s.cards = how;
@@ -205,7 +205,7 @@ async fn reads_ahead_what_fits_in_memory() {
     core.set_settings(s.clone()).await.unwrap();
     core.warm_up().await;
     let ready = core.overview().ready;
-    if core.hw.ram_mb >= 15_000 {
+    if core.pc().ram_mb >= 15_000 {
         assert!(ready.contains(&"tiny".to_string()), "{ready:?}");
     }
     s.keep_ready = false;

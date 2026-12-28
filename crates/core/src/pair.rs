@@ -157,7 +157,7 @@ impl Core {
         let all: Vec<(usize, u64)> = if several {
             list.iter().map(|c| (c.number, c.mb)).collect()
         } else {
-            vec![(0, self.hw.vram_mb())]
+            vec![(0, self.pc().vram_mb())]
         };
         let card = seat(&all, mb, &others, true)?;
         let only = list

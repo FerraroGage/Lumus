@@ -7,7 +7,7 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Facts {
     /// The family, such as "qwen35".
     pub arch: String,
@@ -150,10 +150,25 @@ pub fn parse(from: impl Read) -> Result<Facts> {
     Ok(f)
 }
 
+type Seen = HashMap<PathBuf, (u64, Facts)>;
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Where the facts are written down, so the next start does not open every model again.
+pub fn keep_in(file: PathBuf) {
+    let old: Seen = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    SEEN.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .extend(old);
+    *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+}
+
 /// Remembered for as long as the file stays the same.
 pub fn facts(p: &Path) -> Facts {
-    type Seen = HashMap<PathBuf, (u64, Facts)>;
-    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
     let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let hit = |s: &Option<Seen>| {
         s.as_ref()
@@ -169,8 +184,14 @@ pub fn facts(p: &Path) -> Facts {
         .and_then(|f| parse(BufReader::with_capacity(1 << 20, f)))
         .unwrap_or_default();
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    seen.get_or_insert_with(HashMap::new)
-        .insert(p.into(), (size, f.clone()));
+    let seen = seen.get_or_insert_with(HashMap::new);
+    seen.insert(p.into(), (size, f.clone()));
+    if let Some(to) = FILE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        seen.retain(|p, _| p.is_file());
+        if let Ok(b) = serde_json::to_vec(seen) {
+            let _ = crate::paths::write_atomic(to, &b);
+        }
+    }
     f
 }
 
