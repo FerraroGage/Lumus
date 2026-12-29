@@ -2,7 +2,7 @@
 
 An app for running AI models on your own PC, with a smaller one for Android phones. Ask for anything in one chat: an answer, a game, a picture, a short video, something read aloud. It can use your web browser, GitHub and other services when you let it, and it connects to Claude Code. Your chats and files stay on your computer, unless you connect a remote GPU or an online service.
 
-**[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** · **[Download for Android](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Android.apk)** · [website](https://ferrarogage.github.io/Lumus/).
+**[Download for Windows](https://github.com/FerraroGage/lumus/releases/latest/download/Lumus-Setup-x64.exe)** · **[Download for Android](https://github.com/FerraroGage/lumus/releases/download/v1.10.0/Lumus-Android.apk)** · [website](https://ferrarogage.github.io/Lumus/).
 
 ![A chat in Lumus, with the lamp in the corner lit because a model is loaded](docs/chat.png)
 

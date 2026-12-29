@@ -38,12 +38,15 @@ Your phone
 - Connect the Android app by scanning one code. It then talks straight to your PC in your Wi-Fi, encrypted
 - Also away from home, if you turn it on: through a free Cloudflare tunnel. The phone finds the PC again by itself
 - Pick any model on the PC from the phone
+- All of this needs version 1.12.0 of the Android app, which is not out yet. The Android download is still 1.10.0
 
 A new look
 
 - The lamp of Lumus hangs on its cord. It lights up while a model is loaded, glows while one works, swings when something happens, and its chain switches between light and dark
 - Eight sets of colors, a color of your own for buttons, bigger or smaller text, and calmer or no movement
 - Settings are in ten parts with a search box
+
+Live mode, from 1.11.0, comes out with this version too: talk with Lumus and let it use the PC, all on your PC. It is off until you turn it on in Settings. "Stop" now also works when the dictation writes it in another alphabet.
 
 Not tested yet: real speed on graphics cards, the services with real keys, and the phone connection on a real phone.
 
