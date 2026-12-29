@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { act, call, models, overview, toast } from "./state";
 import { size } from "./format";
+import { goTo } from "./sections";
+import { openMic, whyDeaf } from "./sound";
 import { confirm, IconButton } from "./ui";
 import { wav } from "./wav";
 
 const RATE = 16000;
 const LONGEST = 10 * 60_000;
+const PICK = { label: "Pick a microphone", run: () => goTo("sound") };
 
 /** Press to speak, press again to have it written down. */
 export function Mic({ onText, disabled }: { onText: (t: string) => void; disabled?: boolean }) {
@@ -28,9 +31,9 @@ export function Mic({ onText, disabled }: { onText: (t: string) => void; disable
     }
     let mic: MediaStream;
     try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
-    } catch {
-      return toast("Lumus cannot use the microphone. Allow it in Windows under Privacy, Microphone, and check that one is plugged in.", true);
+      mic = await openMic(overview.value!.settings.sound, { channelCount: 1 });
+    } catch (e) {
+      return toast(whyDeaf(e), true, PICK);
     }
     const r = new MediaRecorder(mic);
     const parts: Blob[] = [];
@@ -48,7 +51,7 @@ export function Mic({ onText, disabled }: { onText: (t: string) => void; disable
         void c.close();
         const text = await call<string>("hear", { wav: wav(b.getChannelData(0)) });
         if (text) onText(text);
-        else toast("Nothing was heard. Speak a little closer to the microphone.");
+        else toast("Nothing was heard. Speak a little closer, or pick another microphone.", false, PICK);
       } catch (e) {
         toast(String(e), true);
       }
@@ -76,9 +79,9 @@ export async function needMic(then: () => void) {
   }
   try {
     // Windows asks for the microphone here, where the question can be clicked.
-    for (const t of (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks()) t.stop();
-  } catch {
-    return toast("Lumus cannot use the microphone. Allow it in Windows under Privacy, Microphone, and check that one is plugged in.", true);
+    for (const t of (await openMic(overview.value!.settings.sound, {})).getTracks()) t.stop();
+  } catch (e) {
+    return toast(whyDeaf(e), true, PICK);
   }
   then();
 }

@@ -92,6 +92,8 @@ struct Wire {
     out: mpsc::UnboundedSender<Value>,
     waiting: Waiting,
     gone: Arc<AtomicBool>,
+    /// Names of the files that the page's own links began to load.
+    coming: Coming,
     next: AtomicU64,
 }
 
@@ -114,6 +116,8 @@ impl Wire {
             let _ = tx.close().await;
         });
         let gone = Arc::new(AtomicBool::new(false));
+        let coming = Coming::default();
+        let seen = coming.clone();
         let (w, answer, over) = (waiting.clone(), out.downgrade(), gone.clone());
         tokio::spawn(async move {
             while let Some(Ok(m)) = rx.next().await {
@@ -134,6 +138,10 @@ impl Wire {
                         };
                         let _ = tx.send(r);
                     }
+                } else if v["method"] == "Browser.downloadWillBegin" {
+                    if let Some(n) = begun(&v["params"]) {
+                        seen.lock().push(n);
+                    }
                 } else if v["method"] == "Page.javascriptDialogOpening" {
                     // A message box would stop the page, and with it every later request.
                     if let Some(out) = answer.upgrade() {
@@ -150,6 +158,7 @@ impl Wire {
             out,
             waiting,
             gone,
+            coming,
             next: AtomicU64::new(1),
         })
     }
@@ -175,6 +184,30 @@ impl Wire {
                 bail!("The page did not answer in time.")
             }
         }
+    }
+}
+
+type Coming = Arc<Mutex<Vec<String>>>;
+
+/// The file name of a download that began, unless it is one of the browser's own pages.
+fn begun(p: &Value) -> Option<String> {
+    let from = p["url"].as_str()?.split(':').next()?;
+    let name = p["suggestedFilename"].as_str()?;
+    (["http", "https", "blob", "data", "file"].contains(&from) && !name.is_empty())
+        .then(|| name.to_string())
+}
+
+/// Which of the files that arrived was asked for. None: it is not there yet.
+fn pick(files: &[(PathBuf, u64)], coming: &[String], late: bool) -> Option<PathBuf> {
+    let named = |f: &&(PathBuf, u64)| {
+        let n = f.0.file_name().unwrap_or_default().to_string_lossy();
+        coming.iter().any(|c| *c == n)
+    };
+    match files.iter().find(named) {
+        Some(f) => Some(f.0.clone()),
+        // Some names are changed on the way to the disk, so the largest has to do after a while.
+        None if coming.is_empty() || late => files.iter().max_by_key(|f| f.1).map(|f| f.0.clone()),
+        None => None,
     }
 }
 
@@ -483,7 +516,7 @@ impl Browser {
     async fn downloads(&self, on: bool) {
         if let Tab::Chrome(_) = self.tab {
             let p = if on {
-                json!({"behavior": "allow", "downloadPath": self.files})
+                json!({"behavior": "allow", "downloadPath": self.files, "eventsEnabled": true})
             } else {
                 json!({"behavior": "deny"})
             };
@@ -497,6 +530,7 @@ impl Browser {
         for f in std::fs::read_dir(&self.files)?.flatten() {
             let _ = std::fs::remove_file(f.path());
         }
+        self.wire.coming.lock().clear();
         self.downloads(true).await;
         let r = self.wait_for_file(what, on).await;
         self.downloads(false).await;
@@ -546,7 +580,9 @@ impl Browser {
                     bail!("The download stopped moving. The browser may be holding back a file it takes for dangerous.");
                 }
             } else if same > 1 && (now.1 > 0 || quiet > 5) {
-                return Ok(all.swap_remove(0).0);
+                if let Some(p) = pick(&all, &self.wire.coming.lock(), quiet > 8) {
+                    return Ok(p);
+                }
             }
         }
     }
@@ -711,6 +747,24 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_the_file_that_was_asked_for() {
+        let f = |n: &str, l| (PathBuf::from("in").join(n), l);
+        let both = [f("downloads.htm", 900), f("note.txt", 6)];
+        let begins = |u: &str, n: &str| begun(&json!({"url": u, "suggestedFilename": n}));
+        assert_eq!(begins("chrome://downloads/", "downloads.htm"), None);
+        let coming = [begins("http://127.0.0.1/note.txt", "note.txt").unwrap()];
+        assert_eq!(pick(&both, &coming, false), Some(both[1].0.clone()));
+        // Only the stray one is there: the real one is still on its way.
+        assert_eq!(pick(&both[..1], &coming, false), None);
+        // Firefox tells nothing, and a changed name is taken in the end.
+        assert_eq!(pick(&both[1..], &[], false), Some(both[1].0.clone()));
+        let odd = [f("a_b.zip", 5)];
+        let coming = ["a:b.zip".to_string()];
+        assert_eq!(pick(&odd, &coming, false), None);
+        assert_eq!(pick(&odd, &coming, true), Some(odd[0].0.clone()));
+    }
 
     #[test]
     fn addresses() {

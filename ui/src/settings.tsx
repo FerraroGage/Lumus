@@ -7,9 +7,10 @@ import { Button, Choice, confirm, copy, Dialog, Field, IconButton, Switch } from
 import { base, gb } from "./format";
 import { Icon } from "./icons";
 import { needMic } from "./listen";
+import { Audio } from "./audio";
 import { COLORS } from "./look";
 import { useSlide } from "./motion";
-import { section, SECTIONS, type Section } from "./sections";
+import { goTo, section, SECTIONS, type Section } from "./sections";
 import type { Backend, Can, Live, Look, Motion, Settings, Shortcut, Update } from "./types";
 
 /** What is typed into the search box. Lines that do not have the words stay away. */
@@ -240,12 +241,14 @@ export function SettingsPage() {
       <Toggle name="Whole PC" words="files anywhere" text={s.wholePc ? "On. Live mode can use files anywhere, and coding chats can read them. Places with passwords and keys, and Windows itself, stay closed." : "Off. Live mode only sees your projects folder, and a chat only its own."}
         on={s.wholePc} set={(wholePc) => wholePc ? confirm("Open the whole PC?", "Lumus can then find and read your files, and open them. It still asks before it moves, replaces or deletes one, and deleted files go to the Recycle Bin. Folders with passwords, keys and app data stay closed.", "Open", () => void saveSettings({ wholePc })) : void saveSettings({ wholePc })} />
     </>,
+    sound: () => <Audio s={s} Line={Line} />,
     live: () => <>
       <Line name="Live mode" words="voice talk microphone" text={s.live.on ? "On. Press Ctrl+Alt+L and speak. Esc or the word \"stop\" ends what it is doing. It works while Lumus is open or minimized." : "Talk with Lumus and let it use this PC: open apps and websites, click, type and find files. It is new, so watch what it does."}>
         {s.live.on && <Button small icon="mic" onClick={() => void act("live_open")}>Start</Button>}
         <Switch label="Live mode" on={s.live.on} onChange={(on) => on ? void needMic(() => live({ on })) : live({ on: false, wake: false })} />
       </Line>
       <Toggle name={'Listen for "Hey Lumus"'} text="Keeps the microphone on while Lumus is open. What it hears is written down on this PC to check for the name, and is not kept." on={s.live.wake} disabled={!s.live.on} set={(wake) => live({ wake })} />
+      <Line name="It does not hear you?" text="Let Lumus find the right microphone, or pick one yourself." words="microphone speaker input output"><Button small onClick={() => goTo("sound")}>Open sound settings</Button></Line>
       <Line name="Live model" text="A small one answers sooner. A bigger one makes fewer mistakes."><Pick name="Live model" value={s.live.model ?? ""} set={(v) => live({ model: v || null })} options={models("Same as chat")} /></Line>
       <Line name="What it asks first" text="Sending, posting, deleting, moving, replacing and signing out need your yes. Buying, installing and running commands need a click. It never types passwords or card numbers, and never uses a terminal, the registry or your password manager. The switches for doing things without asking do not change this." />
     </>,

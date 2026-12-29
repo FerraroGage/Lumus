@@ -4,6 +4,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { wav } from "../wav";
 import { Ring, type Mood } from "./ring";
 import { Finder, RATE } from "./speech";
+import { findMic, nameOf, openMic, playThrough, whyDeaf, type SoundSet } from "../sound";
 
 type Now =
   | { kind: "open" | "close" | "hush" }
@@ -24,6 +25,7 @@ let wake = false;
 let state: "listening" | "thinking" | "acting" = "listening";
 let asked: string | null = null;
 let active = 0;
+let sound: SoundSet = { auto: true, mic: null, speaker: null };
 
 // What it says.
 let out: AudioContext | null = null;
@@ -50,6 +52,8 @@ async function next() {
     meter = out.createAnalyser();
     meter.fftSize = 512;
     volume.connect(meter).connect(out.destination);
+    await playThrough(out, sound.speaker);
+    if (playing || mine !== round || !line.length) return;
   }
   const src = out.createBufferSource();
   playing = src;
@@ -100,8 +104,9 @@ let work: Promise<void> = Promise.resolve();
 async function listen() {
   if (mic || starting) return;
   starting = true;
+  const slow = setTimeout(() => trouble("Windows has not let Lumus use the microphone yet. Try it in Lumus, in Settings, under Sound."), 8000);
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const stream = await openMic(sound, { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true });
     const ctx = new AudioContext({ sampleRate: RATE });
     await ctx.audioWorklet.addModule("/ear.js");
     const ear = new AudioWorkletNode(ctx, "ear", { numberOfOutputs: 0 });
@@ -113,8 +118,9 @@ async function listen() {
     if (!open && !wake) deaf();
   } catch (e) {
     console.error(e);
-    trouble("The microphone cannot be used. Allow it in Windows under Privacy, Microphone, and check that one is plugged in.");
+    trouble(whyDeaf(e));
   } finally {
+    clearTimeout(slow);
     starting = false;
   }
 }
@@ -124,18 +130,61 @@ function deaf() {
   void mic.ctx.close();
   mic = null;
 }
+// Somebody opened live mode and nothing is heard. Often Windows uses another microphone than the one they speak into.
+const PATIENCE = 4000;
+let voiced = false;
+let patience: ReturnType<typeof setTimeout> | undefined;
+let search: AbortController | null = null;
+function waitForVoice() {
+  voiced = false;
+  finder.least = 0.005;
+  clearTimeout(patience);
+  patience = setTimeout(() => void lookAround(), PATIENCE);
+}
+function heardVoice() {
+  voiced = true;
+  clearTimeout(patience);
+  search?.abort();
+}
+async function lookAround() {
+  if (!open || voiced || search) return;
+  if (speaking() || state !== "listening" || asked || !mic) return void (patience = setTimeout(() => void lookAround(), 1500));
+  const now = nameOf(mic.stream);
+  if (sound.auto) {
+    search = new AbortController();
+    const stop = search.signal;
+    const found = await findMic(6000, true, () => {}, stop).catch((e) => { console.error(e); return null; });
+    search = null;
+    if (!open || voiced || stop.aborted) return;
+    if (found && found.id !== now.id && found.name !== now.name) {
+      sound = { ...sound, mic: found };
+      deaf();
+      await listen();
+      active = performance.now();
+      note(`Listening with ${found.name} now. Please say that again.`);
+      return void invoke("live_found_mic", { mic: found }).catch(console.error);
+    }
+    if (found) {
+      // It does hear somebody, only very quietly.
+      finder.least = 0.0015;
+      return note("You sound very quiet. Please say that again, a little louder.");
+    }
+  }
+  trouble(`Nothing heard yet from ${now.name || "the microphone"}. If you are speaking, pick another one in Lumus, in Settings, under Sound.`);
+}
 function piece(p: Float32Array) {
   // Rooms echo, so its voice counts for a moment longer than it plays.
   const found = finder.add(p, speaking() || performance.now() - ended < 350);
   if (!found) return;
   if (open) active = performance.now();
   if (found.type === "sure" && speaking()) loudness(0.18);
+  if (found.type === "sure" && open && !speaking()) heardVoice();
   if (found.type === "nothing") loudness(1);
   if (found.type !== "end") return;
-  const { sound, over } = found;
+  const { sound: said, over } = found;
   work = work.then(async () => {
     try {
-      const meant = await invoke<boolean>("live_heard", { wav: wav(sound), over });
+      const meant = await invoke<boolean>("live_heard", { wav: wav(said), over });
       if (!meant) loudness(1);
     } catch (e) {
       loudness(1);
@@ -151,6 +200,11 @@ function trouble(text: string) {
   $("doing").classList.add("bad");
   clearTimeout(quiet);
   quiet = setTimeout(() => { $("doing").textContent = ""; $("doing").classList.remove("bad"); }, 9000);
+}
+function note(text: string) {
+  clearTimeout(quiet);
+  $("doing").classList.remove("bad");
+  $("doing").textContent = text;
 }
 function card(q: Extract<Now, { kind: "ask" }> | null) {
   asked = q?.id ?? null;
@@ -189,9 +243,12 @@ function show(now: Now) {
       $("said").textContent = "Listening";
       if (!frame) frame = requestAnimationFrame(paint);
       void listen();
+      waitForVoice();
       break;
     case "close":
       open = false;
+      clearTimeout(patience);
+      search?.abort();
       hush();
       card(null);
       document.body.classList.remove("open");
@@ -239,6 +296,14 @@ void (async () => {
     if (wake) void listen();
     else if (!open) deaf();
   });
-  wake = await invoke<boolean>("live_ready");
+  await here.listen<SoundSet>("sound", (e) => {
+    const old = sound;
+    sound = e.payload;
+    if (out) void playThrough(out, sound.speaker);
+    if (mic && sound.mic?.id !== old.mic?.id) { deaf(); void listen(); }
+  });
+  const now = await invoke<{ wake: boolean; sound: SoundSet }>("live_ready");
+  wake = now.wake;
+  sound = now.sound;
   if (wake) void listen();
 })();

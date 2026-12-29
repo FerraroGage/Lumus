@@ -122,6 +122,35 @@ pub struct Live {
     pub model: Option<String>,
 }
 
+/// A microphone or a speaker. The number changes when the web view forgets it, the name does not.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+}
+
+/// What Lumus listens with and speaks through.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sound {
+    /// Lumus looks for the microphone that hears the user. `mic` is then the one it found.
+    pub auto: bool,
+    /// Empty means what Windows uses.
+    pub mic: Option<Device>,
+    pub speaker: Option<Device>,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            mic: None,
+            speaker: None,
+        }
+    }
+}
+
 /// A small model answers what is easy, a big one what is hard.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -249,6 +278,7 @@ pub struct Settings {
     pub can: Can,
     pub free: Free,
     pub live: Live,
+    pub sound: Sound,
     /// Files outside of projects may be used too. What holds keys or belongs to Windows stays shut.
     pub whole_pc: bool,
     /// Models may ask the user something and wait for the answer.
@@ -341,6 +371,7 @@ impl Default for Settings {
             can: Can::default(),
             free: Free::default(),
             live: Live::default(),
+            sound: Sound::default(),
             whole_pc: false,
             ask_me: true,
             team: false,

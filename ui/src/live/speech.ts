@@ -18,13 +18,16 @@ export class Finder {
   private row = 0;
   private over = false;
   level = 0;
+  /** What a voice has to reach at the least. Lower for a microphone that is set very low. */
+  least = 0.005;
 
   /** `speaking`: Lumus is talking right now, so its own voice must not count easily. */
   add(piece: Float32Array, speaking: boolean): Found {
     let sum = 0;
     for (const s of piece) sum += s * s;
     this.level = Math.sqrt(sum / piece.length);
-    const need = Math.max(0.011, this.floor * 3.2) * (speaking ? 2 : 1);
+    // Many microphones are set low, so a quiet voice in a quiet room counts too.
+    const need = speaking ? Math.max(0.011, this.floor * 3.2) * 2 : Math.max(this.least, this.floor * 3.2);
     const loud = this.level > (this.now ? need * 0.6 : need);
     if (!this.now) {
       // Follows a fan or a street slowly up, and silence quickly down.

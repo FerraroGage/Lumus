@@ -22,7 +22,8 @@ fn core(h: &AppHandle) -> Option<Arc<Core>> {
 pub async fn follow_settings(h: &AppHandle) {
     let _one = MAKING.lock().await;
     let Some(core) = core(h) else { return };
-    let set = core.settings().live;
+    let all = core.settings();
+    let set = all.live;
     if !set.on {
         if let Some(k) = KEYS.lock().unwrap().take() {
             k.store(false, Ordering::Relaxed);
@@ -35,6 +36,7 @@ pub async fn follow_settings(h: &AppHandle) {
     }
     if let Some(w) = h.get_webview_window(WINDOW) {
         let _ = w.emit_to(WINDOW, "wake", set.wake);
+        let _ = w.emit_to(WINDOW, "sound", &all.sound);
     } else {
         let made = WebviewWindowBuilder::new(h, WINDOW, WebviewUrl::App("live.html".into()))
             .title("Lumus live")
@@ -52,6 +54,7 @@ pub async fn follow_settings(h: &AppHandle) {
                 matches!(u.scheme(), "tauri" | "about")
                     || matches!(u.host_str(), Some("tauri.localhost" | "localhost"))
             })
+            .on_permission_request(|_, k| crate::ears::may(k))
             .build();
         match made {
             Ok(w) => {

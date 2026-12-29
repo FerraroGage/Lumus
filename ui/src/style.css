@@ -516,3 +516,6 @@ mark { background: color-mix(in srgb, var(--glow) 38%, transparent); color: inhe
 .model { grid-template-columns: minmax(0, 1fr) 150px 168px; }
 @media (max-width: 900px) { .brand .quick kbd { display: none; } .model { grid-template-columns: minmax(0, 1fr) 126px 150px; } }
 @media (max-height: 660px) { .big-lamp { zoom: .66; } .fresh .list { padding-top: 84px; } }
+
+.hear-bars { display: grid; gap: 9px; max-width: 620px; margin: 4px 0 10px; } .hear-bars > div { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 16px; align-items: center; font-size: 14px; } .hear-bars span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hear-bars b { height: 7px; border-radius: 4px; background: var(--sunk); overflow: hidden; } .hear-bars i { display: block; height: 100%; width: 0; border-radius: 4px; background: var(--clay); transition: width .08s linear; }

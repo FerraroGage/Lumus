@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod ears;
 mod live;
 
 use lumus_core::paths::Paths;
@@ -68,7 +69,7 @@ fn main() {
             tauri::async_runtime::spawn(lumus_core::update::keep_current(core.clone()));
             let dark = core.settings().theme == "dark";
             app.manage(core);
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Lumus")
                 .inner_size(1240.0, 800.0)
                 .min_inner_size(760.0, 540.0)
@@ -82,7 +83,9 @@ fn main() {
                             Some("tauri.localhost" | "localhost" | "127.0.0.1")
                         )
                 })
+                .on_permission_request(|_, k| ears::may(k))
                 .build()?;
+            ears::unblock(&main);
             let h = app.handle().clone();
             tauri::async_runtime::spawn(async move { live::follow_settings(&h).await });
             Ok(())

@@ -91,9 +91,27 @@ async fn live_answer(window: tauri::WebviewWindow, core: C<'_>, id: String, yes:
 }
 
 #[tauri::command]
-async fn live_ready(window: tauri::WebviewWindow, core: C<'_>) -> R<bool> {
+async fn live_ready(window: tauri::WebviewWindow, core: C<'_>) -> R<serde_json::Value> {
     from_live(&window)?;
-    Ok(core.settings().live.wake)
+    let s = core.settings();
+    Ok(serde_json::json!({"wake": s.live.wake, "sound": s.sound}))
+}
+
+/// Live mode found the microphone that hears the user.
+#[tauri::command]
+async fn live_found_mic(
+    window: tauri::WebviewWindow,
+    core: C<'_>,
+    mic: lumus_core::settings::Device,
+) -> R<()> {
+    from_live(&window)?;
+    let mut s = core.settings();
+    // A choice of the user stays.
+    if !s.sound.auto || s.sound.mic.as_ref() == Some(&mic) {
+        return Ok(());
+    }
+    s.sound.mic = Some(mic);
+    say(core.set_settings(s).await)
 }
 
 /// Writes down what was said into the microphone. The recording is not kept.
@@ -617,6 +635,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         live_heard,
         live_answer,
         live_ready,
+        live_found_mic,
         crate::live::live_gone,
         crate::live::live_point,
         new_key,

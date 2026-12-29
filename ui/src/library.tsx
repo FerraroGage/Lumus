@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { save } from "@tauri-apps/plugin-dialog";
-import { act, byId, drawing, installed, loadPictures, overview, page, pictures, src, toast } from "./state";
+import { act, byId, drawing, installed, loadPictures, overview, page, pictures, settings, src, toast } from "./state";
+import { playThrough } from "./sound";
 import { Icon } from "./icons";
 import { Button, Choice, confirm, copy, Dialog, Meter } from "./ui";
 import type { ImageInfo } from "./types";
@@ -52,7 +53,9 @@ function useClip(path: string) {
 const Gone = () => <p class="none">This file is no longer there.</p>;
 export function Film({ m, controls = true, loud = false }: { m: ImageInfo; controls?: boolean; loud?: boolean }) {
   const { url, bad } = useClip(m.path);
-  return bad ? <Gone /> : <video class="film" src={url} controls={controls} loop muted={!loud} playsInline autoPlay={controls} width={m.width} height={m.height} aria-label={m.prompt} style={{ aspectRatio: `${m.width}/${m.height}` }} />;
+  const v = useRef<HTMLVideoElement>(null);
+  useEffect(() => { if (loud || controls) void playThrough(v.current, settings.value?.sound.speaker ?? null); }, [url]);
+  return bad ? <Gone /> : <video ref={v} class="film" src={url} controls={controls} loop muted={!loud} playsInline autoPlay={controls} width={m.width} height={m.height} aria-label={m.prompt} style={{ aspectRatio: `${m.width}/${m.height}` }} />;
 }
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 export function Sound({ m, start = false }: { m: ImageInfo; start?: boolean }) {
@@ -60,11 +63,17 @@ export function Sound({ m, start = false }: { m: ImageInfo; start?: boolean }) {
   const a = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false);
   const [at, setAt] = useState(0);
+  // First the speaker, then the sound, or the beginning comes out of the wrong one.
+  useEffect(() => {
+    if (!url || !a.current) return;
+    const p = a.current;
+    void playThrough(p, settings.value?.sound.speaker ?? null).then(() => { if (start && p.isConnected) p.play().catch(() => {}); });
+  }, [url]);
   if (bad) return <Gone />;
   const toggle = () => { const p = a.current!; if (p.paused) p.play().catch(() => toast("This recording cannot be played here. Save a copy and open it in another player.", true)); else p.pause(); };
   return (
     <div class="sound">
-      <audio ref={a} src={url} preload="auto" autoPlay={start} onPlay={() => setOn(true)} onPause={() => setOn(false)} onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)} />
+      <audio ref={a} src={url} preload="auto" onPlay={() => setOn(true)} onPause={() => setOn(false)} onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)} />
       <button type="button" class="go" disabled={!url} aria-label={on ? "Pause" : "Play"} onClick={toggle}><Icon name={on ? "pause" : "play"} /></button>
       <input type="range" min={0} max={m.seconds} step={0.1} value={at} aria-label="Position" style={{ "--at": `${(100 * at) / (m.seconds || 1)}%` }} onInput={(e) => { a.current!.currentTime = Number(e.currentTarget.value); setAt(a.current!.currentTime); }} />
       <span>{m.seconds < 2 ? `${m.seconds.toFixed(1)} seconds` : `${clock(at)} / ${clock(m.seconds)}`}</span>

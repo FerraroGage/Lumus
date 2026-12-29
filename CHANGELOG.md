@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.1
+
+- Pick your microphone and your speakers in Settings, under Sound. Lumus used to take only what Windows had set
+- Find my microphone: speak for a few seconds, and Lumus takes the one that hears you best. A bar for each one moves as you speak
+- When live mode hears nothing, it listens with your other microphones and changes to the one that hears you
+- Quiet microphones are heard too
+- Lumus answers the question whether it may use the microphone by itself. In live mode that question could wait where nobody sees it, and then nothing was heard
+- When a microphone is off, blocked or in use, Lumus now says which of these it is
+- A browser download no longer hands over a wrong file when the browser saves one of its own pages beside it
+
 ## 1.12.0
 
 Faster answers
