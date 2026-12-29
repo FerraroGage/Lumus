@@ -70,6 +70,7 @@ pub struct Door {
     trouble: Mutex<Option<String>>,
     seen: Mutex<Option<(i64, String)>>,
     jobs: Mutex<HashMap<String, Arc<Job>>>,
+    making: Mutex<()>,
     pub(crate) moved: Notify,
 }
 
@@ -82,6 +83,8 @@ struct Identity {
 }
 
 fn identity(core: &Core) -> Result<Identity> {
+    // The window asks while the door opens. Both have to get the same key.
+    let _one = core.door.making.lock();
     if let Some(i) = core.vault.get("phone").and_then(|s| serde_json::from_str(&s).ok()) {
         return Ok(i);
     }
@@ -156,7 +159,9 @@ impl Core {
             name: seen.map(|s| s.1),
             ..Default::default()
         };
-        if let (true, Some(port), Ok(i)) = (s.on, port, identity(self)) {
+        // Before the door is open there is nothing to scan.
+        let i = port.filter(|_| s.on).and_then(|p| Some((p, identity(self).ok()?)));
+        if let Some((port, i)) = i {
             let l = link(&i.key, &self.door.pin.lock(), &near(port), tunnel.as_deref());
             v.code = picture(&l);
             v.link = Some(l);
@@ -625,6 +630,20 @@ mod tests {
         assert_eq!(open("secret").as_deref(), Some(&b"hello"[..]));
         assert!(open("other").is_none());
         assert_ne!(note_secrets("secret").0, note_secrets("other").0);
+    }
+
+    #[test]
+    fn two_who_ask_at_once_get_the_same_key() {
+        for _ in 0..20 {
+            let t = tempfile::tempdir().unwrap();
+            let core = Core::new(t.path().into(), |_| {}).unwrap();
+            let start = std::sync::Barrier::new(4);
+            let keys: Vec<String> = std::thread::scope(|s| {
+                let all: Vec<_> = (0..4).map(|_| s.spawn(|| { start.wait(); identity(&core).unwrap().key })).collect();
+                all.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert!(keys.iter().all(|k| *k == keys[0]), "{keys:?}");
+        }
     }
 
     #[test]
