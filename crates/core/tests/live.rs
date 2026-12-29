@@ -252,7 +252,9 @@ async fn hears_what_it_says_without_loading_again() {
             let heard = core.live_words(&lumus_core::speech::with_silence(&wav, ms).unwrap()).await.unwrap();
             println!("  {ms} ms of silence: {heard:?} after {:?}", at.elapsed());
             let last = text.trim_end_matches('.').rsplit(' ').next().unwrap().to_lowercase();
-            if !heard.to_lowercase().contains(&last) {
+            // What counts for this one is that live mode stops.
+            let good = if text == "Stop." { guard::is_stop(&heard) } else { heard.to_lowercase().contains(&last) };
+            if !good {
                 lost.push((ms, text, heard));
             }
         }

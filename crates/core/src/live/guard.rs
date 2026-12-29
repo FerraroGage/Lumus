@@ -440,7 +440,8 @@ fn plain(s: &str) -> String {
 
 pub fn is_stop(said: &str) -> bool {
     let p = plain(said);
-    p.split(' ').all(|w| w == "stop")
+    // The dictation knows many languages and sometimes writes this short word in another one.
+    p.split(' ').all(|w| matches!(w, "stop" | "stopp" | "\u{441}\u{442}\u{43e}\u{43f}" | "\u{3c3}\u{3c4}\u{3bf}\u{3c0}"))
         || matches!(p.as_str(), "stop it" | "stop that" | "stop talking" | "stop everything" | "cancel" | "cancel that" | "cancel it" | "be quiet" | "quiet" | "shut up" | "never mind" | "nevermind" | "enough" | "thats enough" | "abort")
 }
 
@@ -644,7 +645,7 @@ mod tests {
         for s in ["No", "Yes but not that one", "Don't do it", "Is it yes or no", "Say yes to continue", "", "okay so what does that do", "maybe"] {
             assert!(!is_yes(s), "{s}");
         }
-        for s in ["Stop.", "Stop, stop, stop!", "Lumus, stop", "Never mind.", "That's enough"] {
+        for s in ["Stop.", "Stop, stop, stop!", "Lumus, stop", "Never mind.", "That's enough", "\u{421}\u{442}\u{43e}\u{43f}.", "Stopp."] {
             assert!(is_stop(s), "{s}");
         }
         for s in ["Stop the music", "Don't stop", ""] {
